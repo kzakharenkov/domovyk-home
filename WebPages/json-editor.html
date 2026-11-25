@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+<script src="i18n.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JSON Editor</title>
+  <link rel="icon" type="image/png" sizes="32x32"
+        href="https://cdn-icons-png.flaticon.com/512/1946/1946488.png">
+  <link rel="stylesheet"
+        href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+  <link rel="stylesheet" href="common.css">
+  <style>
+  .editor-layout {
+    display: grid;
+    grid-template-columns: 1fr 320px;
+    gap: 12px;
+    align-items: start;
+  }
+
+  .editor-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  textarea {
+    width: 100%;
+    height: 480px;
+    padding: 12px;
+    border: 1px solid #d0d7de;
+    border-radius: 8px;
+    background: #f8fafc;
+    color: #1e293b;
+    font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+    font-size: 13px;
+    line-height: 1.55;
+    resize: vertical;
+    box-sizing: border-box;
+    transition: border-color .15s;
+  }
+
+  textarea:focus {
+    outline: none;
+    border-color: #009688;
+    background: #fff;
+  }
+
+  .editor-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  /* side panel */
+  .side-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .result-box {
+    background: #f8fafc;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    padding: 12px;
+    min-height: 120px;
+    font-size: 13px;
+    line-height: 1.5;
+    overflow: auto;
+  }
+
+  .result-box pre {
+    margin: 8px 0 0;
+    white-space: pre-wrap;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 12px;
+    background: #f1f5f9;
+    padding: 8px;
+    border-radius: 6px;
+    border-left: 3px solid #e53935;
+  }
+
+  .ok  { color: #008000; font-weight: 700; }
+  .err { color: #e53935; font-weight: 700; }
+  .meta-text { font-size: 12px; color: #666; margin-top: 4px; }
+
+  .side-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .hint {
+    font-size: 12px;
+    color: #888;
+    line-height: 1.4;
+  }
+
+  .file-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #e0f2f1;
+    color: #00695c;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: .85em;
+    font-weight: 600;
+  }
+
+  @media (max-width: 820px) {
+    .editor-layout {
+      grid-template-columns: 1fr;
+    }
+    .side-panel { order: -1; }
+    textarea { height: 320px; }
+  }
+  </style>
+</head>
+
+<body>
+
+<header>
+  <button class="header-back" onclick="history.back()">
+    <i class="fas fa-arrow-left"></i>
+  </button>
+  <i class="fas fa-file-code"></i>
+  <span id="pageTitle">JSON Editor</span>
+</header>
+
+<div class="container" style="max-width:1100px;margin:0 auto">
+
+  <div class="card" style="margin-bottom:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+    <span class="file-badge">
+      <i class="fas fa-file"></i>
+      <span id="fileInfo">—</span>
+    </span>
+    <span class="hint">Редагуйте JSON напряму. Валідація виконується автоматично при вставці.</span>
+  </div>
+
+  <div class="editor-layout">
+
+    <!-- ===== EDITOR ===== -->
+    <div class="editor-pane">
+      <textarea id="jsonInput"
+                placeholder='{"name": "value", "key": 123}'
+                spellcheck="false"></textarea>
+
+      <div class="editor-actions">
+        <button class="btn btn-primary" id="validateBtn">
+          <i class="fas fa-check"></i> Перевірити
+        </button>
+        <button class="btn btn-primary" id="saveBtn">
+          <i class="fas fa-floppy-disk"></i> Зберегти
+        </button>
+        <button class="btn btn-secondary" id="formatBtn">
+          <i class="fas fa-indent"></i> Pretty
+        </button>
+        <button class="btn btn-secondary" id="minifyBtn">
+          <i class="fas fa-compress"></i> Minify
+        </button>
+        <button class="btn btn-secondary" id="clearBtn">
+          <i class="fas fa-eraser"></i> Очистити
+        </button>
+        <label class="btn btn-secondary" style="cursor:pointer;margin:0" title="Завантажити JSON файл">
+          <i class="fas fa-folder-open"></i> Відкрити
+          <input id="fileInput" type="file" accept="application/json,text/json" style="display:none">
+        </label>
+        <button class="btn btn-secondary" id="downloadBtn">
+          <i class="fas fa-download"></i> Скачати
+        </button>
+      </div>
+    </div>
+
+    <!-- ===== SIDE PANEL ===== -->
+    <div class="side-panel">
+
+      <div class="card" style="padding:12px">
+        <div style="font-size:.85em;font-weight:600;color:#009688;margin-bottom:8px">
+          <i class="fas fa-circle-info"></i> Результат перевірки
+        </div>
+        <div class="result-box" id="resultArea">
+          Вставте або завантажте JSON…
+        </div>
+      </div>
+
+      <div class="card" style="padding:12px">
+        <div style="font-size:.85em;font-weight:600;color:#555;margin-bottom:8px">Дії</div>
+        <div class="side-actions">
+          <button class="btn btn-secondary" id="copyBtn">
+            <i class="fas fa-copy"></i> Скопіювати результат
+          </button>
+          <button class="btn btn-secondary" id="copyJsonBtn">
+            <i class="fas fa-code"></i> Скопіювати JSON
+          </button>
+          <button class="btn btn-secondary" id="examplesBtn">
+            <i class="fas fa-wand-magic-sparkles"></i> Вставити приклад
+          </button>
+        </div>
+      </div>
+
+      <div class="hint card" style="padding:10px 12px">
+        <i class="fas fa-lightbulb" style="color:#f59e0b"></i>
+        Помилки парсингу показуються з точним рядком і позицією.<br>
+        <strong>Ctrl+Enter</strong> — швидка перевірка.
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+  const input      = document.getElementById('jsonInput');
+  const result     = document.getElementById('resultArea');
+  const validateBtn = document.getElementById('validateBtn');
+  const formatBtn   = document.getElementById('formatBtn');
+  const minifyBtn   = document.getElementById('minifyBtn');
+  const clearBtn    = document.getElementById('clearBtn');
+  const fileInput   = document.getElementById('fileInput');
+  const downloadBtn = document.getElementById('downloadBtn');
+  const copyBtn     = document.getElementById('copyBtn');
+  const copyJsonBtn = document.getElementById('copyJsonBtn');
+  const examplesBtn = document.getElementById('examplesBtn');
+
+  const urlToken = new URLSearchParams(location.search).get('token');
+  const params   = new URLSearchParams(location.search);
+  const fileName = params.get('file');
+
+  /* ===== INIT ===== */
+  if (!fileName) {
+    showMessage('<span class="err">Файл не вказано в URL</span>');
+  } else {
+    document.getElementById('fileInfo').textContent  = fileName;
+    document.getElementById('pageTitle').textContent = fileName;
+    document.title = 'JSON — ' + fileName;
+    loadFile(fileName);
+  }
+
+  /* ===== LOAD FROM SERVER ===== */
+  async function loadFile(name) {
+    try {
+      const res = await fetch(`/api/fs/download?token=${urlToken}&file=${encodeURIComponent(name)}`);
+      if (!res.ok) throw new Error('Не вдалося завантажити файл');
+      input.value = await res.text();
+      showMessage('Файл завантажено — можна редагувати.');
+      validate(false);
+    } catch (e) {
+      showMessage(`<span class="err">${e.message}</span>`);
+    }
+  }
+
+  /* ===== SAVE TO SERVER ===== */
+  document.getElementById('saveBtn').addEventListener('click', async () => {
+    const obj = validate(false);
+    if (obj === false) return;
+
+    const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+    const form = new FormData();
+    form.append('file', blob, fileName);
+
+    try {
+      const res = await fetch(`/api/fs/upload?token=${urlToken}`, { method: 'POST', body: form });
+      if (!res.ok) throw new Error('Помилка збереження');
+      showMessage('<span class="ok"><i class="fas fa-check"></i> Файл збережено ✓</span>');
+    } catch (e) {
+      showMessage(`<span class="err">${e.message}</span>`);
+    }
+  });
+
+  /* ===== SHOW MESSAGE ===== */
+  function showMessage(html) { result.innerHTML = html; }
+
+  /* ===== VALIDATE ===== */
+  function validate(showSuccess = true) {
+    const txt = input.value.trim();
+    if (!txt) {
+      showMessage('<span class="meta-text">Поле порожнє — вставте JSON.</span>');
+      return false;
+    }
+    try {
+      const parsed = JSON.parse(txt);
+      if (showSuccess) {
+        const type = Array.isArray(parsed) ? 'Array' : 'Object';
+        const keys = Array.isArray(parsed) ? parsed.length + ' елементів' : Object.keys(parsed).length + ' ключів';
+        showMessage(`<span class="ok"><i class="fas fa-check-circle"></i> JSON валідний</span><div class="meta-text">${type} · ${keys}</div>`);
+      }
+      return parsed;
+    } catch (e) {
+      const pos = extractPosition(e);
+      if (pos !== null) {
+        const { line, col } = lineColFromPos(input.value, pos);
+        showMessage(
+          `<span class="err"><i class="fas fa-circle-xmark"></i> Помилка синтаксису</span>` +
+          `<div class="meta-text">Рядок ${line}, колонка ${col} (позиція ${pos})</div>` +
+          `<pre>${escapeHtml(linePreview(input.value, line, col))}</pre>`
+        );
+      } else {
+        showMessage(`<span class="err">${escapeHtml(e.message)}</span>`);
+      }
+      return false;
+    }
+  }
+
+  /* ===== HELPERS ===== */
+  function extractPosition(err) {
+    const m = err?.message?.match(/position (\d+)/i) || err?.message?.match(/char (\d+)/i);
+    return m ? parseInt(m[1], 10) : null;
+  }
+
+  function lineColFromPos(text, pos) {
+    const lines = text.slice(0, pos).split('\n');
+    return { line: lines.length, col: lines[lines.length - 1].length + 1 };
+  }
+
+  function linePreview(text, line, col, ctx = 2) {
+    const lines = text.split('\n');
+    const idx   = Math.max(0, line - 1);
+    let out = '';
+    for (let i = Math.max(0, idx - ctx); i <= Math.min(lines.length - 1, idx + ctx); i++) {
+      const num = (i + 1).toString().padStart(4, ' ');
+      out += (i === idx ? '▶ ' : '  ') + num + ' │ ' + lines[i] + '\n';
+      if (i === idx) out += ' '.repeat(6 + String(i + 1).length + col - 2) + '^\n';
+    }
+    return out;
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  /* ===== BUTTON HANDLERS ===== */
+  validateBtn.addEventListener('click', () => validate(true));
+
+  formatBtn.addEventListener('click', () => {
+    const obj = validate(false);
+    if (obj === false) return;
+    input.value = JSON.stringify(obj, null, 2);
+    showMessage('<span class="ok">Відформатовано (pretty print).</span>');
+  });
+
+  minifyBtn.addEventListener('click', () => {
+    const obj = validate(false);
+    if (obj === false) return;
+    input.value = JSON.stringify(obj);
+    showMessage('<span class="ok">Мінімізовано.</span>');
+  });
+
+  clearBtn.addEventListener('click', () => {
+    input.value = '';
+    showMessage('<span class="meta-text">Поле очищено.</span>');
+  });
+
+  fileInput.addEventListener('change', ev => {
+    const f = ev.target.files?.[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload  = () => { input.value = reader.result; showMessage('Файл відкрито.'); validate(false); };
+    reader.onerror = () => showMessage('<span class="err">Не вдалося прочитати файл.</span>');
+    reader.readAsText(f);
+  });
+
+  downloadBtn.addEventListener('click', () => {
+    const blob = new Blob([input.value || ''], { type: 'application/json' });
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement('a');
+    a.href = url;
+    a.download = fileName || 'data.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  });
+
+  copyBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(result.textContent || '');
+      showMessage('<span class="ok">Результат скопійовано.</span>');
+    } catch (e) {
+      showMessage(`<span class="err">Не вдалося скопіювати: ${escapeHtml(e.message)}</span>`);
+    }
+  });
+
+  copyJsonBtn.addEventListener('click', async () => {
+    const obj = validate(false);
+    if (obj === false) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(obj, null, 2));
+      showMessage('<span class="ok">JSON скопійовано.</span>');
+    } catch (e) {
+      showMessage(`<span class="err">Не вдалося скопіювати: ${escapeHtml(e.message)}</span>`);
+    }
+  });
+
+  examplesBtn.addEventListener('click', () => {
+    input.value = '{\n  "name": "Ivan Petrov",\n  "age": 31,\n  "active": true,\n  "skills": ["js", "python"],\n  "address": {"city": "Kyiv", "zip": "01001"}\n}';
+    showMessage('<span class="ok">Приклад вставлено.</span>');
+    validate(false);
+  });
+
+  /* ===== AUTO VALIDATE ON PASTE / DROP ===== */
+  input.addEventListener('paste', () => setTimeout(() => validate(false), 50));
+
+  document.addEventListener('dragover', e => e.preventDefault());
+  document.addEventListener('drop', e => {
+    e.preventDefault();
+    const f = e.dataTransfer.files?.[0];
+    if (!f) return;
+    const r = new FileReader();
+    r.onload = () => { input.value = r.result; showMessage('Файл перетягнуто.'); validate(false); };
+    r.readAsText(f);
+  });
+
+  input.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') validate(true);
+  });
+</script>
+</body>
+</html>

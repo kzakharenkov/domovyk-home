@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<script src="i18n.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Параметри REST</title>
+<link rel="icon" type="image/png" sizes="32x32"
+      href="https://cdn-icons-png.flaticon.com/512/1946/1946488.png">
+<link rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<link rel="stylesheet" href="common.css">
+
+<style>
+.card { margin: 10px; }
+
+.hint { font-size: 12px; color: #666; margin-top: 4px; }
+.warn { color: #e53935; font-size: 13px; margin-top: 6px; }
+
+.toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.toolbar .btn { flex: 0 0 auto; }
+.counter { font-size: 13px; color: #555; margin-left: auto; }
+.counter.over { color: #e53935; font-weight: 600; }
+
+.leaf {
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  padding: 6px 8px;
+  margin-top: 6px;
+  background: #fff;
+}
+.leaf.on      { border-left: 5px solid #009688; background: #f4fbfa; }
+.leaf.missing { border-left: 5px solid #ffb300; }
+.leaf.off     { color: #999; }
+
+.leaf-head { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.leaf-head input { width: auto; margin: 0; }
+.leaf-path { font-family: monospace; font-size: 13px; word-break: break-all; flex: 1; }
+.leaf-val  { font-family: monospace; font-size: 12px; color: #555; white-space: nowrap; }
+
+.leaf-edit {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+.leaf-edit label { font-size: 11px; color: #666; display: block; }
+.leaf-edit input, .leaf-edit select { width: 100%; }
+.leaf-edit input[readonly] { background: #eee; color: #555; }
+</style>
+</head>
+
+<body>
+
+<header>
+  <button class="header-back" onclick="location.href='provisioning.html'">
+    <i class="fas fa-arrow-left"></i>
+  </button>
+  <i class="fas fa-globe"></i>
+  <span id="title">Параметри REST</span>
+  <span id="memBadge" class="mem-badge" onclick="alert(this.title)">Пам'ять…</span>
+</header>
+
+<div id="memBanner" class="mem-banner" style="display:none"></div>
+
+<div class="card">
+  <div id="devInfo">Завантаження…</div>
+  <div id="tokenWarn"></div>
+  <div class="hint">
+    Пристрій шле JSON на <code>POST /api/data?addr=…</code>. Позначте значення, які
+    контролер має приймати, — решту пакета він пропускає, не витрачаючи пам'ять.
+    Ім'я параметра стає частиною ключа: застосунки прив'язані до нього, тож у збережених
+    параметрів ім'я не змінюється.
+  </div>
+</div>
+
+<div class="card">
+  <div class="toolbar">
+    <button class="btn btn-secondary" id="refreshBtn" onclick="refreshSample()">
+      <i class="fas fa-rotate"></i> Оновити зразок
+    </button>
+    <button class="btn btn-primary" id="saveBtn" onclick="save()">
+      <i class="fas fa-floppy-disk"></i> Зберегти
+    </button>
+    <span id="counter" class="counter"></span>
+  </div>
+  <div id="sampleState" class="hint"></div>
+  <div id="leaves"></div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script src="memstatus.js"></script>
+<script>
+
+const DEV = new URLSearchParams(location.search).get('dev') || '';
+
+const TYPES = [
+  [0, 'Інше'],
+  [1, 'Температура'],
+  [2, 'Напруга'],
+  [3, 'Струм'],
+  [4, 'Потужність'],
+  [5, 'Перемикач (0/1)'],
+  [6, 'Відсоток']
+];
+
+let device = null;
+let sampleText = null;
+let maxParams = 24;
+let otherParams = 0;
+let rows = [];           // { path, value, inSample, selectable, on, saved, name, label, type, err }
+
+function esc(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                  .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function toast(msg, error) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (error ? ' error' : '');
+  setTimeout(() => t.className = 'toast', 3000);
+}
+
+// Лист JSON → шлях "a.b[2].c"; ключі з '.' чи '[' обрати не можна
+function flatten(v, prefix, out, ok = true) {
+  if (Array.isArray(v)) {
+    v.forEach((x, i) => flatten(x, `${prefix}[${i}]`, out, ok));
+  } else if (v !== null && typeof v === 'object') {
+    for (const k of Object.keys(v)) {
+      const good = ok && k.length > 0 && !/[.\[\]]/.test(k);
+      flatten(v[k], prefix ? `${prefix}.${k}` : k, out, good);
+    }
+  } else {
+    const numeric = typeof v === 'number' || typeof v === 'boolean';
+    out.push({ path: prefix, value: v, selectable: ok && numeric && prefix.length < 40 });
+  }
+}
+
+function suggestName(path) {
+  return path.replace(/\[(\d+)\]/g, '_$1').replace(/[^A-Za-z0-9_]/g, '_').slice(0, 23);
+}
+
+function buildRows(mapList) {
+  const prev = {};
+  rows.forEach(r => prev[r.path] = r);
+
+  let leaves = [];
+  if (sampleText) {
+    try { flatten(JSON.parse(sampleText), '', leaves); }
+    catch (e) { leaves = []; }
+  }
+
+  const byPath = {};
+  (mapList || []).forEach(m => byPath[m.path] = m);
+
+  const next = leaves.map(l => {
+    const m = byPath[l.path];
+    const p = prev[l.path];
+    return {
+      path: l.path,
+      value: l.value,
+      inSample: true,
+      selectable: l.selectable || !!m,
+      saved: p ? p.saved : !!m,
+      on: p ? p.on : !!m,
+      name: p ? p.name : (m ? m.name : suggestName(l.path)),
+      label: p ? p.label : (m ? (m.label || '') : ''),
+      type: p ? p.type : (m ? (m.type || 0) : (typeof l.value === 'boolean' ? 5 : 0)),
+      err: p ? p.err : (m && m.err !== undefined ? String(m.err) : '')
+    };
+  });
+
+  // обрані раніше, але в теперішньому зразку їх немає
+  (mapList || []).forEach(m => {
+    if (next.some(r => r.path === m.path)) return;
+    const p = prev[m.path];
+    next.push({
+      path: m.path, value: undefined, inSample: false, selectable: true,
+      saved: true, on: p ? p.on : true, name: m.name,
+      label: p ? p.label : (m.label || ''),
+      type: p ? p.type : (m.type || 0),
+      err: p ? p.err : (m.err !== undefined ? String(m.err) : '')
+    });
+  });
+
+  rows = next;
+}
+
+function render() {
+  const el = document.getElementById('leaves');
+
+  if (!rows.length) {
+    el.innerHTML = '';
+  } else {
+    el.innerHTML = rows.map((r, i) => {
+      const cls = !r.selectable ? 'off' : (r.on ? (r.inSample ? 'on' : 'on missing') : '');
+      const val = r.inSample ? esc(JSON.stringify(r.value)) : '<i>немає в зразку</i>';
+      const typeOpts = TYPES.map(([v, t]) =>
+        `<option value="${v}" ${v == r.type ? 'selected' : ''}>${t}</option>`).join('');
+
+      return `
+        <div class="leaf ${cls}">
+          <label class="leaf-head">
+            <input type="checkbox" ${r.on ? 'checked' : ''} ${r.selectable ? '' : 'disabled'}
+                   onchange="toggle(${i}, this.checked)">
+            <span class="leaf-path">${esc(r.path)}</span>
+            <span class="leaf-val">${val}</span>
+          </label>
+          ${r.on ? `
+            <div class="leaf-edit">
+              <div>
+                <label>Ім'я (ключ)</label>
+                <input value="${esc(r.name)}" maxlength="23" ${r.saved ? 'readonly title="Ім\'я збереженого параметра не змінюється"' : ''}
+                       oninput="rows[${i}].name = this.value">
+              </div>
+              <div>
+                <label>Підпис</label>
+                <input value="${esc(r.label)}" placeholder="${esc(r.name)}"
+                       oninput="rows[${i}].label = this.value">
+              </div>
+              <div>
+                <label>Тип</label>
+                <select onchange="rows[${i}].type = +this.value">${typeOpts}</select>
+              </div>
+              <div>
+                <label>Значення помилки</label>
+                <input type="number" step="any" value="${esc(r.err)}" placeholder="напр. 400"
+                       title="Таке значення не записується — параметр згодом стане offline"
+                       oninput="rows[${i}].err = this.value">
+              </div>
+            </div>
+          ` : ''}
+        </div>`;
+    }).join('');
+  }
+
+  updateCounter();
+}
+
+function toggle(i, on) {
+  rows[i].on = on;
+  render();
+}
+
+function updateCounter() {
+  const n = rows.filter(r => r.on).length;
+  const c = document.getElementById('counter');
+  const limit = maxParams - otherParams;
+  c.textContent = `Обрано ${n} з ${limit}`;
+  c.className = 'counter' + (n > limit ? ' over' : '');
+}
+
+function renderSampleState() {
+  const s = document.getElementById('sampleState');
+  s.textContent = sampleText
+    ? `Зразок пакета: ${sampleText.length} байт`
+    : 'Зразок ще не отримано — чекаємо на перший пакет від пристрою…';
+}
+
+async function loadSample() {
+  const r = await fetch('/api/rest/sample?dev=' + encodeURIComponent(DEV));
+  sampleText = r.ok ? await r.text() : null;
+}
+
+async function load() {
+  try {
+    const devs = await fetch('/api/devices/list').then(r => r.json());
+    device = (devs.devices || []).find(d => d.id === DEV) || null;
+
+    if (!device) {
+      document.getElementById('devInfo').textContent = 'Пристрій не знайдено';
+      return;
+    }
+
+    document.getElementById('title').textContent = 'Параметри: ' + (device.name || device.id);
+    document.getElementById('devInfo').innerHTML =
+      `<b>🌐 ${esc(device.name || device.id)}</b>
+       <div class="hint">${esc(device.id)} · addr ${esc(device.addr)}</div>`;
+
+    document.getElementById('tokenWarn').innerHTML = device.token ? '' :
+      `<div class="warn">⚠️ Токен не задано — вразливо: будь-хто в локальній мережі може
+       надсилати дані. Задайте токен на картці пристрою.</div>`;
+
+    const map = await fetch('/api/rest/map?dev=' + encodeURIComponent(DEV)).then(r => r.json());
+    maxParams = map.maxParams || 24;
+    otherParams = map.otherParams || 0;
+
+    await loadSample();
+    buildRows(map.params);
+    renderSampleState();
+    render();
+
+    if (!sampleText) waitForSample(null);
+  } catch (e) {
+    console.error(e);
+    toast('Помилка завантаження', true);
+  }
+}
+
+// Опитуємо, доки не з'явиться новий зразок (пристрій шле пакет раз на кілька секунд)
+let waitTimer = null;
+
+function waitForSample(oldText) {
+  clearInterval(waitTimer);
+  let tries = 0;
+  const btn = document.getElementById('refreshBtn');
+  btn.disabled = true;
+
+  waitTimer = setInterval(async () => {
+    tries++;
+    await loadSample();
+
+    if ((sampleText && sampleText !== oldText) || tries >= 40) {
+      clearInterval(waitTimer);
+      btn.disabled = false;
+
+      if (sampleText && sampleText !== oldText) {
+        const map = await fetch('/api/rest/map?dev=' + encodeURIComponent(DEV)).then(r => r.json());
+        buildRows(map.params);
+        render();
+        toast('Зразок оновлено');
+      } else if (oldText !== null) {
+        toast('Новий пакет не надійшов', true);
+      }
+      renderSampleState();
+    }
+  }, 3000);
+}
+
+async function refreshSample() {
+  const r = await fetch('/api/rest/sample/refresh?dev=' + encodeURIComponent(DEV), { method: 'POST' });
+  if (!r.ok) { toast('Не вдалося', true); return; }
+
+  document.getElementById('sampleState').textContent = 'Чекаємо на наступний пакет…';
+  waitForSample(sampleText);
+}
+
+async function save() {
+  const chosen = rows.filter(r => r.on);
+  const names = new Set();
+
+  for (const r of chosen) {
+    const name = r.name.trim();
+    if (!/^[A-Za-z0-9_]{1,23}$/.test(name)) {
+      toast(`Ім'я «${name}»: латиниця, цифри, _, до 23 символів`, true);
+      return;
+    }
+    if (names.has(name)) {
+      toast(`Ім'я «${name}» повторюється`, true);
+      return;
+    }
+    names.add(name);
+  }
+
+  if (chosen.length > maxParams - otherParams) {
+    toast(`Забагато параметрів: не більше ${maxParams - otherParams}`, true);
+    return;
+  }
+
+  const payload = {
+    dev: DEV,
+    params: chosen.map(r => {
+      const p = { name: r.name.trim(), path: r.path, type: +r.type || 0 };
+      if (r.label.trim()) p.label = r.label.trim();
+      if (String(r.err).trim() !== '' && !isNaN(+r.err)) p.err = +r.err;
+      return p;
+    })
+  };
+
+  const btn = document.getElementById('saveBtn');
+  btn.disabled = true;
+
+  try {
+    const res = await fetch('/api/rest/map', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      toast(err.error || ('Помилка: ' + res.status), true);
+      return;
+    }
+
+    rows.forEach(r => r.saved = r.on);
+    rows = rows.filter(r => r.inSample || r.on);
+    render();
+    toast('Збережено');
+    loadMemStatus('memBadge', 'memBanner');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+loadMemStatus('memBadge', 'memBanner').then(load);
+
+</script>
+</body>
+</html>

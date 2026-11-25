@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+
+<meta charset="UTF-8">
+<meta name="viewport"
+      content="width=device-width, initial-scale=1.0">
+
+<title>Енергоменеджер</title>
+<link rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+
+<style>
+
+    <?!= include('common'); ?>
+.container-narrow {
+  max-width: 600px;
+}
+
+.field label {
+  font-size: 1em;
+}
+
+.status {
+  margin-top: 12px;
+  color: #009688;
+  font-size: .9em;
+}
+
+button {
+  margin-top: 20px;
+  background: #009688;
+  color: #fff;
+  border: none;
+  padding: 12px 18px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 1em;
+}
+
+.setting-row select {
+  max-width: 220px;
+}
+
+.decision-panel {
+  margin: 10px 0 20px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f2f2f2;
+  font-size: .9em;
+  white-space: pre-line;
+}
+
+.arrays-hint {
+  font-size: .85em;
+  color: #666;
+  margin: 4px 0 8px;
+}
+
+.array-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 6px;
+  align-items: end;
+  margin-bottom: 8px;
+}
+
+.array-row label {
+  display: block;
+  font-size: .75em;
+  color: #666;
+}
+
+.array-row input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.array-row button,
+.btn-add-array {
+  margin-top: 0;
+  padding: 8px 10px;
+  font-size: .9em;
+}
+
+.btn-add-array {
+  background: #e0e0e0;
+  color: #333;
+}
+
+.setting-row.checkbox {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+</style>
+
+</head>
+
+<body>
+
+<header>
+  <button class="header-back" onclick="history.back()">
+    <i class="fas fa-arrow-left"></i>
+  </button>
+  <i class="fas fa-bolt"></i>
+  Енергоменеджер
+</header>
+
+<div class="container container-narrow">
+  <div class="card">
+
+<div class="decision-panel" id="decisionPanel">
+  Завантаження стану...
+</div>
+
+<div class="settings-container">
+
+  <div class="setting-row checkbox">
+    <label>Увімкнено</label>
+    <input id="enabled" type="checkbox">
+  </div>
+
+  <div class="setting-row">
+    <label>Параметр SOC батареї</label>
+    <select id="socKey"></select>
+  </div>
+
+  <div class="setting-row">
+    <label>Реле зарядки від мережі</label>
+    <select id="controlKey"></select>
+  </div>
+
+  <div class="setting-row">
+    <label>Ємність батареї, кВт·год</label>
+    <input id="batteryCapacityKWh" type="number" step="0.1" min="0">
+  </div>
+
+  <div class="setting-row">
+    <label>Середнє споживання, кВт</label>
+    <input id="avgConsumptionKW" type="number" step="0.01" min="0">
+  </div>
+
+  <div class="setting-row">
+    <label>Загальна потужність сонячних панелей, Вт</label>
+    <input id="solarDesignPowerW" type="number" step="1" min="0">
+    <div class="arrays-hint">
+      Сума потужностей усіх панелей. Напрямок, нахил і затінення вказувати не треба:
+      енергоменеджер щодня порівнює прогноз із реальною генерацією й сам підлаштовує
+      прогноз під ваш дах — погодинно (за 1–2 тижні).
+    </div>
+  </div>
+
+  <div class="setting-row">
+    <label>Цільовий SOC зупинки зарядки, %</label>
+    <input id="targetSocPercent" type="number" step="1" min="0" max="100">
+  </div>
+
+  <div class="setting-row">
+    <label>Резерв SOC на відключення, %</label>
+    <input id="reserveSocPercent" type="number" step="1" min="0" max="100">
+  </div>
+
+  <div class="setting-row">
+    <label>Батарея «повна» (для калібрування), %</label>
+    <input id="fullSocPercent" type="number" step="1" min="50" max="100">
+  </div>
+
+  <button onclick="saveConfig()">
+    Зберегти
+  </button>
+
+</div>
+
+    <div class="status" id="status"></div>
+
+  </div>
+
+  <div class="card">
+
+    <h3><i class="fas fa-solar-panel"></i> SmartESS</h3>
+
+    <div class="arrays-hint" id="essInfo">Завантаження...</div>
+
+    <div class="arrays-hint">
+      Порожнє поле — не змінювати. Пароль хешується в браузері,
+      на сервер іде лише хеш. Збережені значення сторінка не показує.
+    </div>
+
+    <div class="settings-container">
+
+      <div class="setting-row">
+        <label>Логін</label>
+        <input id="essUser" type="text" autocomplete="off">
+      </div>
+
+      <div class="setting-row">
+        <label>Пароль</label>
+        <input id="essPassword" type="password" autocomplete="new-password">
+      </div>
+
+      <div class="setting-row">
+        <label>company-key</label>
+        <input id="essCompanyKey" type="password" autocomplete="off">
+      </div>
+
+      <div class="setting-row">
+        <label>Адреса API</label>
+        <input id="essUrl" type="text" autocomplete="off"
+               placeholder="https://web.dessmonitor.com/public/">
+      </div>
+
+      <button type="button" onclick="saveEssCreds()">
+        Зберегти облікові дані
+      </button>
+
+      <button type="button" class="btn-add-array" onclick="testEss()">
+        <i class="fas fa-plug"></i> Перевірити з'єднання
+      </button>
+
+      <button type="button" class="btn-add-array" onclick="deleteEssCreds()">
+        <i class="fas fa-trash"></i> Видалити облікові дані
+      </button>
+
+    </div>
+
+    <div class="status" id="essStatus"></div>
+
+    <div class="decision-panel" id="essResult" style="display:none"></div>
+
+  </div>
+
+</div>
+
+<script>
+
+const CONTROLLER_ID =
+  <?!= JSON.stringify(controllerId) ?>;
+
+function call(fn, ...args)
+{
+  return new Promise((resolve, reject) => {
+
+    google.script.run
+      .withSuccessHandler(resolve)
+      .withFailureHandler(reject)
+      [fn](...args);
+  });
+}
+
+function renderDecisionPanel(status)
+{
+  const panel =
+    document.getElementById('decisionPanel');
+
+  if (!status)
+  {
+    panel.textContent =
+      'Рішень ще не приймалося (недостатньо даних або вимкнено).';
+    return;
+  }
+
+  const calib = status.calibration;
+  const rates = status.rates;
+
+  const updated =
+    (calib
+      ? '\n\nКалібрування прогнозу: ' +
+        (calib.active
+          ? 'коефіцієнт ' + calib.k.toFixed(2) + ' (за ' + calib.days + ' дн.)'
+          : 'накопичуємо дані, ' + calib.days + ' з 7 дн.')
+      : '') +
+    (rates
+      ? '\nСпоживання для рішень: ніч ' + rates.nightKW.toFixed(2) +
+        ' кВт, день ' + rates.dayKW.toFixed(2) + ' кВт (' + rates.source + ')'
+      : '') +
+    '\nОновлено: ' + new Date(status.updatedAt).toLocaleString('uk-UA');
+
+  // щоденний звіт (той самий текст, що йде в Telegram)
+  if (status.report)
+  {
+    panel.textContent =
+      (status.immediate ? '🔌 Зараз іде негайний заряд від мережі\n\n' : '') +
+      status.report + updated;
+    return;
+  }
+
+  const labels = {
+    immediate: '🔌 Зарядка від мережі: негайно',
+    night: '🌙 Заплановано зарядку по нічному тарифу',
+    solar: '☀️ Зарядка не потрібна — вистачить сонця'
+  };
+
+  panel.textContent =
+    (labels[status.decision] || status.decision) +
+    '\nSOC: ' + status.socPercent.toFixed(0) + '%' +
+    ' · запас: ' + status.runwayHours.toFixed(1) + ' год' +
+    ' · прогноз сонця завтра: ' + status.forecastKWh.toFixed(1) + ' кВт·год' +
+    updated;
+}
+
+function arrayField(label, cls, value)
+{
+  return '<div><label>' + label + '</label>' +
+    '<input class="' + cls + '" type="number" step="1" min="0" value="' +
+    (value ?? '') + '"></div>';
+}
+
+// Старі налаштування з масивами (нахил/азимут) лишаються в конфігу, поки користувач не
+// змінить загальну потужність: так прогноз і накопичене калібрування не зсуваються
+let loadedArraysPowerW = null;
+
+function fillSelect(select, items, selectedKey, formatLabel)
+{
+  select.innerHTML = '';
+
+  const emptyOption =
+    document.createElement('option');
+
+  emptyOption.value = '';
+  emptyOption.textContent = '— не обрано —';
+  select.appendChild(emptyOption);
+
+  items.forEach(item => {
+
+    const opt =
+      document.createElement('option');
+
+    opt.value = item.key;
+    opt.textContent = formatLabel(item);
+
+    if (String(item.key) === String(selectedKey))
+      opt.selected = true;
+
+    select.appendChild(opt);
+  });
+}
+
+async function saveConfig()
+{
+  const config = {
+    enabled:
+      document.getElementById('enabled').checked,
+
+    socKey:
+      document.getElementById('socKey').value || null,
+
+    controlKey:
+      document.getElementById('controlKey').value || null,
+
+    controlLabel:
+      (() => {
+        const select = document.getElementById('controlKey');
+        const opt = select.options[select.selectedIndex];
+        return opt ? opt.textContent : '';
+      })(),
+
+    batteryCapacityKWh:
+      Number(document.getElementById('batteryCapacityKWh').value),
+
+    avgConsumptionKW:
+      Number(document.getElementById('avgConsumptionKW').value),
+
+    solarDesignPowerW:
+      Number(document.getElementById('solarDesignPowerW').value),
+
+    targetSocPercent:
+      Number(document.getElementById('targetSocPercent').value),
+
+    reserveSocPercent:
+      Number(document.getElementById('reserveSocPercent').value),
+
+    fullSocPercent:
+      Number(document.getElementById('fullSocPercent').value)
+  };
+
+  // потужність змінили — старі масиви з нахилом/азимутом більше не діють
+  if (loadedArraysPowerW !== null && config.solarDesignPowerW !== loadedArraysPowerW)
+    config.solarArrays = [];
+
+  try
+  {
+    await call('serverSaveEnergyConfig', CONTROLLER_ID, config);
+
+    document.getElementById('status').textContent =
+      'Збережено';
+  }
+  catch (err)
+  {
+    console.error(err);
+
+    document.getElementById('status').textContent =
+      'Помилка';
+  }
+}
+
+async function init()
+{
+  try
+  {
+    const [cfg, values, controls, status] =
+      await Promise.all([
+        call('serverGetEnergyConfig', CONTROLLER_ID),
+        call('serverGetValuesList', CONTROLLER_ID),
+        call('serverGetControlsListForEnergy', CONTROLLER_ID),
+        call('serverGetEnergyStatus', CONTROLLER_ID)
+      ]);
+
+    document.getElementById('enabled').checked =
+      !!cfg.enabled;
+
+    fillSelect(
+      document.getElementById('socKey'),
+      values,
+      cfg.socKey,
+      v => v.label + (v.valid ? ' (' + v.value + ')' : ' (offline)')
+    );
+
+    fillSelect(
+      document.getElementById('controlKey'),
+      controls,
+      cfg.controlKey,
+      c => c.label
+    );
+
+    document.getElementById('batteryCapacityKWh').value =
+      cfg.batteryCapacityKWh;
+
+    document.getElementById('avgConsumptionKW').value =
+      cfg.avgConsumptionKW || '';
+
+    const arrays = (cfg.solarArrays || []).filter(a => Number(a.powerW) > 0);
+    loadedArraysPowerW = arrays.length ? arrays.reduce((s, a) => s + Number(a.powerW), 0) : null;
+
+    document.getElementById('solarDesignPowerW').value =
+      loadedArraysPowerW ?? (cfg.solarDesignPowerW || '');
+
+    document.getElementById('targetSocPercent').value =
+      cfg.targetSocPercent;
+
+    document.getElementById('reserveSocPercent').value =
+      cfg.reserveSocPercent ?? 30;
+
+    document.getElementById('fullSocPercent').value =
+      cfg.fullSocPercent ?? 98;
+
+
+    renderDecisionPanel(status);
+  }
+  catch (err)
+  {
+    console.error(err);
+    document.getElementById('status').textContent =
+      'Помилка завантаження';
+  }
+}
+
+init();
+
+// ================== SmartESS ==================
+
+function renderEssInfo(info)
+{
+  const ready = info.user && info.hasPassword && info.hasCompanyKey;
+
+  document.getElementById('essInfo').textContent =
+    ready
+      ? 'Облікові дані збережено ✓ — логін: ' + info.user
+      : 'Облікові дані не задано повністю' +
+        (info.user ? ' (логін: ' + info.user + ')' : '') +
+        (info.hasPassword ? '' : ' · немає пароля') +
+        (info.hasCompanyKey ? '' : ' · немає company-key');
+}
+
+function setEssStatus(text)
+{
+  document.getElementById('essStatus').textContent = text;
+}
+
+async function sha1Hex(text)
+{
+  const buf =
+    await crypto.subtle.digest('SHA-1', new TextEncoder().encode(text));
+
+  return [...new Uint8Array(buf)]
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function saveEssCreds()
+{
+  const password = document.getElementById('essPassword').value;
+
+  const update = {
+    user: document.getElementById('essUser').value,
+    pwdSha1: password ? await sha1Hex(password) : '',
+    companyKey: document.getElementById('essCompanyKey').value,
+    url: document.getElementById('essUrl').value
+  };
+
+  try
+  {
+    renderEssInfo(await call('serverSaveSmartEssCreds', update));
+
+    ['essUser', 'essPassword', 'essCompanyKey', 'essUrl']
+      .forEach(id => document.getElementById(id).value = '');
+
+    setEssStatus('Збережено');
+  }
+  catch (err)
+  {
+    console.error(err);
+    setEssStatus('Помилка: ' + (err.message || err));
+  }
+}
+
+async function deleteEssCreds()
+{
+  if (!confirm('Видалити облікові дані SmartESS?'))
+    return;
+
+  try
+  {
+    renderEssInfo(await call('serverDeleteSmartEssCreds'));
+    setEssStatus('Видалено');
+  }
+  catch (err)
+  {
+    console.error(err);
+    setEssStatus('Помилка');
+  }
+}
+
+async function testEss()
+{
+  const panel = document.getElementById('essResult');
+
+  setEssStatus('Перевіряю...');
+  panel.style.display = 'none';
+
+  try
+  {
+    const r = await call('serverTestSmartEss');
+
+    if (!r.ok)
+    {
+      setEssStatus('Не вдалося: ' + r.error);
+      return;
+    }
+
+    const lines = [
+      'Інвертори (' + r.devices.length + '):',
+      ...r.devices.map(d =>
+        '• ' + d.alias +
+        (d.offsetH ? ' — годинник зсунуто на ' + (d.offsetH > 0 ? '+' : '') + d.offsetH + ' год, враховую' : ''))
+    ];
+
+    if (r.today)
+      lines.push('', 'Сьогодні: ' + r.today);
+
+    panel.textContent = lines.join('\n');
+    panel.style.display = '';
+    setEssStatus('З\'єднання є');
+  }
+  catch (err)
+  {
+    console.error(err);
+    setEssStatus('Помилка: ' + (err.message || err));
+  }
+}
+
+call('serverGetSmartEssInfo')
+  .then(renderEssInfo)
+  .catch(err => console.error(err));
+</script>
+
+</body>
+</html>

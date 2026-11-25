@@ -1,0 +1,4 @@
+(fp_lib_table
+	(version 7)
+	(lib (name "espnow")(type "KiCad")(uri "${KIPRJMOD}/espnow.pretty")(options "")(descr "Футпринти плати датчика подій"))
+)

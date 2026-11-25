@@ -1,0 +1,4 @@
+(version 1)
+# Freerouting звужує сигнальні траси біля контактів до 0,187 мм — для виробника (мін. 0,127 мм) допустимо
+(rule "track_min"
+  (constraint track_width (min 0.15mm)))

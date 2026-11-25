@@ -1,0 +1,19 @@
+Domovyk — a cloudless smart home
+Copyright © 2026 Kirill Zakharenkov
+
+Developed by Spilno studio (spilno.pro). Project site: https://domovyk.spilno.pro
+
+This product includes software and hardware designs licensed under GPL-3.0-or-later,
+AGPL-3.0-or-later, CERN-OHL-S-2.0 and CC BY-SA 4.0 (see LICENSE).
+
+If you redistribute Domovyk or a modified version, keep this NOTICE, the copyright
+lines in the source files and a link to the original repository:
+https://github.com/kzakharenkov/domovyk-home
+
+Third-party components:
+  - ESP-IDF, esp_websocket_client, microWakeWord / TensorFlow Lite Micro — Apache-2.0
+  - ArduinoJson, RTClib — MIT
+  - NimBLE-Arduino, ModbusMaster — Apache-2.0
+  - ESPAsyncWebServer — LGPL-3.0
+  - KiCad symbol and footprint libraries — CC BY-SA 4.0 with the KiCad library exception
+Their licences are in their own folders or upstream repositories.

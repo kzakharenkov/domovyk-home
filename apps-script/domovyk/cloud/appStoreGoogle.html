@@ -1,0 +1,1078 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+
+<meta charset="UTF-8">
+<meta name="viewport"
+      content="width=device-width, initial-scale=1.0">
+<base target="_top">
+
+<title>Магазин застосунків</title>
+<link rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+
+<style>
+
+    <?!= include('common'); ?>
+
+.store-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.folder-link {
+  font-size: .85em;
+  color: #009688;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.folder-link:hover { text-decoration: underline; }
+
+.apps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.app-card {
+  background: #fff;
+  border-radius: 12px;
+  padding: 14px;
+  box-shadow: 0 2px 6px rgba(0,0,0,.08);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.app-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.app-card-head i {
+  font-size: 1.6em;
+  color: #009688;
+  width: 28px;
+  text-align: center;
+}
+
+.app-card-title {
+  font-weight: 600;
+}
+
+.app-card-sub {
+  font-size: .8em;
+  color: #777;
+}
+
+.instance-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px;
+  background: #f8fafc;
+  border-radius: 8px;
+}
+
+.instance-row .instance-name {
+  font-size: .9em;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.instance-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.instance-actions button {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #667;
+  font-size: 1em;
+  padding: 4px;
+  width: auto;
+}
+
+.instance-actions button:hover { color: #009688; }
+
+.empty-hint {
+  font-size: .85em;
+  color: #999;
+  text-align: center;
+  padding: 20px;
+}
+
+.conflict-warning {
+  font-size: .78em;
+  color: #e65100;
+  background: #fff3e0;
+  border-radius: 8px;
+  padding: 6px 8px;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.manual-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.manual-buttons .btn {
+  flex: 1;
+  padding: 6px 8px;
+  font-size: .85em;
+}
+
+.field textarea {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  box-sizing: border-box;
+  font-size: 14px;
+  font-family: inherit;
+  color: #333;
+  background: #fff;
+  resize: vertical;
+}
+
+.field textarea:focus {
+  outline: 2px solid #009688;
+  border-color: #009688;
+}
+
+#customAppPrompt,
+[data-field="code"] {
+  font-family: 'Consolas', 'Courier New', monospace;
+  font-size: 12.5px;
+  background: #f8fafc;
+}
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.field-label-row .icon-btn {
+  width: 28px;
+  height: 28px;
+  font-size: 13px;
+}
+
+</style>
+
+</head>
+
+<body>
+
+<header>
+  <button class="header-back" onclick="history.back()">
+    <i class="fas fa-arrow-left"></i>
+  </button>
+  <i class="fas fa-store"></i>
+  Магазин застосунків
+</header>
+
+<div class="container">
+
+  <div class="store-toolbar">
+
+    <div class="field" style="margin-bottom:0; min-width:220px; flex:1;">
+      <label>Контролер</label>
+      <select id="controllerSelect"></select>
+    </div>
+
+    <a class="folder-link" id="folderLink" href="#" target="_blank">
+      <i class="fas fa-folder-open"></i>
+      Папка скриптів застосунків
+    </a>
+
+    <a class="folder-link" href="#" onclick="refreshDashboard(); return false;" title="Оновити всі картки на дешборді негайно, не чекаючи тригера">
+      <i class="fas fa-rotate"></i>
+      Оновити дешборд
+    </a>
+
+  </div>
+
+  <div id="appsGrid" class="apps-grid"></div>
+
+  <div id="emptyHint" class="empty-hint hidden">
+    Застосунків поки немає — покладіть скрипт-проєкт застосунку
+    в папку вище, і після його першого запуску він з'явиться тут.
+  </div>
+
+</div>
+
+<!-- ===== Генерик-форма інстансу ===== -->
+<div class="modal-backdrop" id="instanceModal">
+  <div class="modal">
+
+    <button class="modal-close" onclick="closeInstanceModal()">✕</button>
+
+    <h3 id="instanceModalTitle">Налаштування</h3>
+
+    <div class="field">
+      <label>Назва</label>
+      <input type="text" id="instanceName" placeholder="Назва інстансу">
+    </div>
+
+    <div class="field">
+      <label style="display:flex; align-items:center; justify-content:space-between;">
+        Увімкнено
+        <label class="switch">
+          <input type="checkbox" id="instanceEnabled" checked>
+          <span class="slider"></span>
+        </label>
+      </label>
+    </div>
+
+    <div id="instanceFields"></div>
+
+    <div class="modal-actions">
+      <button class="btn btn-secondary" onclick="closeInstanceModal()">Скасувати</button>
+      <button class="btn btn-primary" onclick="saveInstanceFromModal()">Зберегти</button>
+    </div>
+
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+
+const APP_URL = <?!= JSON.stringify(APP_URL) ?>;
+
+// Apps Script рендерить сторінку у вкладеному iframe
+// (userCodeAppPanel) — window.location.href навігує лише цей
+// iframe і зовні виглядає так, ніби клік нічого не робить.
+// top.location.href навігує весь браузерний таб.
+function navigateTop(url) {
+  try {
+    top.location.href = url;
+  } catch (e) {
+    window.location.href = url;
+  }
+}
+
+let apps = [];
+let currentControllerId = <?!= JSON.stringify(controllerId || "") ?>;
+let valuesList = [];
+let controlsList = [];
+
+let modalAppId = null;
+let modalInstance = null;
+
+function call(fn, ...args) {
+  return new Promise((resolve, reject) => {
+    google.script.run
+      .withSuccessHandler(resolve)
+      .withFailureHandler(reject)
+      [fn](...args);
+  });
+}
+
+function showToast(text, isError) {
+  const toast = document.getElementById('toast');
+  toast.textContent = text;
+  toast.classList.toggle('error', !!isError);
+  toast.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => toast.classList.remove('show'), 2500);
+}
+
+// ===== КОНТРОЛЕРИ =====
+
+function fillControllers(controllers) {
+
+  const select = document.getElementById('controllerSelect');
+
+  try {
+    select.innerHTML = '';
+
+    if (!controllers.length) {
+      select.innerHTML = '<option value="">Немає доступних контролерів</option>';
+      return;
+    }
+
+    controllers.forEach(c => {
+      const opt = document.createElement('option');
+      opt.value = c.id;
+      opt.textContent = `${c.name} (v${c.fwVersion})`;
+      select.appendChild(opt);
+    });
+
+    if (currentControllerId) {
+      select.value = currentControllerId;
+    }
+
+    if (!select.value) {
+      currentControllerId = select.value = controllers[0].id;
+    } else {
+      currentControllerId = select.value;
+    }
+
+    select.onchange = () => {
+      currentControllerId = select.value;
+      refreshAll();
+    };
+
+  } catch (e) {
+    console.error(e);
+    select.innerHTML = '<option value="">Помилка завантаження</option>';
+  }
+}
+
+// ===== ДАНІ КОНТРОЛЕРА =====
+// Значення, керування й інстанси — одним викликом
+
+function applyControllerData(data) {
+  valuesList = data.values || [];
+  controlsList = data.controls || [];
+  appInstancesCache = data.instances || {};
+}
+
+async function loadControllerData() {
+
+  if (!currentControllerId) {
+    applyControllerData({});
+    return;
+  }
+
+  applyControllerData(
+    await call('serverGetStoreControllerData', currentControllerId)
+  );
+}
+
+async function refreshDashboard() {
+  try {
+    await call('serverRefreshAllPublishedStatuses');
+    showToast('Дешборд оновлено');
+  } catch (e) {
+    console.error(e);
+    showToast('Помилка оновлення дешборда', true);
+  }
+}
+
+// ===== РЕНДЕР =====
+
+function renderApps() {
+
+  const grid = document.getElementById('appsGrid');
+  const emptyHint = document.getElementById('emptyHint');
+
+  grid.innerHTML = '';
+
+  emptyHint.classList.toggle('hidden', apps.length > 0);
+
+  apps.forEach(app => {
+
+    const instances =
+      currentControllerId
+        ? appInstancesCache[app.id] || []
+        : [];
+
+    const card = document.createElement('div');
+    card.className = 'app-card';
+
+    card.innerHTML = `
+      <div class="app-card-head">
+        <i class="fa-solid ${app.icon}"></i>
+        <div>
+          <div class="app-card-title">${app.name}</div>
+          <div class="app-card-sub">${app.singleton ? 'Один інстанс на контролер' : 'Декілька інстансів'}</div>
+        </div>
+      </div>
+      ${app.conflictRisk ? `
+        <div class="conflict-warning">
+          <i class="fas fa-triangle-exclamation"></i>
+          <span>Ця автоматика керує реле сама. Не вмикайте її для того ж
+          control-ключа, що вже займає локальний застосунок на пристрої —
+          обидва можуть смикати те саме реле незалежно.</span>
+        </div>
+      ` : ''}
+      ${app.driveMoveError ? `
+        <div class="conflict-warning">
+          <i class="fas fa-triangle-exclamation"></i>
+          <span>Не вдалося перемістити файл застосунку в папку магазину: ${app.driveMoveError}</span>
+        </div>
+      ` : ''}
+      <div class="instances-container"></div>
+      <div class="card-buttons"></div>
+    `;
+
+    const instancesContainer = card.querySelector('.instances-container');
+    const buttonsContainer = card.querySelector('.card-buttons');
+
+    if (app.singleton) {
+
+      const inst = instances.find(i => i.id === 'default');
+
+      const btn = document.createElement('button');
+      btn.className = 'btn btn-primary btn-full';
+      btn.innerHTML = '<i class="fas fa-gear"></i> Налаштування';
+      btn.onclick = () => app.hasCustomUI
+        ? openCustomApp(app)
+        : openInstanceModal(app, inst || { id: 'default', enabled: true });
+      buttonsContainer.appendChild(btn);
+
+      if (!app.hasCustomUI && inst) {
+        const row = document.createElement('div');
+        row.className = 'instance-row';
+        row.innerHTML = `
+          <span class="instance-name">
+            ${inst.enabled === false ? '⏸ Вимкнено' : '✅ Увімкнено'}
+          </span>
+        `;
+        instancesContainer.appendChild(row);
+      }
+
+      if (app.manualControlField && inst && inst[app.manualControlField]) {
+        buttonsContainer.appendChild(
+          buildManualButtons(inst[app.manualControlField])
+        );
+      }
+
+    } else {
+
+      instances.forEach(inst => {
+
+        const row = document.createElement('div');
+        row.className = 'instance-row';
+
+        row.innerHTML = `
+          <span class="instance-name">
+            ${inst.enabled === false ? '⏸' : '✅'} ${inst.name || inst.id}
+          </span>
+          <span class="instance-actions">
+            <button title="Редагувати"><i class="fas fa-pen"></i></button>
+            <button title="Видалити"><i class="fas fa-trash"></i></button>
+          </span>
+        `;
+
+        const [editBtn, deleteBtn] = row.querySelectorAll('button');
+
+        editBtn.onclick = () => openInstanceModal(app, inst);
+        deleteBtn.onclick = () => deleteInstance(app, inst);
+
+        instancesContainer.appendChild(row);
+
+        if (app.manualControlField && inst[app.manualControlField]) {
+          instancesContainer.appendChild(
+            buildManualButtons(inst[app.manualControlField])
+          );
+        }
+      });
+
+      const addBtn = document.createElement('button');
+      addBtn.className = 'btn btn-secondary btn-full';
+      addBtn.innerHTML = '<i class="fas fa-plus"></i> Додати';
+      addBtn.onclick = () => openInstanceModal(app, { enabled: true });
+      buttonsContainer.appendChild(addBtn);
+    }
+
+    grid.appendChild(card);
+  });
+}
+
+// ===== ІНСТАНСИ: ЗАВАНТАЖЕННЯ =====
+
+let appInstancesCache = {};
+
+async function loadAllInstances() {
+
+  if (!currentControllerId) {
+    appInstancesCache = {};
+    return;
+  }
+
+  // усі застосунки одним викликом (раніше — по виклику на кожен)
+  appInstancesCache =
+    await call('serverGetAllAppInstances', currentControllerId);
+}
+
+// ===== РУЧНЕ КЕРУВАННЯ (напр. device_control, charger) =====
+
+function buildManualButtons(controlKey) {
+
+  const wrap = document.createElement('div');
+  wrap.className = 'manual-buttons';
+
+  const onBtn = document.createElement('button');
+  onBtn.className = 'btn btn-primary';
+  onBtn.textContent = 'Увімк';
+  onBtn.onclick = () => sendManualControl(controlKey, 1);
+
+  const offBtn = document.createElement('button');
+  offBtn.className = 'btn btn-secondary';
+  offBtn.textContent = 'Вимк';
+  offBtn.onclick = () => sendManualControl(controlKey, 0);
+
+  wrap.appendChild(onBtn);
+  wrap.appendChild(offBtn);
+
+  return wrap;
+}
+
+async function sendManualControl(controlKey, state) {
+
+  try {
+    // контролер читає payload.value.state — голе число давало state = 0
+    await call('serverqueueControl', currentControllerId, controlKey, { state: state });
+    showToast('Команду відправлено в чергу');
+  } catch (e) {
+    console.error(e);
+    showToast('Помилка відправлення команди', true);
+  }
+}
+
+// ===== КАСТОМНА СТОРІНКА (напр. energyGoogle) =====
+
+function openCustomApp(app) {
+
+  if (!currentControllerId) {
+    showToast('Оберіть контролер', true);
+    return;
+  }
+
+  const url =
+    APP_URL + '?page=' + encodeURIComponent(app.customPage) +
+    '&controllerId=' + encodeURIComponent(currentControllerId);
+
+  navigateTop(url);
+}
+
+// ===== ГЕНЕРИК-ФОРМА ІНСТАНСУ =====
+
+function fieldInputHtml(field, currentValue) {
+
+  const name = field.name;
+
+  if (field.kind === 'checkbox') {
+    const checked = currentValue !== undefined ? !!currentValue : !!field.default;
+    return `
+      <div class="field">
+        <label style="display:flex; align-items:center; justify-content:space-between;">
+          ${field.label || name}
+          <label class="switch">
+            <input type="checkbox" data-field="${name}" ${checked ? 'checked' : ''}>
+            <span class="slider"></span>
+          </label>
+        </label>
+      </div>
+    `;
+  }
+
+  if (field.kind === 'valueKey' || field.kind === 'controlKey') {
+
+    const options = field.kind === 'valueKey' ? valuesList : controlsList;
+    const selected = currentValue !== undefined ? currentValue : field.default;
+
+    const optionsHtml = ['<option value="">— не обрано —</option>']
+      .concat(options.map(o => {
+        const label = o.label || o.key;
+        const isSelected = String(o.key) === String(selected) ? 'selected' : '';
+        return `<option value="${o.key}" ${isSelected}>${label}</option>`;
+      }))
+      .join('');
+
+    return `
+      <div class="field">
+        <label>${field.label || name}</label>
+        <select data-field="${name}">${optionsHtml}</select>
+      </div>
+    `;
+  }
+
+  if (field.kind === 'textarea') {
+    const value = currentValue !== undefined ? currentValue : (field.default ?? '');
+    return `
+      <div class="field">
+        <label>${field.label || name}</label>
+        <textarea data-field="${name}" rows="4">${value}</textarea>
+      </div>
+    `;
+  }
+
+  const type = field.kind === 'number' ? 'number' : 'text';
+  const value = currentValue !== undefined ? currentValue : (field.default ?? '');
+
+  return `
+    <div class="field">
+      <label>${field.label || name}</label>
+      <input type="${type}" ${type === 'number' ? 'step="any"' : ''} data-field="${name}" value="${value}">
+    </div>
+  `;
+}
+
+// --------------------------------------------------
+// Конструктор додатків: живий промпт для AI-агента + перевірка
+// синтаксису вставленого коду перед збереженням.
+// --------------------------------------------------
+
+const CUSTOM_APP_PROMPT_TEMPLATE_HEADER =
+`Напиши Google Apps Script функцію для розумного дому. Вимоги:
+
+1. Функція повинна називатись рівно так: function runCustomApp(ctx) { ... }
+2. Використовуй ЛИШЕ методи об'єкта ctx, наведені нижче.
+3. Без нескінченних циклів і без Utilities.sleep — функція виконується в спільному тригері раз на кілька хвилин.
+
+Доступний контекст (ctx):
+- ctx.controllerId: string — id контролера
+- ctx.instance: object — поточний конфіг цього інстансу (усі поля форми)
+- ctx.getValues(): [{key, label, value, valid}] — усі виміряні значення на цьому контролері
+- ctx.getControls(): [{key, label}] — усі доступні реле/control-ключі на цьому контролері
+- ctx.queueControl(key, state): ставить команду на реле в чергу (state — 0 або 1)
+- ctx.sendTelegram(text): надсилає повідомлення в Telegram
+- ctx.getState(): object|null — стан, збережений попереднім запуском (для пам'яті між тіками)
+- ctx.setState(obj): зберігає довільний JSON-стан до наступного запуску
+- ctx.publishStatus({value, status, online}): показує статус на дешборді (status: "OK"|"WARN"|"ERROR")
+
+Кнопка "Тест" у магазині виконує цю саму функцію з живими поточними
+значеннями, але queueControl/sendTelegram/setState/publishStatus лише
+логуються (нічого не відправляється насправді) — це нормально, окремої
+тестової функції писати не потрібно.`;
+
+function buildCustomAppPrompt(instance) {
+
+  const valuesText = valuesList.length
+    ? valuesList.map(v =>
+        `- ${v.key} — ${v.label}` + (v.valid ? ` (поточне: ${v.value})` : ' (офлайн)')
+      ).join('\n')
+    : '(немає даних — оберіть контролер)';
+
+  const controlsText = controlsList.length
+    ? controlsList.map(c => `- ${c.key} — ${c.label}`).join('\n')
+    : '(немає даних — оберіть контролер)';
+
+  const description = (instance.description || '').trim() || '(опис ще не вказано)';
+
+  return CUSTOM_APP_PROMPT_TEMPLATE_HEADER + `
+
+Що повинен робити додаток:
+${description}
+
+Доступні виміряні значення на цьому контролері:
+${valuesText}
+
+Доступні реле/control-параметри на цьому контролері:
+${controlsText}
+
+Поверни ЛИШЕ код функції runCustomApp, без пояснень.`;
+}
+
+function customAppFieldsHtml(instance) {
+  return `
+    <div class="field">
+      <label>Опис: що повинен робити додаток</label>
+      <textarea data-field="description" rows="3"
+        placeholder="Напр.: якщо температура на вулиці нижче 2°C, вмикати реле підігріву труби">${instance.description || ''}</textarea>
+    </div>
+
+    <div class="field">
+      <div class="field-label-row">
+        <label style="margin-bottom:0">Промпт для AI-агента</label>
+        <button type="button" class="icon-btn" id="copyPromptBtn" title="Копіювати">
+          <i class="fas fa-copy"></i>
+        </button>
+      </div>
+      <textarea id="customAppPrompt" rows="10" readonly></textarea>
+    </div>
+
+    <div class="field">
+      <label>Код (вставте відповідь AI)</label>
+      <textarea data-field="code" rows="8"
+        placeholder="function runCustomApp(ctx) { ... }">${instance.code || ''}</textarea>
+      <div id="customCodeError" style="color:#e53935; font-size:.8em; margin-top:4px;"></div>
+    </div>
+
+    <div class="field">
+      <button type="button" class="btn btn-secondary btn-full" onclick="runCustomAppTest()">
+        <i class="fas fa-flask"></i> Тест (без реальних дій)
+      </button>
+      <div id="customAppTestResults" style="
+        display:none; margin-top:8px; padding:8px; border-radius:8px;
+        background:#f8fafc; font-family:'Consolas','Courier New',monospace;
+        font-size:12px; white-space:pre-wrap;"></div>
+    </div>
+  `;
+}
+
+// Сухий прогін коду прямо в браузері: ctx.queueControl/sendTelegram/
+// setState/publishStatus лише пишуть у лог, нічого реально не
+// відправляється — браузерний JS фізично не має доступу до
+// PropertiesService/UrlFetchApp тощо, тож це безпечно за визначенням.
+function runCustomAppTest() {
+
+  const resultsEl = document.getElementById('customAppTestResults');
+  resultsEl.style.display = 'block';
+
+  const code =
+    (document.querySelector('#instanceFields [data-field="code"]').value || '').trim();
+
+  if (!code) {
+    resultsEl.textContent = 'Спершу вставте код.';
+    return;
+  }
+
+  const log = [];
+
+  const ctx = {
+    controllerId: currentControllerId,
+    instance: modalInstance,
+    getValues: () => valuesList,
+    getControls: () => controlsList,
+    queueControl: (key, state) => log.push(`🔌 queueControl(${JSON.stringify(key)}, ${JSON.stringify(state)})`),
+    sendTelegram: (text) => log.push(`💬 sendTelegram(${JSON.stringify(text)})`),
+    getState: () => null,
+    setState: (obj) => log.push(`💾 setState(${JSON.stringify(obj)})`),
+    publishStatus: (status) => log.push(`📊 publishStatus(${JSON.stringify(status)})`)
+  };
+
+  try {
+    const fn = new Function('ctx', code + '\nreturn runCustomApp(ctx);');
+    const returnValue = fn(ctx);
+
+    log.push('✅ Виконано без помилок' +
+      (returnValue !== undefined ? ` (повернуто: ${JSON.stringify(returnValue)})` : ''));
+
+  } catch (e) {
+    log.push('❌ Помилка: ' + e.message);
+  }
+
+  resultsEl.textContent =
+    log.length ? log.join('\n') : '(функція нічого не викликала з ctx)';
+}
+
+function wireCustomAppPromptPreview(instance) {
+
+  const descEl = document.querySelector('#instanceFields [data-field="description"]');
+  const promptEl = document.getElementById('customAppPrompt');
+
+  function refresh() {
+    promptEl.value =
+      buildCustomAppPrompt(Object.assign({}, instance, { description: descEl.value }));
+  }
+
+  refresh();
+  descEl.addEventListener('input', refresh);
+
+  document.getElementById('copyPromptBtn').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(promptEl.value);
+    } catch (e) {
+      promptEl.removeAttribute('readonly');
+      promptEl.select();
+      document.execCommand('copy');
+      promptEl.setAttribute('readonly', 'true');
+    }
+    showToast('Промпт скопійовано');
+  };
+}
+
+// Спільні поля на кожній картці незалежно від типу (як
+// buildIconSettings/buildViewSettings/buildUnitSettings/
+// buildAlertSettings в локальному application.html).
+const UNIT_OPTIONS = ['', '%', '°C', 'В', 'А', 'кВт', 'Вт'];
+
+function commonFieldsHtml(app, instance) {
+
+  const icon = instance.icon || app.icon || 'fa-circle';
+  const view = instance.view || app.defaultView || 'icon';
+  const unit = instance.unit || '';
+
+  let html = `
+    <div class="field">
+      <label>Іконка (FontAwesome)</label>
+      <input type="text" data-common="icon" value="${icon}" placeholder="fa-circle">
+    </div>
+
+    <div class="field">
+      <label>Відображення на дешборді</label>
+      <select data-common="view">
+        <option value="card"    ${view === 'card' ? 'selected' : ''}>Card</option>
+        <option value="icon"    ${view === 'icon' ? 'selected' : ''}>Icon</option>
+        <option value="value"   ${view === 'value' ? 'selected' : ''}>Value</option>
+        <option value="alert"   ${view === 'alert' ? 'selected' : ''}>Alert</option>
+        <option value="weather" ${view === 'weather' ? 'selected' : ''}>Weather</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label>Одиниці виміру</label>
+      <select data-common="unit">
+        ${UNIT_OPTIONS.map(u =>
+          `<option value="${u}" ${u === unit ? 'selected' : ''}>${u || 'Без одиниць'}</option>`
+        ).join('')}
+      </select>
+    </div>
+  `;
+
+  if (app.hasAlert) {
+
+    const defaults = app.alertDefaults || {};
+
+    const alertText  = instance.alertText  !== undefined ? instance.alertText  : (defaults.alertText  || '');
+    const normalText = instance.normalText !== undefined ? instance.normalText : (defaults.normalText || '');
+    const night      = instance.night !== undefined ? instance.night : !!defaults.night;
+
+    html += `
+      <div class="field">
+        <label>Текст алерта</label>
+        <input type="text" data-common="alertText" value="${alertText}">
+      </div>
+
+      <div class="field">
+        <label>Текст нормалізації</label>
+        <input type="text" data-common="normalText" value="${normalText}">
+      </div>
+
+      <div class="field">
+        <label style="display:flex; align-items:center; justify-content:space-between;">
+          Дозволити вночі
+          <label class="switch">
+            <input type="checkbox" data-common="night" ${night ? 'checked' : ''}>
+            <span class="slider"></span>
+          </label>
+        </label>
+      </div>
+    `;
+  }
+
+  return html;
+}
+
+function openInstanceModal(app, instance) {
+
+  if (!currentControllerId) {
+    showToast('Оберіть контролер', true);
+    return;
+  }
+
+  modalAppId = app.id;
+  modalInstance = instance;
+
+  document.getElementById('instanceModalTitle').textContent = app.name;
+  document.getElementById('instanceName').value = instance.name || '';
+  document.getElementById('instanceName').closest('.field').style.display =
+    app.singleton ? 'none' : '';
+  document.getElementById('instanceEnabled').checked = instance.enabled !== false;
+
+  const fieldsContainer = document.getElementById('instanceFields');
+
+  if (app.id === 'custom_app') {
+
+    fieldsContainer.innerHTML =
+      customAppFieldsHtml(instance) + commonFieldsHtml(app, instance);
+
+    wireCustomAppPromptPreview(instance);
+
+  } else {
+
+    fieldsContainer.innerHTML =
+      (app.settingsSchema || [])
+        .filter(f => f.name !== 'enabled')
+        .map(f => fieldInputHtml(f, instance[f.name]))
+        .join('')
+      + commonFieldsHtml(app, instance);
+  }
+
+  document.getElementById('instanceModal').classList.add('show');
+}
+
+function closeInstanceModal() {
+  document.getElementById('instanceModal').classList.remove('show');
+  modalAppId = null;
+  modalInstance = null;
+}
+
+async function saveInstanceFromModal() {
+
+  if (!modalAppId)
+    return;
+
+  const app = apps.find(a => a.id === modalAppId);
+
+  const instance = Object.assign({}, modalInstance, {
+    id: app.singleton ? 'default' : (modalInstance.id || undefined),
+    enabled: document.getElementById('instanceEnabled').checked
+  });
+
+  if (!app.singleton) {
+    instance.name = document.getElementById('instanceName').value.trim();
+  }
+
+  document.querySelectorAll('#instanceFields [data-field]').forEach(el => {
+
+    const name = el.dataset.field;
+    let value;
+
+    if (el.type === 'checkbox') {
+      value = el.checked;
+    } else if (el.tagName === 'SELECT') {
+      value = el.value ? Number(el.value) || el.value : null;
+    } else if (el.type === 'number') {
+      value = el.value === '' ? null : Number(el.value);
+    } else {
+      value = el.value;
+    }
+
+    instance[name] = value;
+  });
+
+  document.querySelectorAll('#instanceFields [data-common]').forEach(el => {
+
+    const name = el.dataset.common;
+
+    instance[name] = el.type === 'checkbox' ? el.checked : el.value;
+  });
+
+  if (app.id === 'custom_app') {
+
+    const errorEl = document.getElementById('customCodeError');
+    errorEl.textContent = '';
+
+    const code = (instance.code || '').trim();
+
+    if (code) {
+      try {
+        new Function('ctx', code + '\nreturn runCustomApp(ctx);');
+      } catch (e) {
+        errorEl.textContent = 'Помилка синтаксису в коді: ' + e.message;
+        showToast('Виправте помилку в коді перед збереженням', true);
+        return;
+      }
+    }
+  }
+
+  try {
+    await call('serverSaveAppInstance', app.id, currentControllerId, instance);
+    showToast('Збережено');
+    closeInstanceModal();
+    await loadAllInstances();
+    renderApps();
+  } catch (e) {
+    console.error(e);
+    showToast('Помилка збереження', true);
+  }
+}
+
+async function deleteInstance(app, instance) {
+
+  try {
+    await call('serverDeleteAppInstance', app.id, currentControllerId, instance.id);
+    showToast('Видалено');
+
+    // Оптимістично прибираємо з локального кешу одразу — не
+    // чекаємо мережевий round-trip, щоб рядок не "висів" на
+    // картці до наступного перезавантаження.
+    if (appInstancesCache[app.id]) {
+      appInstancesCache[app.id] =
+        appInstancesCache[app.id].filter(i => i.id !== instance.id);
+    }
+
+    renderApps();
+
+    await loadAllInstances();
+    renderApps();
+  } catch (e) {
+    console.error(e);
+    showToast('Помилка видалення', true);
+  }
+}
+
+// ===== ІНІЦІАЛІЗАЦІЯ =====
+
+async function refreshAll() {
+
+  await loadControllerData();
+  renderApps();
+}
+
+// Deep-link з дешборда ("Налаштування" на картці): ?openApp=<appId>
+// &openInstance=<instanceId> одразу відкриває модалку цього інстансу.
+async function openFromUrlParams() {
+
+  const params = new URLSearchParams(window.location.search);
+
+  const openAppId = params.get('openApp');
+  const openInstanceId = params.get('openInstance');
+
+  if (!openAppId)
+    return;
+
+  const app = apps.find(a => a.id === openAppId);
+
+  if (!app) {
+    showToast('Застосунок не знайдено в каталозі', true);
+    return;
+  }
+
+  if (app.hasCustomUI) {
+    openCustomApp(app);
+    return;
+  }
+
+  const instances = appInstancesCache[app.id] || [];
+
+  const instance =
+    instances.find(i => i.id === openInstanceId) ||
+    { id: openInstanceId || 'default', enabled: true };
+
+  openInstanceModal(app, instance);
+}
+
+// Усе для першого показу — одним викликом serverGetStoreBundle
+async function init() {
+
+  try {
+    const bundle = await call('serverGetStoreBundle', currentControllerId);
+
+    currentControllerId = bundle.controllerId;
+    fillControllers(bundle.controllers);
+
+    apps = bundle.apps || [];
+    applyControllerData(bundle);
+
+    if (bundle.folderUrl)
+      document.getElementById('folderLink').href = bundle.folderUrl;
+
+  } catch (e) {
+    console.error(e);
+
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'Помилка завантаження: ' + (e && e.message ? e.message : e);
+
+    const select = document.getElementById('controllerSelect');
+    select.innerHTML = '';
+    select.appendChild(opt);
+  }
+
+  renderApps();
+  await openFromUrlParams();
+}
+
+init();
+
+</script>
+
+</body>
+</html>

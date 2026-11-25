@@ -1,0 +1,293 @@
+{
+  "catalog": [
+    {
+      "id": "value_control",
+      "enabled": true,
+      "type": 2,
+      "icon": "fa-plug",
+      "unit": "",
+      "view": "alert",
+      "inputs": [ {
+          "name": "any",
+          "label": "Значення з пристрою",
+          "paramType": "",
+          "required": true
+        }],
+      "controls": [
+        {
+          "name": "output",
+          "label": "Вихід (необов'язково)",
+          "optional": true
+        }
+      ],
+      "preset": [
+        {
+          "name": "hlimit",
+          "label": "Верхня межа",
+          "value": 0
+        },
+        {
+          "name": "llimit",
+          "label": "Нижня межа",
+          "value": -1
+        },
+        {
+          "name": "invert",
+          "label": "Інвертувати вихід (у тривозі — вимкнено)",
+          "type": "bool",
+          "value": 0
+        }
+      ],
+      "alert": {
+        "id": "",
+        "alertText": "",
+        "normalText": "",
+        "alertAudio": "",
+        "normalAudio": "",
+        "night": false
+      },
+      "name": "Контроль значення",
+      "tooltip": "Контроль значення"
+    },
+    {
+      "id": "charger",
+      "enabled": true,
+      "type": 2,
+      "icon": "fa-car",
+      "unit": "",
+      "view": "card",
+      "inputs": [
+        {
+          "name": "voltage",
+          "label": "Напруга",
+          "paramType": "",
+          "required": true
+        },
+        {
+          "name": "power",
+          "label": "Потужність",
+          "paramType": "",
+          "required": true
+        },
+        {
+          "name": "temp",
+          "label": "Температура",
+          "paramType": "",
+          "required": true
+        }
+      ],
+      "controls": [
+        {
+          "name": "pswitch",
+          "label": "Реле зарядки"
+        }
+      ],
+      "preset": [
+        {
+          "name": "battery",
+          "label": "Ємність АКБ",
+          "value": 18.5
+        }
+      ],
+      "alert": {
+        "id": "1779969167",
+        "alertText": "⛽ Заряд розпочався",
+        "normalText": "⛽ Заряд завершено",
+        "alertAudio": "",
+        "normalAudio": "/audio/charge_complete.wav",
+        "night": false
+      },
+      "name": "Зарядка електромобіля",
+      "tooltip": "Зарядка електромобіля",
+      "user_defined": [
+        {
+          "name": "SOC",
+          "label": "Залишок заряду",
+          "value": 30
+        }
+      ]
+    },
+    {
+      "id": "device_control",
+      "enabled": true,
+      "type": 2,
+      "icon": "fa-seedling",
+      "unit": "",
+      "view": "card",
+      "inputs": [],
+      "controls": [  {
+          "name": "pswitch",
+          "label": "Реле зарядки"
+        }],
+      "preset": [],
+      "name": "Контроль пристрою",
+      "tooltip": "Контроль пристрою"
+    },
+    {
+      "id": "time_control_value",
+      "enabled": true,
+      "type": 2,
+      "icon": "fa-faucet",
+      "unit": "",
+      "view": "alert",
+      "inputs": [
+		{
+          "name": "any",
+          "label": "Значення з пристрою",
+          "paramType": "",
+          "required": true
+        }
+      ],
+      "controls": [],
+      "preset": [
+        {
+          "name": "time",
+          "label": "Час (хв)",
+          "value": 30
+        }
+      ],
+      "alert": {
+        "id": "",
+        "alertText": "🚰 Насос працює більше 30 хвилин",
+        "normalText": "",
+        "alertAudio": "/audio/NOTIFY_PUMP_OVERRUN.wav",
+        "normalAudio": "",
+        "night": false
+      },
+      "name": "Час роботи пристрою",
+      "tooltip": "Час роботи пристрою"
+    },
+    {
+      "id": "thermostat",
+      "enabled": true,
+      "type": 2,
+      "icon": "fa-temperature-half",
+      "group": {
+        "id": 1,
+        "enabled": true
+      },
+      "unit": "°C",
+      "view": "card",
+      "inputs": [
+        {
+          "name": "temperature",
+          "label": "Температура",
+          "paramType": 1,
+          "required": true
+        }
+      ],
+      "controls": [
+        {
+          "name": "valve",
+          "label": "Клапан",
+          "optional": true
+        },
+        {
+          "name": "boiler",
+          "label": "Котел"
+        }
+      ],
+      "preset": [
+        {
+          "name": "dhlimit",
+          "label": "Денна верхня межа",
+          "value": 24.5
+        },
+        {
+          "name": "dllimit",
+          "label": "Денна нижня межа",
+          "value": 20
+        },
+        {
+          "name": "nhlimit",
+          "label": "Нічна верхня межа",
+          "value": 80
+        },
+        {
+          "name": "nllimit",
+          "label": "Нічна нижня межа",
+          "value": 0
+        }
+      ],
+      "alert": {
+        "id": "",
+        "alertText": "",
+        "normalText": "🪟 Провітрювання завершено: {name}. Можна закривати вікно.",
+        "alertAudio": "",
+        "normalAudio": "/audio/AIRING_DONE.wav",
+        "night": true
+      },
+      "name": "Термостат",
+      "tooltip": "Термостат"
+    },
+    {
+      "id": "solar_state",
+      "enabled": true,
+      "type": 2,
+      "icon": "fa-solar-panel",
+      "unit": "Вт",
+      "view": "weather",
+      "inputs": [
+        {
+          "name": "temperature",
+          "label": "Температура",
+          "paramType": 1,
+          "required": true
+        },
+        {
+          "name": "current",
+          "label": "Струм",
+          "paramType": 1,
+          "required": true
+        }
+      ],
+      "controls": [],
+      "preset": [
+        {
+          "name": "design_power",
+          "label": "Номінальна потужність",
+          "value": 1740
+        },
+        {
+          "name": "max_ref_current",
+          "label": "Максимальний опорний струм",
+          "value": 137
+        }
+      ],
+      "name": "Параметри сонця",
+      "tooltip": "Параметри сонця"
+    },
+    {
+      "id": "event_detector",
+      "enabled": true,
+      "type": 2,
+      "icon": "fa-bell",
+      "unit": "",
+      "view": "alert",
+      "inputs": [ {
+          "name": "any",
+          "label": "Датчик подій",
+          "paramType": "",
+          "required": true
+        }],
+      "controls": [],
+      "preset": [
+        {
+          "name": "holdTime",
+          "label": "Тривалість події, с",
+          "value": 60
+        }
+      ],
+      "alert": {
+        "id": "",
+        "alertText": "",
+        "normalText": "",
+        "alertAudio": "",
+        "normalAudio": "",
+        "night": false
+      },
+      "name": "Детектор подій",
+      "tooltip": "Подія — прихід пакета від датчика (напр. кіт на підвіконні)"
+    }
+  ]
+}

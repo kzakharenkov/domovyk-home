@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Графік</title>
+<link rel="icon" type="image/png" sizes="32x32"
+      href="https://cdn-icons-png.flaticon.com/512/1946/1946488.png">
+<link rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+
+<?!= include('common'); ?>
+.toolbar {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+input[type="date"] {
+  width: auto;
+  padding: 8px 10px;
+}
+
+canvas {
+  width: 100%;
+  height: 70vh;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <button class="header-back" onclick="history.back()">
+    <i class="fas fa-arrow-left"></i>
+  </button>
+  <i class="fas fa-chart-line"></i>
+  <span id="title">Графік</span>
+</header>
+
+<div class="container">
+
+  <div class="toolbar">
+    <label style="font-size:.9em;color:#555;">Дата:</label>
+    <input type="date" id="datePicker" onchange="loadChart()">
+  </div>
+
+  <div class="card">
+    <canvas id="chart"></canvas>
+  </div>
+
+</div>
+
+<script>
+
+const key = "<?= key ?>";
+const label = "<?= label ?>";
+
+document.getElementById('title').textContent = label;
+document.title = label;
+
+function todayString() {
+  return new Date().toISOString().split('T')[0];
+}
+
+const datePicker = document.getElementById('datePicker');
+datePicker.value = todayString();
+
+const ctx = document.getElementById('chart');
+
+const chart = new Chart(ctx, {
+  type: 'line',
+  data: {
+    labels: [],
+    datasets: [{
+      label,
+      data: [],
+      borderWidth: 2,
+      tension: 0.2,
+      borderColor: '#009688',
+      backgroundColor: 'rgba(0,150,136,.08)',
+      fill: true
+    }]
+  },
+  options: {
+    responsive: true,
+    maintainAspectRatio: false,
+    scales: {
+      x: {
+        ticks: { maxTicksLimit: 10 }
+      }
+    }
+  }
+});
+
+async function loadChart(usePickerDate = true)
+{
+  if (!key)
+    return;
+
+  let date = null;
+
+  if (usePickerDate)
+  {
+    date =
+      datePicker.value;
+  }
+
+  google.script.run
+
+    .withSuccessHandler(points =>
+    {
+
+      chart.data.labels =
+        points.map(p =>
+          new Date(p.ts * 1000)
+            .toLocaleTimeString(
+              [],
+              {
+                hour: "2-digit",
+                minute: "2-digit"
+              }
+            )
+        );
+
+      chart.data.datasets[0].data =
+        points.map(p => p.value);
+
+      chart.update();
+
+    })
+
+    .withFailureHandler(err =>
+    {
+      alert(err);
+    })
+    .serverGetHistory(key, date);
+}
+
+loadChart(false);
+
+</script>
+
+</body>
+</html>

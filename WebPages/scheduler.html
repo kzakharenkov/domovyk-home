@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<script src="i18n.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Планувальник</title>
+
+<link rel="stylesheet"
+ href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"/>
+<link rel="stylesheet" href="common.css"/>
+
+<style>
+.toolbar {
+  display: flex;
+  justify-content: flex-start;
+  margin-bottom: 12px;
+}
+
+/* modal-actions override — sticky bottom with divider */
+.modal-actions {
+  position: sticky;
+  bottom: 0;
+  background: #fff;
+  padding-top: 10px;
+  border-top: 1px solid #eee;
+}
+
+.days-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.day-btn {
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid #ccc;
+  text-align: center;
+  cursor: pointer;
+  background: #fff;
+  font-family: inherit;
+  font-size: .9em;
+}
+
+.day-btn.active {
+  background: #009688;
+  color: #fff;
+  border-color: #009688;
+}
+
+.duration-row {
+  display: flex;
+  gap: 8px;
+}
+
+.duration-row > div { flex: 1; }
+
+.schedule-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.schedule-card {
+  background: #fff;
+  border-radius: 10px;
+  padding: 10px 12px;
+  border-left: 4px solid #009688;
+  box-shadow: 0 1px 3px rgba(0,0,0,.08);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: .9em;
+  width: 280px;
+  flex: 0 0 280px;
+}
+
+.schedule-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.schedule-title {
+  font-weight: 600;
+  flex: 1;
+}
+
+.schedule-row {
+  font-size: .88em;
+  color: #555;
+}
+
+.schedule-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.schedule-actions button {
+  padding: 4px 8px;
+  font-size: .8em;
+}
+
+.schedule-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  gap: 4px;
+  font-size: .8em;
+  color: #555;
+}
+
+@media (max-height: 700px) {
+  .modal { max-height: 95vh; }
+}
+
+</style>
+</head>
+<body>
+
+<header>
+  <button class="header-back" onclick="history.back()">
+    <i class="fas fa-arrow-left"></i>
+  </button>
+  <i class="fas fa-calendar-days"></i>
+  Планувальник
+</header>
+
+<div class="container">
+
+  <div class="toolbar">
+    <button class="btn btn-primary" onclick="openEditor()">
+      <i class="fas fa-plus"></i>
+      Додати подію
+    </button>
+  </div>
+
+  <div id="scheduleList" class="schedule-list"></div>
+
+</div>
+
+<div id="editorModal" class="modal-backdrop">
+  <div class="modal">
+
+    <h3 id="editorTitle">Нова подія</h3>
+
+    <div class="field">
+      <label>Назва події</label>
+      <input id="eventName" type="text" placeholder="Наприклад: Полив городу">
+    </div>
+	
+	<div class="field">
+  <label style="display:flex;align-items:center;gap:8px;">
+    <input id="eventEnabled" type="checkbox" checked>
+    Подія активна
+  </label>
+</div>
+
+    <div class="field">
+      <label>Контрол</label>
+      <select id="eventControl"></select>
+    </div>
+
+    <div class="field">
+      <label>Дія при старті</label>
+      <select id="eventStartAction">
+        <option value="1">Включити</option>
+        <option value="0">Виключити</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label>Дія при завершенні</label>
+      <select id="eventEndAction">
+        <option value="0">Виключити</option>
+        <option value="1">Включити</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label>Час початку</label>
+      <input id="startTime" type="time">
+    </div>
+
+    <div class="field">
+      <label>Режим завершення</label>
+      <select id="timeMode" onchange="updateTimeMode()">
+        <option value="end">Час завершення</option>
+        <option value="duration">Тривалість</option>
+      </select>
+    </div>
+
+    <div id="endTimeBlock" class="field">
+      <label>Час завершення</label>
+      <input id="endTime" type="time">
+    </div>
+
+    <div id="durationBlock" class="field" style="display:none">
+      <label>Тривалість</label>
+
+      <div class="duration-row">
+        <div>
+          <input id="durationHours" type="number" min="0" placeholder="Год">
+        </div>
+
+        <div>
+          <input id="durationMinutes" type="number" min="0" max="59" placeholder="Хв">
+        </div>
+      </div>
+    </div>
+
+    <div class="field">
+      <label>Періодичність</label>
+
+      <select id="repeatMode" onchange="updateRepeatMode()">
+        <option value="daily">Кожен день</option>
+        <option value="custom">Вибрані дні</option>
+      </select>
+    </div>
+
+    <div id="daysBlock" class="field" style="display:none">
+      <label>Дні тижня</label>
+
+      <div class="days-grid">
+        <div class="day-btn" data-day="1">Пн</div>
+        <div class="day-btn" data-day="2">Вт</div>
+        <div class="day-btn" data-day="3">Ср</div>
+        <div class="day-btn" data-day="4">Чт</div>
+        <div class="day-btn" data-day="5">Пт</div>
+        <div class="day-btn" data-day="6">Сб</div>
+        <div class="day-btn" data-day="0">Нд</div>
+      </div>
+    </div>
+
+    <div class="modal-actions">
+      <button class="btn btn-secondary" onclick="closeEditor()">
+        Скасувати
+      </button>
+
+      <button class="btn btn-primary" onclick="saveEvent()">
+        Зберегти
+      </button>
+    </div>
+
+  </div>
+</div>
+
+
+<div id="confirmDeleteModal" class="modal-backdrop">
+  <div class="modal" style="max-width:320px;">
+
+    <h3>
+      <i class="fas fa-trash"></i>
+      Видалення
+    </h3>
+
+    <div style="margin-bottom:16px;">
+      Видалити подію?
+    </div>
+
+    <div class="modal-actions">
+      <button
+        class="btn btn-secondary"
+        onclick="closeDeleteModal()">
+
+        Скасувати
+      </button>
+
+      <button
+        class="btn btn-danger"
+        onclick="confirmDeleteEvent()">
+
+        Видалити
+      </button>
+    </div>
+
+  </div>
+</div>
+
+<script>
+
+let schedules = [];
+let controls = [];
+let editIndex = -1;
+let pendingDeleteIndex = -1;
+
+async function loadControls() {
+
+  const res = await fetch('/api/controls/list');
+  const data = await res.json();
+
+  controls = data.controls || [];
+
+  const select = document.getElementById('eventControl');
+  select.innerHTML = '';
+
+  controls.forEach(ctrl => {
+
+    const option = document.createElement('option');
+
+    option.value = ctrl.key;
+    option.textContent = ctrl.label;
+
+    select.appendChild(option);
+  });
+}
+
+async function loadSchedules() {
+
+  try {
+
+    const res = await fetch('/api/scheduler/list');
+
+    if (!res.ok)
+      throw new Error('No schedule');
+
+    const data = await res.json();
+
+    schedules = data.events || [];
+
+  } catch(e) {
+    schedules = [];
+  }
+
+  renderSchedules();
+}
+
+function renderSchedules() {
+
+  const list = document.getElementById('scheduleList');
+  list.innerHTML = '';
+
+  schedules.forEach((ev, index) => {
+
+    const card = document.createElement('div');
+    card.className = 'schedule-card';
+
+    const daysText =
+      ev.repeat === 'daily'
+      ? 'Кожен день'
+      : formatDays(ev.days || []);
+
+    const endText =
+      ev.timeMode === 'duration'
+      ? `${ev.durationMinutes} хв`
+      : ev.endTime;
+	  
+const enabledBadge = ev.enabled !== false
+  ? '<span style="color:#2e7d32"><i class="fas fa-check-circle"></i> Активна</span>'
+  : '<span style="color:#999"><i class="fas fa-pause-circle"></i> Вимкнена</span>';
+  
+    card.innerHTML = `
+	  <div class="schedule-row">
+    ${enabledBadge}
+	</div>
+  
+<div class="schedule-header">
+
+  <div class="schedule-title">
+    ${ev.name}
+  </div>
+
+  <label class="switch">
+    <input
+      type="checkbox"
+      ${ev.enabled !== false ? 'checked' : ''}
+      onchange="toggleEventEnabled(${index}, this.checked)"
+    >
+    <span class="slider"></span>
+  </label>
+
+</div>
+
+      <div class="schedule-row">
+        <i class="fas fa-clock"></i>
+        ${ev.startTime} → ${endText}
+      </div>
+
+      <div class="schedule-row">
+        <i class="fas fa-repeat"></i>
+        ${daysText}
+      </div>
+
+      <div class="schedule-row">
+        <i class="fas fa-power-off"></i>
+        ${ev.controlLabel}
+      </div>
+
+      <div class="schedule-actions">
+
+        <button class="btn btn-primary"
+          onclick="editEvent(${index})">
+          <i class="fas fa-pen"></i>
+        </button>
+
+        <button class="btn btn-danger"
+          onclick="deleteEvent(${index})">
+          <i class="fas fa-trash"></i>
+        </button>
+
+      </div>
+    `;
+	
+	   // ===== DISABLED STYLE =====
+    if (ev.enabled === false) {
+
+      card.style.opacity = '0.55';
+      card.style.filter = 'grayscale(0.15)';
+    }
+
+    list.appendChild(card);
+  });
+  
+
+}
+
+function openEditor() {
+
+  editIndex = -1;
+
+  document.getElementById('editorTitle').textContent =
+    'Нова подія';
+
+  document.getElementById('eventEnabled').checked = true;
+  document.getElementById('eventName').value = '';
+  document.getElementById('startTime').value = '08:00';
+  document.getElementById('endTime').value = '09:00';
+
+  document.getElementById('editorModal')
+    .classList.add('show');
+}
+
+function closeEditor() {
+  document.getElementById('editorModal')
+    .classList.remove('show');
+}
+
+function updateRepeatMode() {
+
+  const mode = document.getElementById('repeatMode').value;
+
+  document.getElementById('daysBlock').style.display =
+    mode === 'custom' ? 'block' : 'none';
+}
+
+function updateTimeMode() {
+
+  const mode = document.getElementById('timeMode').value;
+
+  document.getElementById('endTimeBlock').style.display =
+    mode === 'end' ? 'block' : 'none';
+
+  document.getElementById('durationBlock').style.display =
+    mode === 'duration' ? 'block' : 'none';
+}
+
+function getSelectedDays() {
+
+  return [...document.querySelectorAll('.day-btn.active')]
+    .map(el => Number(el.dataset.day));
+}
+
+async function saveEvent() {
+
+  const controlKey = Number(
+    document.getElementById('eventControl').value
+  );
+
+  const controlObj = controls.find(c => c.key == controlKey);
+
+  const event = {
+
+    id: editIndex >= 0
+      ? schedules[editIndex].id
+      : Date.now(),
+	  
+	enabled: document.getElementById('eventEnabled').checked,
+    name: document.getElementById('eventName').value,
+
+    controlKey,
+
+    controlLabel: controlObj?.label || '',
+
+    startAction: Number(
+      document.getElementById('eventStartAction').value
+    ),
+
+    endAction: Number(
+      document.getElementById('eventEndAction').value
+    ),
+
+    startTime:
+      document.getElementById('startTime').value,
+
+    timeMode:
+      document.getElementById('timeMode').value,
+
+    endTime:
+      document.getElementById('endTime').value,
+
+    durationMinutes:
+      Number(document.getElementById('durationHours').value || 0) * 60 +
+      Number(document.getElementById('durationMinutes').value || 0),
+
+    repeat:
+      document.getElementById('repeatMode').value,
+
+    days: getSelectedDays()
+  };
+
+  if (editIndex >= 0)
+    schedules[editIndex] = event;
+  else
+    schedules.push(event);
+
+  await saveSchedulesToServer();
+
+  closeEditor();
+  renderSchedules();
+}
+
+function editEvent(index) {
+
+  const ev = schedules[index];
+
+  editIndex = index;
+  
+	document.getElementById('eventEnabled').checked =
+   ev.enabled !== false;
+  
+  document.getElementById('editorTitle').textContent =
+    'Редагування';
+
+  document.getElementById('eventName').value = ev.name;
+  document.getElementById('eventControl').value = ev.controlKey;
+  document.getElementById('eventStartAction').value = ev.startAction;
+  document.getElementById('eventEndAction').value = ev.endAction;
+  document.getElementById('startTime').value = ev.startTime;
+  document.getElementById('timeMode').value = ev.timeMode;
+  document.getElementById('endTime').value = ev.endTime || '00:00';
+
+  document.getElementById('durationHours').value =
+    Math.floor((ev.durationMinutes || 0) / 60);
+
+  document.getElementById('durationMinutes').value =
+    (ev.durationMinutes || 0) % 60;
+
+  document.getElementById('repeatMode').value = ev.repeat;
+
+  document.querySelectorAll('.day-btn')
+    .forEach(btn => btn.classList.remove('active'));
+
+  (ev.days || []).forEach(day => {
+
+    const btn = document.querySelector(
+      `.day-btn[data-day="${day}"]`
+    );
+
+    if (btn)
+      btn.classList.add('active');
+  });
+
+  updateRepeatMode();
+  updateTimeMode();
+
+  document.getElementById('editorModal')
+    .classList.add('show');
+}
+
+function deleteEvent(index) {
+
+  pendingDeleteIndex = index;
+
+  document.getElementById('confirmDeleteModal')
+    .classList.add('show');
+}
+
+async function toggleEventEnabled(index, enabled) {
+
+  schedules[index].enabled = enabled;
+
+  await saveSchedulesToServer();
+
+  renderSchedules();
+}
+
+function closeDeleteModal() {
+
+  document.getElementById('confirmDeleteModal')
+    .classList.remove('show');
+
+  pendingDeleteIndex = -1;
+}
+
+async function confirmDeleteEvent() {
+
+  if (pendingDeleteIndex < 0)
+    return;
+
+  schedules.splice(pendingDeleteIndex, 1);
+
+  await saveSchedulesToServer();
+
+  renderSchedules();
+
+  closeDeleteModal();
+}
+
+async function saveSchedulesToServer() {
+
+  await fetch('/api/scheduler/save', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      events: schedules
+    })
+  });
+}
+
+function formatDays(days) {
+
+  const map = {
+    1:'Пн',
+    2:'Вт',
+    3:'Ср',
+    4:'Чт',
+    5:'Пт',
+    6:'Сб',
+    0:'Нд'
+  };
+
+  return days.map(d => map[d]).join(', ');
+}
+
+document.querySelectorAll('.day-btn')
+  .forEach(btn => {
+
+    btn.addEventListener('click', () => {
+      btn.classList.toggle('active');
+    });
+  });
+
+window.onclick = e => {
+
+  if (e.target.id === 'editorModal')
+    closeEditor();
+ if (e.target.id === 'confirmDeleteModal')
+  closeDeleteModal();
+};
+
+loadControls();
+loadSchedules();
+
+</script>
+
+</body>
+</html>

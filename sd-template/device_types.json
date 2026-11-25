@@ -1,0 +1,192 @@
+{
+  "device_types": [
+    {
+      "id": 1,
+      "type": "DS18B20",
+      "interface": "DS",
+      "pollInterval": 20000,
+      "params": [
+        {
+          "name": "temp",
+          "paramType": 1
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "KWS Meter",
+      "pollInterval": 60000,
+      "interface": "RS485",
+      "params": [
+        {
+          "name": "voltage",
+          "paramType": 2
+        },
+        {
+          "name": "temp",
+          "paramType": 1
+        },
+        {
+          "name": "power",
+          "paramType": 4
+        }
+      ],
+      "controls": [
+        {
+          "name": "pswitch"
+        }
+      ]
+    },
+    {
+      "id": 0,
+      "type": "ESP Node",
+      "interface": "ESP",
+      "pollInterval": 30000,
+      "params": [
+        {
+          "name": "val0",
+          "paramType": ""
+        },
+        {
+          "name": "val1",
+          "paramType": ""
+        },
+        {
+          "name": "val2",
+          "paramType": ""
+        }
+      ],
+      "controls": [
+        {
+          "name": "pswitch"
+        }
+      ]
+    },
+    {
+      "id": 100,
+      "type": "Rest server",
+      "pollInterval": 10000,
+      "interface": "REST",
+      "system": true,
+      "controls": [
+        {
+          "name": "boiler"
+        },
+        {
+          "name": "klumba"
+        },
+        {
+          "name": "ogorod"
+        },
+        {
+          "name": "gazon"
+        }
+      ],
+      "params": [
+        {
+          "name": "pump",
+          "paramType": 5
+        },
+        {
+          "name": "HeatingT",
+          "paramType": 1
+        },
+        {
+          "name": "HeatingPressure",
+          "paramType": 5
+        },
+        {
+          "name": "generator",
+          "paramType": 5
+        },
+        {
+          "name": "gazboier",
+          "paramType": 5
+        },
+        {
+          "name": "pantryDoor",
+          "paramType": 5
+        },
+        {
+          "name": "frontDoor",
+          "paramType": 5
+        },
+        {
+          "name": "yardDoor",
+          "paramType": 5
+        },
+        {
+          "name": "boiler_load",
+          "paramType": 6
+        }
+      ]
+    },
+    {
+      "id": 101,
+      "type": "Mains monitor",
+      "interface": "GPIO",
+      "pollInterval": 3000,
+      "system": true,
+      "params": [
+        {
+          "name": "mains_state",
+          "paramType": 5
+        }
+      ]
+    },
+    {
+      "id": 102,
+      "type": "BMS_monitor",
+      "interface": "BLE",
+      "pollInterval": 300000,
+      "system": false,
+      "params": [
+        {
+          "name": "SOC",
+          "paramType": 6
+        },
+        {
+          "name": "temp",
+          "paramType": 1
+        }
+      ]
+    },
+    {
+      "id": 103,
+      "type": "BLETag",
+      "pollInterval": 15000,
+      "interface": "BLE",
+      "system": false,
+      "params": [
+        {
+          "name": "status",
+          "paramType": 5
+        }
+      ]
+    },
+    {
+      "id": 104,
+      "type": "LYWSD",
+      "interface": "BLE",
+      "system": false,
+      "params": [
+        {
+          "name": "temp",
+          "paramType": 1
+        },
+        {
+          "name": "humidity",
+          "paramType": 1
+        }
+      ]
+    },
+    {
+      "id": 105,
+      "type": "REST device",
+      "interface": "REST",
+      "pollInterval": 30000,
+      "system": false,
+      "params": []
+    }
+  ]
+}

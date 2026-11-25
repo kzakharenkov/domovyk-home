@@ -1,0 +1,243 @@
+(footprint "Reed_Glass_D2.5mm_L14mm_P20.32mm"
+	(version 20240108)
+	(generator "pcbnew")
+	(generator_version "8.0")
+	(layer "F.Cu")
+	(descr "Скляний геркон NO, колба D2.5 x 14 мм, виводи загнуті на крок 20,32 мм (згин >= 2 мм від скла)")
+	(tags "reed switch glass")
+	(property "Reference" "REF**"
+		(at 10.16 -2.3 0)
+		(layer "F.SilkS")
+		(uuid "12a156c0-5d8d-4c1b-b857-d7bfa9a9e4ee")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "Reed_Glass_D2.5mm_L14mm_P20.32mm"
+		(at 10.16 2.3 0)
+		(layer "F.Fab")
+		(uuid "f5840ba0-bb92-4eb6-8f83-0ebb49140a74")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Footprint" ""
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "c6789377-b051-460c-ad2c-8f024cdf2198")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "ff01e769-7650-4a2a-961e-b80ac7a82d73")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Description" ""
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "c50eea4a-c297-4652-a467-961edefbbe6e")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr through_hole)
+	(fp_line
+		(start 3.16 -1.25)
+		(end 17.16 -1.25)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "1ac0fe50-49e9-4537-87f8-9a2fb028a261")
+	)
+	(fp_line
+		(start 17.16 -1.25)
+		(end 17.16 1.25)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "3d1cb0cf-dee4-49e2-b90c-754ca11f827f")
+	)
+	(fp_line
+		(start 17.16 1.25)
+		(end 3.16 1.25)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "6f8d7e18-c205-42ae-9740-b8b1714a3409")
+	)
+	(fp_line
+		(start 3.16 1.25)
+		(end 3.16 -1.25)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "bf4c4f90-fb9e-4f59-965c-1865e6ff4b40")
+	)
+	(fp_line
+		(start 0 0)
+		(end 3.16 0)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "012697fe-ab1a-4bb9-ba93-b4efe6263e9c")
+	)
+	(fp_line
+		(start 17.16 0)
+		(end 20.32 0)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "0d4cd124-d5c4-42b9-97eb-cb366c70ed40")
+	)
+	(fp_line
+		(start 3.04 -1.37)
+		(end 17.28 -1.37)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "fb4c4baf-24cc-4ac8-bffa-ac1082c58e8a")
+	)
+	(fp_line
+		(start 17.28 -1.37)
+		(end 17.28 1.37)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "86c14506-0d8b-4e65-b3ce-87395acd2656")
+	)
+	(fp_line
+		(start 17.28 1.37)
+		(end 3.04 1.37)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "30d10779-f05f-4122-9e0e-6f69a4f62628")
+	)
+	(fp_line
+		(start 3.04 1.37)
+		(end 3.04 -1.37)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "017de501-9b85-4071-86b6-66bd693a3d4a")
+	)
+	(fp_line
+		(start 1.1 0)
+		(end 3.04 0)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "a283c79d-7a44-449c-b77b-16374ddbf093")
+	)
+	(fp_line
+		(start 17.28 0)
+		(end 19.22 0)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "c44cf778-b016-4562-b9c0-5a0f0cd7a4dd")
+	)
+	(fp_line
+		(start -1.05 -1.65)
+		(end 21.37 -1.65)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "c45b4225-fb8d-4a71-99ba-999106f5e3b5")
+	)
+	(fp_line
+		(start 21.37 -1.65)
+		(end 21.37 1.65)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "b83928ef-aced-4c18-b4de-f41fbfdb193a")
+	)
+	(fp_line
+		(start 21.37 1.65)
+		(end -1.05 1.65)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "3951035f-9d5b-4740-a194-c0571c076adf")
+	)
+	(fp_line
+		(start -1.05 1.65)
+		(end -1.05 -1.65)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "41caddfe-ce6f-4039-be4c-282c9aae773b")
+	)
+	(pad "1" thru_hole circle
+		(at 0 0)
+		(size 1.8 1.8)
+		(drill 0.9)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "de88eae8-541d-4d59-b36d-c12df0efe3e6")
+	)
+	(pad "2" thru_hole circle
+		(at 20.32 0)
+		(size 1.8 1.8)
+		(drill 0.9)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "cfe7eddb-69a9-4fb1-b7de-51e653780a59")
+	)
+)

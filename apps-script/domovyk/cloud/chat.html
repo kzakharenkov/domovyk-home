@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<style>
+  :root {
+    --bg: #f4f6f8; --card: #fff; --text: #1d2329; --muted: #6b7680;
+    --me: #1f6feb; --me-text: #fff; --line: #e3e7eb; --warn: #b54708; --ok: #1a7f37; --brand: #009688;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1419; --card: #1b2229; --text: #e6edf3; --muted: #8b98a5; --line: #2b343d; --me: #2f81f7; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; max-width: 720px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: var(--card);
+    border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 18px; margin: 0; flex: 1; display: flex; align-items: center; gap: 10px; }
+  header .logo { width: 34px; height: 34px; border-radius: 10px; background: var(--brand); color: #fff;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 17px; flex-shrink: 0; }
+  header .who { color: var(--muted); font-size: 13px; }
+  header button { background: none; border: 1px solid var(--line); color: var(--text); border-radius: 8px;
+    padding: 6px 10px; font-size: 13px; }
+  #log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 85%; padding: 10px 14px; border-radius: 16px; white-space: pre-wrap; word-wrap: break-word; }
+  .msg.user { align-self: flex-end; background: var(--me); color: var(--me-text); border-bottom-right-radius: 4px; }
+  .msg.assistant { align-self: flex-start; background: var(--card); border: 1px solid var(--line);
+    border-bottom-left-radius: 4px; }
+  .msg.note { align-self: center; background: none; color: var(--muted); font-size: 13px; padding: 2px 8px; }
+  .confirm { align-self: flex-start; max-width: 85%; background: var(--card); border: 2px solid var(--me);
+    border-radius: 14px; padding: 12px 14px; }
+  .confirm .warn { color: var(--warn); font-size: 14px; margin-top: 6px; }
+  .confirm .row { display: flex; gap: 8px; margin-top: 10px; }
+  .confirm button { flex: 1; padding: 10px; border-radius: 10px; font-size: 16px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); }
+  .confirm button.yes { background: var(--ok); border-color: var(--ok); color: #fff; }
+  .confirm.done { border-color: var(--line); opacity: .75; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: auto 0; }
+  .chips button { border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 18px;
+    padding: 8px 14px; font-size: 15px; }
+  .typing { align-self: flex-start; color: var(--muted); font-size: 14px; padding: 4px 8px; }
+  footer { display: flex; align-items: flex-end; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    background: var(--card); border-top: 1px solid var(--line); }
+  /* поле вводу: два рядки, росте з текстом, тягнеться за куток (до 45% екрана) */
+  textarea { flex: 1; resize: vertical; border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px;
+    font: inherit; background: var(--bg); color: var(--text); min-height: 64px; max-height: 45vh; }
+  footer button { width: 44px; height: 44px; border-radius: 50%; border: none; font-size: 20px;
+    background: var(--me); color: #fff; flex-shrink: 0; }
+  footer button.mic { background: var(--bg); color: var(--text); border: 1px solid var(--line); }
+  footer button.mic.on { background: #d1242f; color: #fff; border-color: #d1242f; }
+  footer button:disabled { opacity: .5; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1><span class="logo"><i class="fas fa-house-signal"></i></span>Будинок</h1>
+    <span class="who" id="who"></span>
+    <button onclick="newChat()">Нова розмова</button>
+  </header>
+
+  <div id="log"></div>
+
+  <footer>
+    <button class="mic" id="mic" title="Сказати голосом" onclick="toggleMic()"><i class="fas fa-microphone"></i></button>
+    <textarea id="input" rows="2" placeholder="Запитайте про будинок…"></textarea>
+    <button id="send" title="Надіслати" onclick="send()"><i class="fas fa-paper-plane"></i></button>
+  </footer>
+</div>
+
+<script>
+const KEY = <?!= JSON.stringify(key).replace(/</g, '\\u003c') ?>;
+const WHO = <?!= JSON.stringify(who).replace(/</g, '\\u003c') ?>;
+const STORE = 'cloudless_chat_' + KEY.slice(0, 8);
+const HISTORY_KEEP = 40;
+
+const SUGGESTIONS = [
+  'Що зараз у будинку?',
+  'Щось не працює?',
+  'Яка була температура вчора?',
+  'Як увімкнути полив?',
+  'Постав зарядку машини на ніч з 23:00'
+];
+
+let history = [];      // [{role, content}] — те, що бачить модель
+let items = [];        // те, що на екрані: повідомлення, примітки, картки підтвердження
+let busy = false;
+
+document.getElementById('who').textContent = WHO;
+
+function load() {
+  try { items = JSON.parse(localStorage.getItem(STORE) || '[]'); } catch (e) { items = []; }
+  history = items.filter(i => i.role === 'user' || i.role === 'assistant')
+                 .map(i => ({ role: i.role, content: i.text }));
+}
+
+function save() {
+  try { localStorage.setItem(STORE, JSON.stringify(items.slice(-HISTORY_KEEP))); } catch (e) { /* приватний режим */ }
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+// мінімальна розмітка відповіді: **жирний**
+function fmt(s) {
+  return esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+}
+
+function render() {
+  const log = document.getElementById('log');
+  log.innerHTML = '';
+
+  if (!items.length) {
+    const hello = document.createElement('div');
+    hello.className = 'msg note';
+    hello.textContent = 'Вітаю, ' + WHO + '! Запитайте, що відбувається в будинку, або попросіть щось зробити.';
+    log.appendChild(hello);
+
+    const chips = document.createElement('div');
+    chips.className = 'chips';
+    SUGGESTIONS.forEach(s => {
+      const b = document.createElement('button');
+      b.textContent = s;
+      b.onclick = () => { document.getElementById('input').value = s; send(); };
+      chips.appendChild(b);
+    });
+    log.appendChild(chips);
+  }
+
+  items.forEach((it, idx) => {
+    if (it.role === 'confirm') {
+      const c = document.createElement('div');
+      c.className = 'confirm' + (it.state ? ' done' : '');
+      c.innerHTML = '<div><b>' + esc(it.text) + '</b>?</div>' +
+        (it.warn ? '<div class="warn">⚠️ ' + esc(it.warn) + '</div>' : '') +
+        (it.state ? '<div class="warn" style="color:var(--muted)">' +
+           (it.state === 'yes' ? 'Підтверджено' : it.state === 'no' ? 'Скасовано' : 'Застаріло') + '</div>'
+         : '<div class="row"><button class="yes">Так</button><button class="no">Ні</button></div>');
+      if (!it.state) {
+        c.querySelector('.yes').onclick = () => confirmAction(idx, true);
+        c.querySelector('.no').onclick = () => confirmAction(idx, false);
+      }
+      log.appendChild(c);
+      return;
+    }
+    const d = document.createElement('div');
+    d.className = 'msg ' + it.role;
+    if (it.role === 'assistant') d.innerHTML = fmt(it.text); else d.textContent = it.text;
+    log.appendChild(d);
+  });
+
+  if (busy) {
+    const t = document.createElement('div');
+    t.className = 'typing';
+    t.textContent = 'Думаю…';
+    log.appendChild(t);
+  }
+
+  log.scrollTop = log.scrollHeight;
+  document.getElementById('send').disabled = busy;
+}
+
+function push(item) {
+  items.push(item);
+  if (item.role === 'user' || item.role === 'assistant')
+    history.push({ role: item.role, content: item.text });
+  save();
+  render();
+}
+
+function call(fn, ...args) {
+  return new Promise((resolve, reject) => {
+    google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[fn](...args);
+  });
+}
+
+async function send() {
+  const input = document.getElementById('input');
+  const text = input.value.trim();
+  if (!text || busy) return;
+  input.value = '';
+  autosize();
+
+  // непідтверджені картки — застарілі: людина пішла далі
+  items.forEach(i => { if (i.role === 'confirm' && !i.state) i.state = 'stale'; });
+
+  push({ role: 'user', text: text });
+  busy = true; render();
+
+  try {
+    const r = await call('assistantChat', KEY, history);
+    busy = false;
+    if (r.error) { push({ role: 'note', text: r.error }); return; }
+    if (r.reply) push({ role: 'assistant', text: r.reply });
+    if (r.confirm) push({ role: 'confirm', token: r.confirm.token, text: r.confirm.text, warn: r.confirm.warn });
+  } catch (e) {
+    busy = false;
+    push({ role: 'note', text: 'Немає зв\'язку з будинком. Спробуйте ще раз.' });
+  }
+}
+
+async function confirmAction(idx, accept) {
+  const it = items[idx];
+  if (!it || it.state || busy) return;
+  it.state = accept ? 'yes' : 'no';
+  busy = true; save(); render();
+
+  try {
+    const r = await call('assistantConfirm', KEY, it.token, accept);
+    busy = false;
+    // результат іде і в історію — модель знатиме, що дію виконано / скасовано
+    push({ role: 'assistant', text: r.reply || r.error || '' });
+  } catch (e) {
+    busy = false;
+    it.state = '';
+    push({ role: 'note', text: 'Немає зв\'язку з будинком — натисніть ще раз.' });
+  }
+}
+
+function newChat() {
+  if (busy) return;
+  items = []; history = []; save(); render();
+}
+
+// ---------------------------------------------------------------- поле вводу
+
+const inputEl = document.getElementById('input');
+
+// росте разом із текстом, але не стискає поле, розтягнуте вручну; після надсилання — назад
+function autosize() {
+  if (!inputEl.value) { inputEl.style.height = ''; return; }
+  const maxH = window.innerHeight * 0.45;
+  if (inputEl.scrollHeight > inputEl.clientHeight)
+    inputEl.style.height = Math.min(inputEl.scrollHeight + 2, maxH) + 'px';
+}
+inputEl.addEventListener('input', autosize);
+inputEl.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
+
+// ---------------------------------------------------------------- голос
+
+let rec = null;
+
+// Apps Script віддає сторінку у вбудованому фреймі без дозволу на мікрофон — у такому разі
+// кнопку ховаємо: голос працює через мікрофон на клавіатурі телефона (Gboard / iOS)
+function hideMic() {
+  document.getElementById('mic').style.display = 'none';
+  inputEl.placeholder = 'Запитайте про будинок… (можна голосом — мікрофон на клавіатурі)';
+}
+(function () {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const policy = document.permissionsPolicy || document.featurePolicy;
+  let allowed = true;
+  try { if (policy && policy.allowsFeature) allowed = policy.allowsFeature('microphone'); } catch (e) { /* немає API */ }
+  if (!SR || !allowed) hideMic();
+})();
+
+function toggleMic() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const btn = document.getElementById('mic');
+
+  if (!SR) { hideMic(); return; }
+  if (rec) { rec.stop(); return; }
+
+  rec = new SR();
+  rec.lang = 'uk-UA';
+  rec.interimResults = true;
+  rec.onresult = e => {
+    inputEl.value = Array.from(e.results).map(r => r[0].transcript).join('');
+    autosize();
+  };
+  rec.onerror = e => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+      hideMic();
+      push({ role: 'note', text: 'Тут мікрофон недоступний — натисніть мікрофон на клавіатурі телефона.' });
+    }
+  };
+  rec.onend = () => {
+    btn.classList.remove('on');
+    rec = null;
+    if (inputEl.value.trim()) send();
+  };
+  btn.classList.add('on');
+  rec.start();
+}
+
+load();
+render();
+</script>
+</body>
+</html>

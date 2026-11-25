@@ -1,0 +1,26 @@
+Domovyk is released under several licences, one per kind of work.
+Full texts are in the LICENSES/ folder.
+
+  Firmware, node firmware, voice node, web interface, tools
+    (main/, esp8266nowretransmit/, voicenode/, WebPages/, tools/, sd-template/)
+      GNU General Public License v3.0 or later        LICENSES/GPL-3.0-or-later.txt
+
+  Cloud scripts (Google Apps Script)
+    (apps-script/)
+      GNU Affero General Public License v3.0 or later  LICENSES/AGPL-3.0-or-later.txt
+
+  Hardware: schematics, boards, Gerbers
+    (hardware/)
+      CERN Open Hardware Licence v2 – Strongly Reciprocal  LICENSES/CERN-OHL-S-2.0.txt
+
+  Documentation, images, videos, sounds
+    (docs/, README files, media)
+      Creative Commons Attribution-ShareAlike 4.0      LICENSES/CC-BY-SA-4.0.txt
+
+Third-party components keep their own licences (see the headers and LICENSE files
+inside them, e.g. voicenode/components/).
+
+A commercial licence (for closed products based on Domovyk) is available on request.
+The name "Domovyk" and its logo are not covered by these licences — see TRADEMARK.md.
+
+Copyright © 2026 Kirill Zakharenkov. See NOTICE.

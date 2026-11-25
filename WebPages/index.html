@@ -1,0 +1,2312 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+<script src="i18n.js"></script>
+  <title>Статус системи</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link
+    rel="stylesheet"
+    href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"
+	
+  />
+	<link rel="icon" type="image/png" sizes="32x32"
+      href="https://cdn-icons-png.flaticon.com/512/1946/1946488.png">
+  <link rel="stylesheet" href="common.css">
+  <style>
+    body {
+      background: #f5f5f5;
+    }
+
+    h1 {
+      margin: 12px;
+      font-size: 1.4em;
+      text-align: center;
+      color: inherit;
+    }
+
+    /* ===== STATUS BAR ===== */
+.status-bar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  padding: 6px 10px;
+  background: #ffffff;
+  border-bottom: 1px solid #ddd;
+  font-size: 1.2em;
+}
+
+/* sensor item */
+.status-sensor {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #009688;
+}
+
+.status-sensor.error {
+  color: #f44336;
+}
+
+.status-sensor.offline {
+  color: #9e9e9e;
+}
+
+.status-sensor.offline,
+.status-sensor.offline i,
+.status-sensor.offline span {
+    color: #999 !important;
+}
+
+    .status-icon {
+      color: #009688;
+      cursor: default;
+    }
+
+    .status-icon.error {
+      color: #f44336;
+    }
+	
+.weather-title {
+  color: #009688;
+  font-weight: 600;
+}
+
+.weather-panel {
+  background: #ffffff;
+  margin: 10px;
+  padding: 10px;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+}
+	
+.weather-panel h2 i {
+  color: #009688;
+  margin-right: 4px;
+}
+
+.weather-panel h2 span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: normal;
+  font-size: 0.9em;
+  color: #555;
+}
+
+
+/* hourly forecast */
+.weather-hours {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  scrollbar-width: thin;
+}
+
+/* scrollbar for webkit */
+.weather-hours::-webkit-scrollbar {
+  height: 6px;
+}
+.weather-hours::-webkit-scrollbar-thumb {
+  background: #ccc;
+  border-radius: 3px;
+}
+
+.weather-hour {
+  min-width: 46px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 0.75em;
+}
+
+.weather-ico { font-size: 22px; line-height: 1.4; }
+.weather-hour img {
+  width: 28px;
+  height: 28px;
+}
+
+
+/* sensor values */
+.sensor-values {
+  display: flex;
+  gap: 20px;
+  font-size: 1.1em;
+}
+
+.sensor-values i {
+  color: #009688;
+  margin-right: 4px;
+}
+
+.control-section {
+  padding: 10px;
+}
+
+.control-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+.control-card {
+  background: #fff;
+  border-radius: 10px;
+  padding: 10px;
+  text-align: center;
+  box-shadow: 0 1px 4px rgba(0,0,0,.1);
+  cursor: pointer;
+  transition: transform .1s, box-shadow .1s;
+}
+
+.control-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 3px 8px rgba(0,0,0,.15);
+}
+
+.control-card i {
+  font-size: 1.8em;
+  color: #009688;
+}
+
+.control-card.active i {
+  color: #4caf50;
+}
+
+.control-card.off i {
+  color: #9e9e9e;
+}
+
+.control-label {
+  margin-top: 6px;
+  font-size: .9em;
+}
+
+.control-sub {
+  font-size: .8em;
+  color: #666;
+  margin-top: 4px;
+}
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,.4);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 200;
+}
+
+.modal-backdrop.show {
+  display: flex;
+}
+
+.modal {
+  position: relative; 
+  box-sizing: border-box;   
+  background: #fff;
+  border-radius: 10px;
+  padding: 16px;
+  width: 90%;
+  max-width: 320px;
+  text-align: center;
+}
+
+
+.modal h3 {
+  margin: 0 0 14px;
+  font-size: 1em;
+}
+
+.modal-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.modal-actions button {
+  flex: 1;
+  padding: 8px;
+  font-size: .9em;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+}
+
+.btn-no {
+  background: #e0e0e0;
+}
+
+.btn-no:focus {
+  outline: 2px solid #009688;
+}
+
+.btn-yes {
+  background: #009688;
+  color: #fff;
+}
+
+.btn-settings {
+  width: 100%;
+  padding: 8px;
+  font-size: .85em;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+  background: #009688;
+  color: #fff;               /* ← головна правка */
+  margin-bottom: 10px;
+}
+
+.btn-settings:hover {
+  background: #00796b;
+}
+
+.btn-settings:active {
+  background: #00695c;
+}
+
+
+.btn-settings i {
+  margin-right: 6px;
+}
+
+.apps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 10px;
+}
+
+.app-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 50;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  background: #ffffff;
+  border-top: 1px solid #ddd;
+  font-size: 0.8em;
+}
+
+.footer-info {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+  color: #555;
+}
+
+.footer-update-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 0.85em;
+  border: none;
+  border-radius: 6px;
+  background: #009688;
+  color: #fff;
+  cursor: pointer;
+}
+
+.footer-update-btn .lbl, .danger-btn .lbl { display: none; margin-left: 6px; font-size: 13px; }
+@media (min-width: 1000px) { .footer-update-btn .lbl, .danger-btn .lbl { display: inline; } }
+.footer-update-btn i {
+  font-size: 0.9em;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.tooltip {
+  position: fixed;
+  bottom: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0,0,0,0.85);
+  color: #fff;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 0.85em;
+  max-width: 90%;
+  text-align: center;
+  z-index: 1000;
+  pointer-events: none;
+}
+
+.tooltip.hidden {
+  display: none;
+}
+
+@keyframes shake {
+  0% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  50% { transform: translateX(4px); }
+  75% { transform: translateX(-4px); }
+  100% { transform: translateX(0); }
+}
+
+.modal.shake {
+  animation: shake 0.3s;
+}
+
+#modalOff {
+  background: #e53935;
+  color: #fff;
+}
+
+#modalOff:hover {
+  background: #c62828;
+}
+
+.modal-close {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+
+  background: none;
+  border: none;
+  font-size: 22px;
+  font-weight: bold;
+  cursor: pointer;
+
+  color: #667;
+}
+
+.modal-close:hover {
+  color: #000;
+}
+
+.pin-wrapper {
+  position: relative;
+  width: 100%;
+  margin: 10px 0;
+}
+
+.pin-wrapper input {
+  box-sizing: border-box;     /* ← ВАЖЛИВО */
+  width: 100%;
+  padding: 10px 40px 10px 10px;
+  font-size: 1.1em;
+  text-align: center;
+  border-radius: 6px;
+  border: 1px solid #ccc;
+}
+
+
+.pin-toggle {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #777;
+  cursor: pointer;
+  font-size: 1.1em;
+}
+
+.pin-toggle:hover {
+  color: #009688;
+}
+
+.danger-btn {
+  background: #b00020;
+  color: white;
+  border: none;
+  padding: 8px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.danger-btn:hover {
+  opacity: 0.9;
+}
+
+/* ===== GLOBAL UI MODAL ===== */
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,.45);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 500;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.ui-modal {
+  background: #fff;
+  border-radius: 10px;
+  padding: 18px;
+  width: 90%;
+  max-width: 340px;
+  box-shadow: 0 12px 28px rgba(0,0,0,.25);
+  animation: modalIn .18s ease;
+  text-align: center;
+}
+
+@keyframes modalIn {
+  from { transform: translateY(12px); opacity: 0; }
+  to   { transform: translateY(0); opacity: 1; }
+}
+
+.ui-modal-title {
+  font-weight: 600;
+  margin-bottom: 10px;
+  font-size: 1.05em;
+}
+
+.ui-modal-text {
+  margin-bottom: 18px;
+  line-height: 1.4;
+}
+
+.ui-modal-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.ui-modal-actions button {
+  flex: 1;
+}
+.app-card {
+  background: #fff;
+  border-radius: 10px;
+  padding: 10px;
+  box-shadow: 0 1px 4px rgba(0,0,0,.1);
+  border-left: 4px solid #009688;
+}
+
+.app-card.offline {
+  opacity: 0.6;
+  border-left-color: #9e9e9e;
+}
+
+.app-card.warn {
+  border-left-color: #ff9800;
+}
+
+.app-card.error {
+  border-left-color: #f44336;
+}
+
+.app-card-title {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  font-weight:600;
+  margin-bottom:8px;
+  color:#333;
+}
+
+.app-card-title i {
+  color:#009688;
+}
+
+.app-meta {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:6px;
+}
+
+.app-meta-item {
+  background:#f5f7fa;
+  border-radius:6px;
+  padding:6px;
+}
+
+.app-meta-name {
+  font-size:.75em;
+  color:#666;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+
+.app-meta-value {
+  font-size:1em;
+  font-weight:600;
+}
+
+.ud-setting {
+  margin-bottom: 12px;
+  text-align: left;
+}
+
+.ud-setting label {
+  display:block;
+  margin-bottom:4px;
+  font-size:.9em;
+  font-weight:600;
+}
+
+.ud-setting input {
+  width:100%;
+  box-sizing:border-box;
+}
+.ud-setting {
+  margin-bottom: 12px;
+  text-align: left;
+}
+
+.ud-setting label {
+  display:block;
+  margin-bottom:4px;
+  font-size:.9em;
+  font-weight:600;
+}
+
+.ud-setting input {
+  width:100%;
+  box-sizing:border-box;
+}
+#appsGrid .app-card {
+  height: fit-content;
+}
+.app-meta-item.clickable {
+  cursor:pointer;
+  transition:background .15s;
+  border-radius:8px;
+}
+
+.app-meta-item.clickable:hover {
+  background:#f3f4f6;
+}
+.app-meta-item.clickable {
+  cursor: pointer;
+}
+
+.apps-section {
+  margin: 12px;
+}
+
+.apps-section h2 {
+  margin-bottom: 8px;
+  color: #009688;
+  font-size: 1.1em;
+}
+.app-card.disabled {
+  opacity: 0.5;
+  border-left-color: #cfcfcf;
+  background: #f3f3f3;
+}
+
+.app-card.disabled .app-card-title i {
+  color: #b0b0b0;
+}
+
+.app-card.disabled .app-meta-item {
+  background: #ececec;
+}
+.controller-badge
+{
+    margin-top: 8px;
+
+    font-size: 11px;
+
+    color: #666;
+
+    text-align: right;
+}
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns"></script>
+</head>
+
+<body>
+
+<h1 id="pageTitle">Поточний стан</h1>
+<div class="status-bar" id="statusBar"></div>
+<div id="tooltip" class="tooltip hidden"></div>	
+<!-- ===== WEATHER PANEL ===== -->
+<div class="weather-panel">
+  <h2 id="weatherTitle">Погода</h2>
+  <div class="weather-hours" id="weatherHours"></div>
+</div>
+<div class="info-panel" id="infoPanel"></div>
+<section class="apps-section">
+  <h2>Застосунки</h2>
+  <div class="apps-grid" id="appsGrid"></div>
+</section>
+
+<div class="modal-backdrop" id="confirmModal"> 
+<div class="modal"> <button class="modal-close" onclick="closeModal()">✕</button> 
+<h3 id="modalTitle"></h3> 
+<div class="modal-actions"> 
+	<button class="btn-settings" id="modalSettings"> 
+	<i class="fas fa-gear"></i> Налаштування </button> 
+</div> 
+<div class="modal-actions"> 
+<button class="btn-yes" id="modalOn">Вкл</button> 
+<button class="btn-no" id="modalOff">Відкл</button> </div> 
+</div> 
+
+</div>
+
+<div class="modal-backdrop" id="appModal">
+
+  <div class="modal">
+
+    <button class="modal-close"
+            onclick="closeAppModal()">✕</button>
+
+    <h3 id="appModalTitle"></h3>
+
+    <div id="appModalUserDefined"></div>
+
+    <div style="height:14px"></div>
+
+    <div class="modal-actions">
+  <button class="btn-settings"
+          id="appModalSettings">
+
+    <i class="fas fa-gear"></i>
+    Налаштування
+
+  </button>
+</div>
+
+    <div class="modal-actions"
+         id="appModalAiringRow"
+         style="display:none; margin-top:12px">
+      <button class="btn-settings"
+              id="appModalAiring">
+        <i class="fas fa-wind"></i>
+        <span id="appModalAiringText">Провітрювання 15 хв</span>
+      </button>
+    </div>
+
+    <div class="modal-actions"
+         id="appModalWarmRow"
+         style="display:none; margin-top:12px">
+      <button class="btn-settings"
+              id="appModalWarm">
+        <i class="fas fa-fire"></i>
+        <span id="appModalWarmText">Мені холодно</span>
+      </button>
+    </div>
+
+    <div style="height:12px"></div>
+
+    <div class="modal-actions"
+         id="appModalControls">
+
+      <button class="btn-yes"
+              id="appModalOn">
+        Вкл
+      </button>
+
+      <button class="btn-no"
+              id="appModalOff">
+        Відкл
+      </button>
+
+    </div>
+
+  </div>
+</div>
+<footer class="app-footer">
+  <div class="footer-info">
+    <span id="fwVersion">FW v—</span>
+    <span id="deviceIp">IP —</span>
+  </div>
+
+  <div style="display:flex; gap:8px;">
+	<button id="btnRestart" class="danger-btn" title="Перезапустити контролер">
+	<i class="fas fa-refresh"></i><span class="lbl">Перезапуск</span>
+	<!-- ===== Reset controller ===== -->
+	</button>
+	
+	<div class="footer-update-btn" title="Налаштування"
+     onclick="location.href='settings.html'">
+	<i class="fas fa-gear"></i><span class="lbl">Налаштування</span>
+	</div>
+	
+	<button class="footer-update-btn" onclick="goToScheduler()" title="Планувальник: події за часом">
+	<i class="fas fa-clock"></i><span class="lbl">Розклад</span>
+	<!-- ===== Планувальник ===== -->
+	</button>
+  
+    <button class="footer-update-btn" id="sdBtn" onclick="goToSD()" title="Файли на SD-картці">
+      <i class="fas fa-sd-card"></i><span class="lbl">Файли</span>
+     <!-- =====  SD картка===== -->
+    </button>
+
+    <button class="footer-update-btn" id="updateBtn" onclick="goToUpdate()" title="Оновлення прошивки контролера й вузлів">
+      <i class="fas fa-upload"></i><span class="lbl">Оновлення</span>
+	  <!-- =====Оновлення ===== -->
+	  </button>
+	
+	<button class="footer-update-btn" onclick="goToLogs()" title="Журнал подій">
+	 <i class="fas fa-book"></i><span class="lbl">Журнал</span>
+	 <!-- =====📄Журнал===== -->
+	</button>
+	<button class="footer-update-btn" onclick="goToApplications()" title="Застосунки">
+	<i class="fas fa-table-cells"></i><span class="lbl">Застосунки</span>
+	<!-- =====Застосунки ===== -->
+	</button>
+	
+	<button class="footer-update-btn" id="provBtn" onclick="goToProvision()" title="Пристрої: додавання й стан зв'язку">
+	<i class="fas fa-sitemap"></i><span class="lbl">Пристрої</span>	
+	<!-- =====<i class="fas fa-wifi"></i>	===== -->
+	<!-- =====Пристрої ===== -->
+	</button>
+	
+  </div>
+</footer>
+<!-- ===== PIN MODAL ===== -->
+<div class="modal-backdrop" id="pinModal">
+  <div class="modal">
+    <h3>
+      <i class="fas fa-lock"></i>
+      Введіть PIN
+    </h3>
+
+    <div class="pin-wrapper">
+	<input
+    id="pinInput"
+    type="password"
+    inputmode="numeric"
+    pattern="[0-9]*"
+    placeholder="••••"
+    maxlength="10"
+	/>
+  <i class="fas fa-eye pin-toggle" id="pinToggle"></i>
+	</div>
+
+
+    <div id="pinError"
+         style="color:#f44336;font-size:.85em;display:none">
+      Невірний PIN
+    </div>
+
+    <div class="modal-actions" style="margin-top:12px">
+      <button class="btn-no" onclick="closePinModal()">Скасувати</button>
+      <button class="btn-yes" onclick="submitPin()">Увійти</button>
+    </div>
+  </div>
+</div>
+<!-- ===== ПЕРШИЙ ВХІД: СТВОРЕННЯ PIN ===== -->
+<div class="modal-backdrop" id="setupPinModal">
+  <div class="modal">
+    <h3>
+      <i class="fas fa-lock"></i>
+      Створіть PIN
+    </h3>
+    <p style="font-size:.9em;margin:0 0 10px">
+      PIN захищає налаштування, файли й оновлення контролера. Без нього будь-хто у вашій мережі
+      міг би керувати домом. 4–10 цифр.
+    </p>
+    <div class="pin-wrapper">
+      <input id="setupPin1" type="password" inputmode="numeric" pattern="[0-9]*"
+             placeholder="Новий PIN" maxlength="10" autocomplete="new-password"/>
+      <i class="fas fa-eye pin-toggle" data-for="setupPin1"></i>
+    </div>
+    <div class="pin-wrapper" style="margin-top:8px">
+      <input id="setupPin2" type="password" inputmode="numeric" pattern="[0-9]*"
+             placeholder="Ще раз" maxlength="10" autocomplete="new-password"/>
+      <i class="fas fa-eye pin-toggle" data-for="setupPin2"></i>
+    </div>
+    <div id="setupPinError" style="color:#f44336;font-size:.85em;display:none"></div>
+    <div class="modal-actions" style="margin-top:12px">
+      <button class="btn-yes" onclick="submitSetupPin()">Зберегти PIN</button>
+    </div>
+  </div>
+</div>
+<!-- ===== CHARGER MODAL ===== -->
+<div class="modal-backdrop" id="chargerModal">
+  <div class="modal">
+    <button class="modal-close" onclick="closeChargerModal()">✕</button>
+
+    <h3>
+      <i class="fas fa-car-battery"></i>
+      Зарядка електромобіля
+    </h3>
+
+    <div class="pin-wrapper">
+      <input
+        id="chargerSocInput"
+        type="number"
+        min="0"
+        max="100"
+		value="30"
+		placeholder="Початковий заряд %"
+      />
+    </div>
+	<div class="modal-actions">
+		<button class="btn-settings" id="modalSettings" onclick="openChargeSettings()">
+		<i class="fas fa-clock"></i> Налаштування
+		</button>
+	</div>
+    <div class="modal-actions">
+	
+	    <button class="btn-yes" onclick="startCharge(0)">▶7кВт</button>
+		<button class="btn-yes" onclick="startCharge(1)">▶1.3кВт</button>
+		<button class="btn-no" onclick="stopCharging()">■ Стоп</button>
+    </div>
+  </div>
+</div>
+<!-- ===== GLOBAL UI MODAL ===== -->
+<div id="uiModalOverlay" class="modal-overlay hidden">
+  <div class="ui-modal">
+
+    <div id="uiModalTitle" class="ui-modal-title">Message</div>
+    <div id="uiModalText" class="ui-modal-text"></div>
+
+    <div class="ui-modal-actions">
+      <button id="uiModalCancel" class="btn-no">Cancel</button>
+      <button id="uiModalOk" class="btn-yes">OK</button>
+    </div>
+
+  </div>
+</div>
+
+<div id="solarModal" class="modal-backdrop">
+  <div class="modal" style="max-width:900px;width:95%;">
+    <span class="close" onclick="closeSolar()">×</span>
+    <h3>Потенційна сонячна генерація</h3>
+    <canvas id="solarChart"></canvas>
+  </div>
+</div>
+
+<script>
+let pinTargetUrl = null;
+let stastus_bar = [];
+let afterPinAction = null;
+let uiToken = null;
+let localTimeInfo = null;
+let solarData = null;
+let allApps = [];
+
+let controllers = [];
+const controllerTokens = {};
+const localControllerIp =
+    window.location.hostname;
+	
+	
+
+
+async function loadControllers()
+{
+    try
+    {
+        const res =
+            await fetch('/api/controllers');
+
+        if (!res.ok)
+            throw new Error();
+
+        const data =
+            await res.json();
+
+        controllers =
+            data.controllers || [];
+    }
+    catch(e)
+    {
+        console.error(
+            'Controllers load failed',
+            e
+        );
+
+        controllers = [];
+    }
+}
+
+async function fetchControllerStatus(ip, name)
+{
+    const baseUrl =
+        ip === localControllerIp
+            ? ''
+            : `http://${ip}`;
+
+    // тайм-аут: без нього завислий запит блокує всі наступні опитування
+    const ctl = new AbortController();
+    const timer =
+        setTimeout(() => ctl.abort(), STATUS_TIMEOUT_MS);
+
+    let data;
+
+    try
+    {
+        const res =
+            await fetch(
+                `${baseUrl}/api/apps/status`,
+                { signal: ctl.signal }
+            );
+
+        // 429 — контролер зайнятий (cloud sync); тіла немає, це не дані
+        if (!res.ok)
+            throw new Error(`HTTP ${res.status}`);
+
+        data =
+            await res.json();
+    }
+    finally
+    {
+        clearTimeout(timer);
+    }
+
+    (data.status || []).forEach(item =>
+    {
+        item.controllerIp = ip;
+        item.controllerName = name;
+		if (ip === location.hostname)
+		{
+		localTimeInfo = data.localtime;
+		}
+    });
+
+    return data;
+}
+
+function isMobile() {
+  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
+const tooltip = document.getElementById('tooltip');
+let tooltipTimer = null;
+
+function showTooltip(text) {
+  tooltip.textContent = text;
+  tooltip.classList.remove('hidden');
+
+  clearTimeout(tooltipTimer);
+  tooltipTimer = setTimeout(() => {
+    tooltip.classList.add('hidden');
+  }, 2500);
+}
+
+function renderStatusBar() {
+
+  const bar = document.getElementById('statusBar');
+  const appsGrid = document.getElementById('appsGrid');
+
+  bar.innerHTML = '';
+  appsGrid.innerHTML = '';
+
+  // Прапорець групи зберігається в кожному застосунку окремо й може розійтись.
+  // Стан групи беремо з першого її застосунку — так само, як сторінка
+  // налаштувань, — щоб розбіжний прапорець не ховав одну картку з групи.
+  const groupState = {};
+  const groupKey = item => `${item.controllerIp || ''}#${item.group.id}`;
+
+  stastus_bar.forEach(item => {
+    if (item.group && !(groupKey(item) in groupState))
+      groupState[groupKey(item)] = item.group.enabled !== false;
+  });
+
+  stastus_bar.forEach(item => {
+
+    // ===== CARD VIEW =====
+if (item.view === 'card') {
+
+const groupEnabled = !item.group || groupState[groupKey(item)];
+
+if (!groupEnabled) {
+  return;
+}
+
+  const card = document.createElement('div');
+
+  let cls = 'app-card';
+	if (item.enabled === false)
+  cls += ' disabled';
+  else if (item.online === false)
+    cls += ' offline';
+  else if (item.status === 'WARN')
+    cls += ' warn';
+  else if (item.status === 'ERROR')
+    cls += ' error';
+
+  card.className = cls;
+
+const metaHtml = (item.meta || []).map(m => {
+
+  const clickable = m.key !== undefined && m.key !== null;
+
+  return `
+    <div class="app-meta-item ${clickable ? 'clickable' : ''}"
+         ${clickable
+           ? `onclick="event.stopPropagation(); openChart(${m.key}, '${m.name}')"`
+           : ''}>
+
+      <div class="app-meta-name" title="${m.name}">
+        ${m.icon ? `<i class="fas ${m.icon}"></i>` : m.name}
+      </div>
+
+      <div class="app-meta-value">
+        ${m.val} ${m.units || ''}
+      </div>
+
+    </div>
+  `;
+}).join('');
+
+  card.innerHTML = `
+    <div class="app-card-title">
+      <i class="fas ${item.icon || 'fa-table-cells'}"></i>
+      <span>${item.label || 'Application'}</span>
+	  
+    </div>
+
+    <div class="app-meta">
+      ${metaHtml}
+    </div>
+  `;
+
+  card.onclick = () => openAppModal(item);
+
+  appsGrid.appendChild(card);
+
+  return;
+}
+ 
+    // ===== STATUS BAR =====
+
+    const el = document.createElement('div');
+    el.classList.add('status-sensor');
+
+    const isWarn = item.status === 'WARN';
+    const isOffline = item.online === false;
+
+    if (isOffline) {
+      el.classList.add('offline');
+    } else if (isWarn) {
+      el.classList.add('error');
+    }
+
+    if (!isMobile()) {
+      el.title = item.label || '';
+    } else {
+      el.onclick = (e) => {
+        e.stopPropagation();
+        showTooltip(item.label || '');
+      };
+    }
+
+    const hasIcon =
+      item.icon &&
+      item.icon.trim() !== '' &&
+      item.icon.startsWith('fa-');
+
+    if (!hasIcon)
+      return;
+
+    const view = item.view || 'icon';
+	if (view === 'weather') return;
+    // ============================================
+    // VIEW: ALERT
+    // показуємо лише при WARN
+    // ============================================
+
+    if (view === 'alert') {
+
+      if (!isWarn)
+        return;
+
+      el.innerHTML = `
+        <i class="fas ${item.icon}"></i>
+      `;
+
+      bar.appendChild(el);
+      return;
+    }
+
+    // ============================================
+    // VIEW: VALUE
+    // іконка + value
+    // ============================================
+
+    if (view === 'value') {
+
+      el.innerHTML = `
+        <i class="fas ${item.icon}"></i>
+        <span>
+          ${item.value ?? '-'}
+          ${item.unit || ''}
+        </span>
+      `;
+
+      bar.appendChild(el);
+      return;
+    }
+
+    // ============================================
+    // VIEW: ICON
+    // лише іконка
+    // ============================================
+
+    el.innerHTML = `
+      <i class="fas ${item.icon}"></i>
+    `;
+
+    bar.appendChild(el);
+  });
+}
+function openChart(key, label) {
+  const params = new URLSearchParams();
+
+  params.set('key', key);
+  params.set('label', label);
+  params.set('date', 'today'); // 👈 завжди так для старту
+
+  window.location.href = `/chart.html?${params.toString()}`;
+}
+
+
+/* ----- page title with date/time ----- */
+function updateTitle(state) {
+  if (!localTimeInfo || !localTimeInfo.iso) return;
+
+  const iso = localTimeInfo.iso; // "2026-01-25 09:43:43"
+
+  document.getElementById('pageTitle').textContent =
+    `Поточний стан на ${iso}`;
+}
+
+
+let LAT = 0;
+let LON = 0;
+
+// Код погоди WMO (Open-Meteo) → значок
+function weatherIcon(code, isDay) {
+  if (code === 0) return isDay ? '☀️' : '🌙';
+  if (code <= 2) return isDay ? '🌤️' : '☁️';
+  if (code === 3) return '☁️';
+  if (code <= 48) return '🌫️';
+  if (code <= 57) return '🌦️';
+  if (code <= 67) return '🌧️';
+  if (code <= 77) return '🌨️';
+  if (code <= 82) return '🌧️';
+  if (code <= 86) return '🌨️';
+  return '⛈️';
+}
+
+// Прогноз — напряму з Open-Meteo: без ключа, тож ключ погоди сторінці більше не потрібен
+async function loadWeather() {
+  try {
+    if (!LAT && !LON) return;
+    const url =
+      `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}` +
+      `&hourly=temperature_2m,weather_code,is_day&forecast_days=2&timezone=auto`;
+
+    const res = await fetch(url);
+    const data = await res.json();
+
+    const h = data.hourly;
+    const next24h = h.time
+      .map((t, i) => ({ time: t.replace('T', ' '), temp_c: h.temperature_2m[i], code: h.weather_code[i], day: h.is_day[i] }))
+      .filter(x => new Date(x.time.replace(' ', 'T')).getTime() >= Date.now() - 3600000)
+      .slice(0, 24);
+
+    const container = document.getElementById('weatherHours');
+    container.innerHTML = '';
+
+    next24h.forEach(h => {
+      const hour = document.createElement('div');
+      hour.className = 'weather-hour';
+
+      const time = h.time.split(' ')[1];
+
+      hour.title = `${time} — ${h.temp_c}°C`;
+
+      hour.innerHTML = `
+        <div>${time}</div>
+        <div class="weather-ico">${weatherIcon(h.code, h.day)}</div>
+        <div>${Math.round(h.temp_c)}°</div>
+      `;
+
+      container.appendChild(hour);
+    });
+
+  } catch (e) {
+    console.error('Weather load error', e);
+  }
+}
+
+function updateOutdoorSensor() {
+
+  const title = document.getElementById('weatherTitle');
+  if (!title) return;
+
+  let weatherItems = '';
+
+  stastus_bar
+    .filter(item => item.view === 'weather')
+    .forEach(item => {
+
+      const cls =
+        item.online === false
+          ? 'offline'
+          : item.status === 'WARN'
+            ? 'error'
+            : '';
+
+	
+      weatherItems += `
+        <span class="status-sensor ${cls}"
+              title="${item.label || ''}" onclick="openWeatherChart(${item.key}, '${(item.label || '').replace(/'/g, "\\'")}')">
+          <i class="fas ${item.icon || 'fa-circle'}"></i>
+          <span>
+            ${Number(item.value).toFixed(1) ?? '--'}
+            ${item.unit || ''}
+          </span>
+        </span>
+      `;
+    });
+
+  let modeIcon = '';
+  let modeTitle = '';
+
+  if (localTimeInfo && typeof localTimeInfo.night === 'boolean') {
+    if (localTimeInfo.night) {
+      modeIcon = 'fa-moon';
+      modeTitle = 'Нічний режим';
+    } else {
+      modeIcon = 'fa-sun';
+      modeTitle = 'Денний режим';
+    }
+  }
+
+  title.innerHTML = `
+    <span class="weather-title">Погода</span>
+
+    ${weatherItems}
+
+    ${modeIcon ? `
+    <span title="${modeTitle}">
+      <i class="fas ${modeIcon}"></i>
+    </span>` : ''}
+  `;
+}
+
+function openWeatherChart(key, label)
+{
+    const url = new URL('chart.html', window.location.href);
+
+    url.searchParams.set('key', key);
+    url.searchParams.set('label', label);
+    url.searchParams.set('date', 'today');
+
+    window.location.href = url.toString();
+}
+
+
+
+let pendingControl = null;
+let pendingApp = null;
+
+
+
+function openAppModal(app) {
+
+  pendingApp = app;
+
+  document.getElementById('appModalTitle')
+    .textContent = app.label || 'Application';
+
+  const container =
+    document.getElementById('appModalUserDefined');
+
+  container.innerHTML = '';
+
+  // ===== USER_DEFINED =====
+  (app.user_defined || []).forEach(setting => {
+
+    const row = document.createElement('div');
+
+    row.className = 'ud-setting';
+
+    row.innerHTML = `
+      <label>
+        ${setting.label || setting.name}
+      </label>
+
+      <input
+        type="number"
+        step="any"
+        data-setting="${setting.name}"
+        value="${setting.value ?? ''}"
+      >
+    `;
+
+    container.appendChild(row);
+  });
+
+  // ===== ПРОВІТРЮВАННЯ =====
+  // поле airing (секунд до кінця) віддає лише термостат
+  const airingRow =
+    document.getElementById('appModalAiringRow');
+
+  airingRow.style.display =
+    app.airing !== undefined ? 'flex' : 'none';
+
+  document.getElementById('appModalAiringText').textContent =
+    app.airing > 0
+      ? `Скасувати провітрювання (ще ${Math.ceil(app.airing / 60)} хв)`
+      : 'Провітрювання 15 хв';
+
+  // ===== МЕНІ ХОЛОДНО =====
+  // поле warm (секунд до кінця підігріву) теж лише в термостата
+  document.getElementById('appModalWarmRow').style.display =
+    app.warm !== undefined ? 'flex' : 'none';
+
+  document.getElementById('appModalWarmText').textContent =
+    app.warm > 0
+      ? `Скасувати підігрів (до ${Number(app.warmTo).toFixed(1)} °C, ще ${Math.ceil(app.warm / 60)} хв)`
+      : (app.noValve ? 'Мені холодно (гріє весь будинок)' : 'Мені холодно');
+
+  // ===== CONTROLS =====
+  const controls =
+    document.getElementById('appModalControls');
+
+  controls.style.display =
+    app.control ? 'flex' : 'none';
+
+  document
+    .getElementById('appModal')
+    .classList.add('show');
+}
+
+function closeAppModal() {
+
+  document
+    .getElementById('appModal')
+    .classList.remove('show');
+
+  pendingApp = null;
+}
+
+
+/*
+  pendingControl = ctrl;
+
+  const modal = document.getElementById('confirmModal');
+  const title = document.getElementById('modalTitle');
+
+  title.textContent = `"${ctrl.label}"`;
+  modal.classList.add('show');
+  
+}
+
+
+
+async function startCharge(kwsIndex) {
+
+  const soc = parseFloat(
+    document.getElementById("chargerSocInput").value
+  );
+  
+  if (isNaN(soc) || soc < 0 || soc > 100) {
+    showTooltip('Введіть SOC 0–100 %');
+    return;
+  }
+  
+  await sendChargeCommand('/api/charge/start', {
+      soc: soc,
+      index: kwsIndex
+    });
+ 
+
+}
+
+async function stopCharging() {
+  closeChargerModal();
+  await sendChargeCommand('/api/charge/stop');
+}
+
+async function sendChargeCommand(url, body = null) {
+  try {
+    const fullUrl = uiToken
+      ? `${url}?token=${encodeURIComponent(uiToken)}`
+      : url;
+
+    const res = await fetch(fullUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : null
+    });
+
+    if (res.status === 401 || res.status === 403) {
+      afterPinAction = () => sendChargeCommand(url, body);
+      openPinModal(null);
+      throw new Error('AUTH_REQUIRED');
+    }
+
+    if (!res.ok) throw new Error('API ERROR');
+
+    showTooltip('Команда зарядки відправлена');
+
+  } catch (e) {
+    if (e.message !== 'AUTH_REQUIRED') {
+      console.error(e);
+      showTooltip('Помилка зарядки');
+    }
+  }
+}
+
+document.getElementById('chargerModal')
+  .addEventListener('click', e => {
+    if (e.target.id === 'chargerModal') closeChargerModal();
+  });
+
+
+function closeModal() {
+  document.getElementById('confirmModal').classList.remove('show');
+  pendingControl = null;
+}
+*/
+document.getElementById('appModalSettings').onclick =
+() => {
+
+  if (!pendingApp)
+    return;
+
+  window.location.href =
+    `/application.html?app=${encodeURIComponent(pendingApp.id)}`;
+};
+
+
+// Провітрювання: термостат кімнати не працює 15 хв (повторне натискання — скасувати)
+document.getElementById('appModalAiring').onclick =
+async () => {
+
+  if (!pendingApp)
+    return;
+
+  const app = pendingApp;
+  const on = !(app.airing > 0);
+
+  const baseUrl =
+    app.controllerIp &&
+    app.controllerIp !== localControllerIp
+        ? `http://${app.controllerIp}`
+        : '';
+
+  try {
+
+    const res = await fetch(
+      `${baseUrl}/api/thermostat/airing?id=${encodeURIComponent(app.id)}&on=${on ? 1 : 0}`,
+      { method: 'POST' });
+
+    if (!res.ok)
+      throw new Error(`HTTP ${res.status}`);
+
+    showTooltip(on
+      ? 'Провітрювання: термостат вимкнено на 15 хв'
+      : 'Провітрювання скасовано');
+
+  } catch(e) {
+
+    console.error(e);
+
+    showTooltip('Помилка');
+  }
+
+  closeAppModal();
+
+  loadStatusBar();
+};
+
+// «Мені холодно»: кімната гріється на 1 °C (до 60 хв), налаштування не змінюються;
+// повторне натискання — скасувати
+document.getElementById('appModalWarm').onclick =
+async () => {
+
+  if (!pendingApp)
+    return;
+
+  const app = pendingApp;
+  const on = !(app.warm > 0);
+
+  const baseUrl =
+    app.controllerIp &&
+    app.controllerIp !== localControllerIp
+        ? `http://${app.controllerIp}`
+        : '';
+
+  try {
+
+    const res = await fetch(
+      `${baseUrl}/api/thermostat/warm?id=${encodeURIComponent(app.id)}&on=${on ? 1 : 0}`,
+      { method: 'POST' });
+
+    if (!res.ok)
+      throw new Error(`HTTP ${res.status}`);
+
+    showTooltip(on
+      ? 'Підігрів: кімната гріється на 1 °C (до 60 хв)'
+      : 'Підігрів скасовано');
+
+  } catch(e) {
+
+    console.error(e);
+
+    showTooltip('Помилка');
+  }
+
+  closeAppModal();
+
+  loadStatusBar();
+};
+
+document.getElementById('appModalOn').onclick =
+async () => {
+
+  if (!pendingApp)
+    return;
+
+  // ===== SETTINGS =====
+  const settingsPayload = {
+    id: pendingApp.id
+  };
+
+  document
+    .querySelectorAll('#appModal [data-setting]')
+    .forEach(inp => {
+
+      const key = inp.dataset.setting;
+
+      let val = inp.value;
+
+      if (!isNaN(val))
+        val = parseFloat(val);
+
+      settingsPayload[key] = val;
+    });
+
+  try {
+
+    // ===== SAVE SETTINGS =====
+    const baseUrl =
+    pendingApp.controllerIp &&
+    pendingApp.controllerIp !== localControllerIp
+        ? `http://${pendingApp.controllerIp}`
+        : '';
+
+await fetch(
+    `${baseUrl}/api/settings/set`, {
+
+      method:'POST',
+
+      headers:{
+        'Content-Type':'application/json'
+      },
+
+      body: JSON.stringify(settingsPayload)
+    });
+
+    // ===== CONTROL =====
+    if (pendingApp.control) {
+
+      await fetch(
+    `${baseUrl}/api/controls/set`, {
+
+        method:'POST',
+
+        headers:{
+          'Content-Type':'application/json'
+        },
+
+        body: JSON.stringify({
+          key: pendingApp.control,
+          value: 1
+        })
+      });
+    }
+
+    showTooltip('Команда відправлена');
+
+    closeAppModal();
+
+    loadStatusBar();
+
+  } catch(e) {
+
+    console.error(e);
+
+    showTooltip('Помилка');
+  }
+};
+document.getElementById('appModalOff').onclick =
+async () => {
+
+  if (!pendingApp?.control)
+    return;
+
+  try {
+
+    await fetch('/api/controls/set', {
+
+      method:'POST',
+
+      headers:{
+        'Content-Type':'application/json'
+      },
+
+      body: JSON.stringify({
+        key: pendingApp.control,
+        value: 0
+      })
+    });
+
+    showTooltip('Вимкнено');
+
+  } catch(e) {
+
+    console.error(e);
+
+    showTooltip('Помилка');
+  }
+
+  closeAppModal();
+};
+
+document.getElementById('appModal')
+  .addEventListener('click', e => {
+
+    if (e.target.id === 'appModal')
+      closeAppModal();
+  });
+
+document.getElementById('modalOn').onclick = async () => {
+  if (!pendingControl) return;
+
+  const device = pendingControl.id;
+
+  closeModal();
+  await sendControlCommand(device, 'on');
+};
+
+document.getElementById('modalOff').onclick = async () => {
+  if (!pendingControl) return;
+
+  const device = pendingControl.id;
+
+  closeModal();
+  await sendControlCommand(device, 'off');
+};
+
+
+document.getElementById('modalSettings').onclick = () => {
+  if (!pendingControl) return;
+
+  // Сторінка налаштувань пристрою (окремих сторінок для котла, генератора й поливу немає:
+  // розклад поливу — у «Планувальнику»)
+  // ⚙️ інші контролери (запасний варіант)
+  window.location.href = `/settings.html?device=${pendingControl.id}`;
+};
+
+
+const systemInfo = {
+  version: '1.4.2',
+  ip: '192.168.1.50'
+};
+
+function initFooter() {
+  document.getElementById('fwVersion').textContent =
+    `FW v${systemInfo.version}`;
+
+  document.getElementById('deviceIp').textContent =
+    `IP ${systemInfo.ip}`;
+}
+
+function goToUpdate() {
+  window.location.href = '/update.html';
+}
+
+
+
+function handleUpdateButtonVisibility() {
+  const updateBtn = document.getElementById('updateBtn');
+  const sdBtn = document.getElementById('sdBtn');
+  const restartBtn = document.getElementById('btnRestart');
+
+  if (isMobile()) {
+    if (updateBtn) updateBtn.classList.add('hidden');
+    if (sdBtn) sdBtn.classList.add('hidden');
+	if (restartBtn) restartBtn.classList.add('hidden');
+  }
+}
+
+handleUpdateButtonVisibility();
+
+  
+function goToSD() {
+  openPinModal('/ftp.html');
+}
+
+function goToLogs() {
+openPinModal('/logs.html');
+}
+
+function openPinModal(targetUrl) {
+  pinTargetUrl = targetUrl;
+
+  const modal = document.getElementById('pinModal');
+  const input = document.getElementById('pinInput');
+  const error = document.getElementById('pinError');
+
+  input.value = '';
+  error.style.display = 'none';
+
+  modal.classList.add('show');
+
+  setTimeout(() => input.focus(), 50);
+}
+function closePinModal() {
+  document.getElementById('pinModal').classList.remove('show');
+  pinTargetUrl = null;
+}
+
+function openChargeSettings() {
+  window.location.href = "/scheduler.html";   // години зарядки — події «Планувальника» на реле лічильника
+}
+
+async function submitPin() {
+  const input = document.getElementById('pinInput');
+  const pin = input.value.trim();
+  const error = document.getElementById('pinError');
+  const modal = document.querySelector('#pinModal .modal');
+
+  if (!pin) return;
+
+  try {
+    const res = await fetch('/api/auth/ui', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin })
+    });
+
+    if (!res.ok) throw new Error('BAD PIN');
+
+	const token = await res.text();
+	uiToken = token;   // 🔑 ЗБЕРІГАЄМО
+	controllerTokens[
+    localControllerIp
+] = token;
+await Promise.allSettled(
+
+    controllers.map(async ctrl =>
+    {
+        if (
+            !ctrl.ip ||
+            ctrl.ip === localControllerIp
+        )
+            return;
+
+        try
+        {
+            const res =
+                await fetch(
+                    `http://${ctrl.ip}/api/auth/ui`,
+                    {
+                        method:'POST',
+
+                        headers:
+                        {
+                            'Content-Type':
+                            'application/json'
+                        },
+
+                        body:
+                            JSON.stringify(
+                            {
+                                pin
+                            })
+                    });
+
+            if (!res.ok)
+                return;
+
+            controllerTokens[
+                ctrl.ip
+            ] =
+                await res.text();
+        }
+        catch(e)
+        {
+            console.warn(
+                'Auth failed',
+                ctrl.ip
+            );
+        }
+    })
+);
+
+	/* 🔐 якщо є URL — це перехід (ftp.html) */
+	if (pinTargetUrl) {
+	window.location.href =
+    `${pinTargetUrl}?token=${encodeURIComponent(token)}`;
+	return;
+	}
+
+	/* 🔌 якщо URL немає — це команда */
+	closePinModal();
+
+	if (typeof afterPinAction === 'function') {
+	const fn = afterPinAction;
+	afterPinAction = null;
+	await fn();
+	}
+
+
+  } catch (e) {
+    error.style.display = 'block';
+    modal.classList.add('shake');
+    setTimeout(() => modal.classList.remove('shake'), 300);
+  }
+}
+
+document.getElementById('pinInput')
+  .addEventListener('keydown', e => {
+    if (e.key === 'Enter') submitPin();
+  });
+
+document.getElementById('confirmModal')
+  .addEventListener('click', e => {
+    if (e.target.id === 'confirmModal') closeModal();
+  });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    closeModal();
+    closePinModal();
+  }
+});
+
+const pinInput = document.getElementById('pinInput');
+const pinToggle = document.getElementById('pinToggle');
+
+pinToggle.addEventListener('click', () => {
+  const isHidden = pinInput.type === 'password';
+
+  pinInput.type = isHidden ? 'text' : 'password';
+  pinToggle.classList.toggle('fa-eye', !isHidden);
+  pinToggle.classList.toggle('fa-eye-slash', isHidden);
+
+  pinInput.focus();
+});
+
+document.getElementById('btnRestart').addEventListener('click', async () => {
+
+  const ok = await showUiModal({
+    title: "Restart controller",
+    text: "Controller will restart. Continue?",
+    confirm: true
+  });
+
+  if (!ok) return;
+
+  // перезапуск — лише після входу за PIN: без токена спершу питаємо PIN
+  if (!uiToken) {
+    afterPinAction = doRestart;
+    openPinModal(null);
+    return;
+  }
+  await doRestart();
+});
+
+async function doRestart() {
+  try {
+    const res = await fetch('/api/restart?token=' + encodeURIComponent(uiToken), { method: 'POST' });
+    if (res.status === 401 || res.status === 403) {   // токен застарів (вхід з іншої вкладки)
+      uiToken = null;
+      afterPinAction = doRestart;
+      openPinModal(null);
+      return;
+    }
+
+    await showUiModal({
+      title: "Restart",
+      text: "Controller is restarting..."
+    });
+
+  } catch (e) {
+    await showUiModal({
+      title: "Error",
+      text: "Failed to send restart command"
+    });
+  }
+}
+
+
+/* ===== GLOBAL MODAL ENGINE ===== */
+
+const uiModal = document.getElementById('uiModalOverlay');
+const uiModalTitle = document.getElementById('uiModalTitle');
+const uiModalText = document.getElementById('uiModalText');
+const uiModalOk = document.getElementById('uiModalOk');
+const uiModalCancel = document.getElementById('uiModalCancel');
+
+let uiModalResolver = null;
+
+function showUiModal({
+  title = "Message",
+  text = "",
+  confirm = false
+}) {
+  uiModalTitle.textContent = title;
+  uiModalText.textContent = text;
+
+  uiModalCancel.style.display =
+    confirm ? 'block' : 'none';
+
+  uiModal.classList.remove('hidden');
+
+  return new Promise(resolve => {
+    uiModalResolver = resolve;
+  });
+}
+
+function closeUiModal(result=false) {
+  uiModal.classList.add('hidden');
+  if (uiModalResolver) uiModalResolver(result);
+}
+
+uiModalOk.onclick = () => closeUiModal(true);
+uiModalCancel.onclick = () => closeUiModal(false);
+
+uiModal.addEventListener('click', e => {
+  if (e.target === uiModal)
+    closeUiModal(false);
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape')
+    closeUiModal(false);
+});
+
+let solarChart = null;
+
+function openSolar() {
+  document.getElementById("solarModal").classList.add("show");
+  setTimeout(loadSolarHistory, 50);
+}
+
+function closeSolar() {
+  document.getElementById("solarModal").classList.remove("show");
+}
+
+async function loadSolarHistory() {
+
+  const r = await fetch("/api/history?room=solar");
+  const data = await r.json();
+
+  const labels = data.points.map(p =>
+    new Date(p.ts * 1000).toLocaleTimeString()
+  );
+
+  // ⚡ temp == solar power
+  const values = data.points.map(p => Number(p.temp));
+
+  const ctx = document.getElementById("solarChart").getContext("2d");
+
+  if (solarChart) solarChart.destroy();
+
+solarChart = new Chart(ctx, {
+  type: "line",
+  data: {
+    datasets: [{
+      label: "Solar Power (kW)",
+      data: data.points.map(p => ({
+        x: p.ts * 1000,
+        y: p.temp
+      })),
+      tension: 0.35
+    }]
+  },
+  options: {
+    responsive: true,
+    parsing: false,
+    scales: {
+      x: {
+        type: "time",
+        time: {
+          unit: "hour"
+        }
+      },
+      y: {
+        title: {
+          display: true,
+          text: "kW"
+        }
+      }
+    }
+  }
+});
+}
+
+
+
+function goToApplications() {
+  window.location.href = "/application.html";
+}
+
+function goToProvision() {
+  window.location.href = "/provisioning.html";
+}
+
+function goToScheduler() {
+  window.location.href = "/scheduler.html";
+}
+
+
+const STATUS_TIMEOUT_MS = 8000;
+let statusLoading = false;
+let lastRenderSig = '';
+
+async function loadStatusBar()
+{
+    // попереднє опитування ще триває — друге не накладаємо,
+    // інакше обидва допишуть свої результати й іконки подвояться
+    if (statusLoading)
+        return;
+
+    statusLoading = true;
+
+    try
+    {
+        // збираємо в локальний масив; глобальний підміняємо лише готовим результатом
+        const items = [];
+        const requestIps = [];
+
+        const requests = [];
+
+        requestIps.push(localControllerIp);
+
+        requests.push(
+            fetchControllerStatus(
+                localControllerIp,
+                'Main'
+            )
+        );
+
+        controllers.forEach(ctrl =>
+        {
+            if (
+                !ctrl.ip ||
+                ctrl.ip === localControllerIp
+            )
+                return;
+
+            requestIps.push(ctrl.ip);
+
+            requests.push(
+                fetchControllerStatus(
+                    ctrl.ip,
+                    ctrl.name || ctrl.ip
+                )
+            );
+        });
+
+        const results =
+            await Promise.allSettled(
+                requests
+            );
+
+        let firstInfo = null;
+
+        results.forEach((r, i) =>
+        {
+            // контролер не відповів (зайнятий / мережа) — лишаємо його
+            // попередні елементи на екрані, а не стираємо їх
+            if (
+                r.status !== 'fulfilled'
+            )
+            {
+                items.push(
+                    ...stastus_bar.filter(
+                        item => item.controllerIp === requestIps[i]
+                    )
+                );
+                return;
+            }
+
+            const data = r.value;
+
+            const prev =
+                stastus_bar.filter(
+                    item => item.controllerIp === requestIps[i]
+                );
+
+            // порожній список при наявних застосунках — контролер не прочитав
+            // apps.json (SD зайнята; стара прошивка віддавала так 200), а не «застосунків немає»
+            if (
+                !(data.status || []).length &&
+                prev.length
+            )
+            {
+                items.push(...prev);
+                return;
+            }
+
+            items.push(
+                ...(data.status || [])
+            );
+
+            if (!firstInfo && data.info)
+            {
+                firstInfo = data.info;
+
+                localTimeInfo =
+                    data.localtime || null;
+
+                solarData =
+                    data.solar || null;
+            }
+        });
+
+        if (firstInfo)
+        {
+            document.getElementById(
+                'fwVersion'
+            ).textContent =
+                `FW v${firstInfo.version} ${firstInfo.build || ''}`;
+
+            document.getElementById(
+                'deviceIp'
+            ).textContent =
+                `IP ${firstInfo.ip}`;
+        }
+
+        stastus_bar = items;
+
+        // дані не змінились — DOM не перебудовуємо: інакше раз на 5 с губиться
+        // натискання на картку, що припало на перебудову, і скидається наведення
+        const sig =
+            JSON.stringify(items);
+
+        if (sig !== lastRenderSig)
+        {
+            lastRenderSig = sig;
+            renderStatusBar();
+        }
+
+        updateTitle();
+
+        updateOutdoorSensor();
+    }
+    catch(e)
+    {
+        console.error(
+            '[API] Status load failed',
+            e
+        );
+    }
+    finally
+    {
+        statusLoading = false;
+    }
+}
+
+function sleep(ms)
+{
+    return new Promise(
+        resolve =>
+            setTimeout(resolve, ms)
+    );
+}
+
+// Перший запуск: PIN ще не задано — показуємо лише вікно створення PIN (закрити його не можна)
+async function checkFirstRun()
+{
+  try {
+    const r = await fetch('/api/auth/state');
+    if (!r.ok) return;                       // стара прошивка без /api/auth/state (404)
+    const st = await r.json();
+    if (!st || st.pinSet !== false) return;  // вікно — лише на явне «PIN не задано»
+  } catch (e) {
+    return;
+  }
+  document.getElementById('setupPinModal').classList.add('show');
+  setTimeout(() => document.getElementById('setupPin1').focus(), 50);
+}
+
+async function submitSetupPin()
+{
+  const p1 = document.getElementById('setupPin1').value.trim();
+  const p2 = document.getElementById('setupPin2').value.trim();
+  const err = document.getElementById('setupPinError');
+  const fail = msg => { err.textContent = msg; err.style.display = 'block'; };
+
+  if (!/^[0-9]{4,10}$/.test(p1)) return fail('PIN — від 4 до 10 цифр');
+  if (p1 !== p2) return fail('PIN не збігаються');
+
+  try {
+    const res = await fetch('/api/auth/setpin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: p1 })
+    });
+    if (res.status === 409) {           // PIN уже задали з іншої вкладки чи пристрою
+      document.getElementById('setupPinModal').classList.remove('show');
+      return;
+    }
+    if (!res.ok) return fail('Не вдалося зберегти PIN, спробуйте ще раз');
+
+    const token = await res.text();
+    uiToken = token;
+    controllerTokens[localControllerIp] = token;
+    document.getElementById('setupPinModal').classList.remove('show');
+  } catch (e) {
+    fail('Контролер не відповідає, спробуйте ще раз');
+  }
+}
+
+document.getElementById('setupPin2')
+  .addEventListener('keydown', e => { if (e.key === 'Enter') submitSetupPin(); });
+
+// «Око» в полях створення PIN — показати / сховати цифри
+document.querySelectorAll('#setupPinModal .pin-toggle').forEach(t => t.addEventListener('click', () => {
+  const inp = document.getElementById(t.dataset.for);
+  const hidden = inp.type === 'password';
+  inp.type = hidden ? 'text' : 'password';
+  t.classList.toggle('fa-eye', !hidden);
+  t.classList.toggle('fa-eye-slash', hidden);
+  inp.focus();
+}));
+
+async function init()
+{
+
+await checkFirstRun();
+
+const d = await fetch('/api/info').then(r => r.json());
+
+document.getElementById('deviceIp').textContent = d.ip;
+document.getElementById('fwVersion').textContent = d.version + " " + d.build;
+LAT = d.lat;
+LON = d.lon;
+
+await loadControllers();
+await loadStatusBar();
+await loadWeather();
+
+setInterval(loadStatusBar, 5000);
+ 
+}
+
+
+
+init();
+handleUpdateButtonVisibility();
+
+
+</script>
+
+</body>
+</html>

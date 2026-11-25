@@ -1,0 +1,23 @@
+{
+  "wakeEngine": "microww",
+  "microThr": 0.97,
+  "wakeThr": 0.5,
+  "wakeMode": 95,
+  "micShift": 14,
+  "ledPin": 48,
+  "stt": true,
+  "sttUrl": "https://api.groq.com/openai/v1/audio/transcriptions",
+  "sttModel": "whisper-large-v3",
+  "llmUrl": "https://api.groq.com/openai/v1/chat/completions",
+  "llmModel": "openai/gpt-oss-120b",
+  "ctrlUrl": "http://domovyk.local",
+  "ctrlActions": false,
+  "tts": true,
+  "ttsModel": "gemini-2.5-flash-native-audio-preview-12-2025",
+  "ttsVoice": "Aoede",
+  "volume": 100,
+  "brightDay": 100,
+  "brightNight": 0,
+  "alarmVolume": 80,
+  "alarms": []
+}

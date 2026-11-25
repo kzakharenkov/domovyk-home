@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<style>
+  body { font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 12px; color: #202124; }
+  h3 { margin: 0; font-size: 14px; }
+  .step { border: 1px solid #dadce0; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+  .step.done { border-color: #81c995; background: #f3faf5; }
+  .head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .badge { width: 20px; height: 20px; border-radius: 50%; background: #e8eaed; display: grid; place-items: center; font-size: 12px; font-weight: 600; flex: none; }
+  .done .badge { background: #34a853; color: #fff; }
+  .hint { color: #5f6368; margin: 6px 0; }
+  input { width: 100%; box-sizing: border-box; padding: 6px 8px; margin: 3px 0; border: 1px solid #dadce0; border-radius: 6px; font: inherit; }
+  button { margin-top: 6px; padding: 6px 12px; border: 0; border-radius: 6px; background: #1a73e8; color: #fff; font: inherit; cursor: pointer; }
+  button.secondary { background: #e8eaed; color: #202124; }
+  button:disabled { opacity: .5; cursor: default; }
+  .msg { margin-top: 6px; white-space: pre-wrap; }
+  .err { color: #c5221f; }
+  .ok { color: #188038; }
+  .copy { display: block; font: 12px/1.4 ui-monospace, Consolas, monospace; background: #f1f3f4; padding: 6px; margin: 4px 0; border-radius: 4px; word-break: break-all; user-select: all; }
+  a { color: #1a73e8; }
+  ol, ul { margin: 4px 0; padding-left: 18px; }
+  li { margin: 2px 0; }
+</style>
+</head>
+<body>
+<div id="app">Завантаження…</div>
+
+<script>
+const MODE = window.WIZARD_MODE || "setup";
+let S = null;
+
+// Помилки JS — у панель, а не лише в консоль браузера
+window.onerror = (msg, src, line) => {
+  document.getElementById("app").insertAdjacentHTML("afterbegin",
+    `<div class="msg err">Помилка панелі: ${esc(msg)} (рядок ${line})</div>`);
+};
+
+// Запит до сервера з тайм-аутом: інакше зависання виглядає як вічне «Завантаження…»
+function run(fn, ...args) {
+  return new Promise((ok, fail) => {
+    const timer = setTimeout(() => fail("Сервер не відповідає 30 с (" + fn + "). Якщо в браузері кілька " +
+      "Google-акаунтів — відкрийте таблицю в інкогніто лише з акаунтом власника."), 30000);
+    google.script.run
+      .withSuccessHandler(r => { clearTimeout(timer); ok(r); })
+      .withFailureHandler(e => { clearTimeout(timer); fail(e && e.message ? e.message : String(e)); })[fn](...args);
+  });
+}
+// Адреси — без «//» у шаблонних рядках: Google, вбудовуючи сторінку, вирізає «//…» як коментар
+// і не розуміє зворотних лапок — JS ламався (SyntaxError, 25.11). Тому склеюємо з частин.
+const SLASH2 = "/" + "/";
+const TG_BOTFATHER = "https:" + SLASH2 + "t.me/BotFather";
+function execUrl(id) { return id ? "https:" + SLASH2 + "script.google.com/macros/s/" + id + "/exec" : ""; }
+
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
+function step(n, title, done, body) {
+  return `<div class="step ${done ? "done" : ""}"><div class="head"><span class="badge">${done ? "✓" : n}</span><h3>${title}</h3></div>${body}</div>`;
+}
+function setMsg(id, text, cls) {
+  const el = document.getElementById(id);
+  if (el) { el.className = "msg " + (cls || ""); el.textContent = text; }
+}
+async function busy(btn, msgId, work) {
+  btn.disabled = true; setMsg(msgId, "Зачекайте…");
+  try { await work(); } catch (e) { setMsg(msgId, e, "err"); }
+  finally { btn.disabled = false; }
+}
+
+// ---------------- Налаштування ----------------
+
+function renderSetup() {
+  const ctl = (S.controllers || []).map(c =>
+    `<li>${esc(c.id)} — ${c.minutesAgo == null ? "ще не було даних" : c.minutesAgo <= 3 ? "<span class='ok'>на зв'язку</span>" : "останні дані " + c.minutesAgo + " хв тому"}</li>`).join("");
+  const online = (S.controllers || []).some(c => c.minutesAgo != null && c.minutesAgo <= 3);
+  const deployed = !!(S.controllerId && S.pagesId);
+
+  document.getElementById("app").innerHTML =
+    step(1, "Хмарна частина", !!S.version,
+      `<div class="hint">Завантажує підписаний пакет коду, перевіряє підпис і зберігає його на вашому Диску.</div>
+       ${S.version ? `<div class="hint">Встановлено версію ${esc(S.version)}.</div>
+         <button class="secondary" onclick="checkBundle(this)">Перевірити пакет на Диску</button>` : `<button onclick="install(this)">Встановити</button>`}
+       <div id="m1" class="msg"></div>`) +
+
+    step(2, "Telegram", S.telegram.hasToken && S.telegram.hasChat,
+      `<div class="hint">Створіть бота в <a href="${TG_BOTFATHER}" target="_blank">@BotFather</a> (/newbot) і вставте його токен.</div>
+       <input id="tg" type="password" placeholder="${S.telegram.hasToken ? "токен збережено — вставте новий, щоб замінити" : "123456789:AA…"}">
+       <button onclick="saveTg(this)">Зберегти токен</button>
+       <div class="hint">Сповіщення йдуть у всі вибрані чати. Зараз: ${(S.telegram.chats || []).length
+         ? (S.telegram.chats || []).map(c => "<b>" + esc(c.title || c.id) + "</b> <span class='hint'>(" + esc(c.id) + ")</span>").join(", ")
+         : "чатів ще немає"}.</div>
+       <div class="hint">Напишіть боту будь-що (або додайте його в групу й напишіть там) і натисніть:</div>
+       <button class="secondary" onclick="findChats(this)" ${S.telegram.hasToken ? "" : "disabled"}>Знайти чати</button>
+       <div id="chats"></div>
+       <div id="m2" class="msg"></div>`) +
+
+    step(3, "Дві адреси (розгортання)", deployed,
+      `<div class="hint">Відкрийте <a href="${esc(S.editorUrl)}" target="_blank">редактор скрипта</a> → <b>Розгортання → Нове розгортання</b> → тип «Веб-застосунок». Зробіть це двічі:</div>
+       <ol><li><b>Для контролера:</b> «Виконувати як» — <b>Я</b>, «Хто має доступ» — <b>Усі</b>.</li>
+       <li><b>Для сторінок:</b> «Виконувати як» — <b>Я</b>, «Хто має доступ» — <b>Лише я</b>.</li></ol>
+       <div class="hint">Після кожного Google покаже адресу веб-застосунку — вставте її сюди:</div>
+       <input id="dc" placeholder="адреса для контролера (…/exec)" value="${esc(execUrl(S.controllerId))}">
+       <input id="dp" placeholder="адреса для сторінок (…/exec)" value="${esc(execUrl(S.pagesId))}">
+       <button onclick="saveDeploy(this)" ${S.version ? "" : "disabled"}>Зберегти</button>
+       <div id="m3" class="msg">${S.pagesId ? "Ваші сторінки: <a href='" + esc(execUrl(S.pagesId)) + "' target='_blank'>відкрити</a>" : ""}</div>`) +
+
+    step(4, "Ключ для контролера", S.hasKey,
+      `<div class="hint">На сторінці налаштувань контролера, розділ Google: «Token» — ID розгортання, «Ключ контролера» — ключ. Ключ показується один раз; новий скасовує попередній.</div>
+       <button onclick="newKey(this)" ${deployed ? "" : "disabled"}>${S.hasKey ? "Новий ключ" : "Створити ключ"}</button>
+       <div id="m4" class="msg"></div>`) +
+
+    step(5, "Конструктор додатків (за бажанням)", S.hasRunnerKey,
+      `<div class="hint">Власні додатки (код від ШІ чи свій) виконує окрема таблиця «Domovyk — конструктор»: вона не бачить ваших токенів і ключів. Зробіть її копію, відкрийте меню «🧩 Domovyk конструктор → Підключити» і вставте адресу й ключ звідси.</div>
+       <button onclick="runnerKey(this)" ${deployed ? "" : "disabled"}>${S.hasRunnerKey ? "Новий ключ конструктора" : "Створити ключ конструктора"}</button>
+       <div id="m6" class="msg"></div>`) +
+
+    step(6, "Контролер на зв'язку", online,
+      `<div class="hint">Контролер надсилає дані раз на хвилину.</div>
+       <ul>${ctl || "<li>Даних від контролера ще не було.</li>"}</ul>
+       <button class="secondary" onclick="refresh(this)">Перевірити</button>
+       <button class="secondary" onclick="stats(this)">Заміри завантаження</button>
+       <div id="m5" class="msg"></div>`);
+}
+
+async function refresh(btn) {
+  if (btn) btn.disabled = true;
+  try { S = await run("wizardState"); render(); }
+  catch (e) { document.getElementById("app").innerHTML = `<div class="msg err">${esc(e)}</div>`; }
+}
+
+function install(btn) {
+  busy(btn, "m1", async () => { await run("wizardInstall"); await refresh(); });
+}
+
+function checkBundle(btn) {
+  busy(btn, "m1", async () => {
+    const r = await run("wizardCheckBundle");
+    setMsg("m1", r.message, r.repaired ? "err" : r.ok ? "ok" : "err");
+  });
+}
+
+function saveTg(btn) {
+  busy(btn, "m2", async () => {
+    const r = await run("wizardSaveTelegramToken", document.getElementById("tg").value);
+    S.telegram.hasToken = true;
+    setMsg("m2", "Токен збережено. Тепер напишіть боту @" + r.bot + " і натисніть «Знайти чат».", "ok");
+  });
+}
+
+// Чати: знайдені ботом + збережені; позначити кілька, додати ID вручну, зберегти (у кожен — перевірочне)
+let tgChats = [];
+
+function findChats(btn) {
+  busy(btn, "m2", async () => {
+    const r = await run("wizardTelegramChats");
+    const map = {};
+    r.saved.forEach(c => { map[c.id] = { id: c.id, title: c.title, on: true }; });
+    r.found.forEach(c => { map[c.id] = Object.assign({ on: false }, map[c.id] || {}, { id: c.id, title: c.title || map[c.id] && map[c.id].title }); });
+    tgChats = Object.keys(map).map(k => map[k]);
+    renderChats();
+    setMsg("m2", r.webhook ? "У бота ввімкнено webhook — список чатів недоступний; додайте ID чату вручну."
+      : (r.found.length ? "" : "Повідомлень боту ще немає — напишіть йому або додайте ID вручну."), r.webhook || !r.found.length ? "err" : "");
+  });
+}
+
+function renderChats() {
+  document.getElementById("chats").innerHTML =
+    tgChats.map((c, i) => `<label style="display:flex;gap:6px;align-items:center;margin:4px 0">
+      <input type="checkbox" style="width:auto" ${c.on ? "checked" : ""} onchange="tgChats[${i}].on=this.checked">
+      <span>${esc(c.title || "без назви")} <span class="hint">(${esc(c.id)})</span></span></label>`).join("") +
+    `<div style="display:flex;gap:6px;margin-top:6px"><input id="chatId" placeholder="ID чату, напр. -1001234567890">
+      <button class="secondary" style="margin-top:3px" onclick="addChat()">Додати</button></div>
+     <button onclick="saveChats(this)">Зберегти вибрані чати</button>`;
+}
+
+function addChat() {
+  const id = document.getElementById("chatId").value.trim();
+  if (!/^-?[0-9]{3,20}$/.test(id)) { setMsg("m2", "ID чату — число, для груп зазвичай починається з -100.", "err"); return; }
+  if (!tgChats.some(c => c.id === id)) tgChats.push({ id: id, title: "", on: true });
+  renderChats();
+}
+
+function saveChats(btn) {
+  busy(btn, "m2", async () => {
+    const r = await run("wizardSaveTelegramChats", tgChats.filter(c => c.on).map(c => c.id));
+    await refresh();
+    setMsg("m2", "Збережено: " + r.saved.map(c => c.title || c.id).join(", ") +
+      (r.failed.length ? "\nНе вдалося: " + r.failed.join("; ") : ""), r.failed.length ? "err" : "ok");
+  });
+}
+
+function saveDeploy(btn) {
+  busy(btn, "m3", async () => {
+    await run("wizardSaveDeployments", document.getElementById("dc").value, document.getElementById("dp").value);
+    await refresh();
+  });
+}
+
+function newKey(btn) {
+  busy(btn, "m4", async () => {
+    const r = await run("wizardNewControllerKey");
+    S.hasKey = true;
+    const el = document.getElementById("m4");
+    el.className = "msg";
+    el.innerHTML = `Token (ID розгортання):<span class="copy">${esc(r.deploymentId)}</span>Ключ контролера:<span class="copy">${esc(r.key)}</span>
+      <span class="hint">Скопіюйте зараз — після закриття панелі ключ не показується.</span>`;
+  });
+}
+
+function runnerKey(btn) {
+  busy(btn, "m6", async () => {
+    const r = await run("wizardNewRunnerKey");
+    S.hasRunnerKey = true;
+    const el = document.getElementById("m6");
+    el.className = "msg";
+    el.innerHTML = `Адреса:<span class="copy">${esc(r.url)}</span>Ключ конструктора:<span class="copy">${esc(r.key)}</span>
+      <span class="hint">Скопіюйте зараз — після закриття панелі ключ не показується; новий скасовує попередній.</span>`;
+  });
+}
+
+function stats(btn) {
+  busy(btn, "m5", async () => {
+    const list = await run("wizardLoadStats");
+    if (!list.length) { setMsg("m5", "Замірів ще немає — відкрийте сторінки або зачекайте на дані контролера."); return; }
+    const by = { cache: [], drive: [] };
+    list.forEach(x => by[x.from] && by[x.from].push(x.read + x.hash + x.eval));
+    const avg = a => a.length ? Math.round(a.reduce((s, v) => s + v, 0) / a.length) + " мс (" + a.length + ")" : "—";
+    const last = list[list.length - 1];
+    setMsg("m5", "Завантаження пакета, середнє:\n  з кешу: " + avg(by.cache) + "\n  з Диска: " + avg(by.drive) +
+      "\nОстаннє: читання " + last.read + " + хеш " + last.hash + " + виконання " + last.eval + " мс");
+  });
+}
+
+// ---------------- Оновлення ----------------
+
+async function renderUpdate() {
+  const app = document.getElementById("app");
+  app.innerHTML = `<div class="msg">Перевіряю оновлення…</div>`;
+  let p;
+  try { p = await run("wizardUpdatePreview"); }
+  catch (e) { app.innerHTML = `<div class="msg err">${esc(e)}</div>`; return; }
+  if (!p.newer) { app.innerHTML = `<div class="msg ok">У вас остання версія (${esc(p.current)}).</div>`; return; }
+
+  app.innerHTML =
+    `<div class="step"><h3>${esc(p.current || "—")} → ${esc(p.next)}</h3>
+      <ul>${(p.changes || []).map(c => "<li>" + esc(c) + "</li>").join("") || "<li>Опис змін не вказано.</li>"}</ul>
+      <div class="hint">Підпис перевірено. Налаштування, секрети, дані й адреси не зміняться; попередня версія лишиться для «Відкотити».</div>
+      <button onclick="applyUpdate(this)">Оновити</button><div id="mu" class="msg"></div></div>`;
+}
+
+function applyUpdate(btn) {
+  busy(btn, "mu", async () => {
+    const r = await run("wizardUpdateApply");
+    setMsg("mu", "Оновлено до " + r.version + ".", "ok");
+  });
+}
+
+function render() { MODE === "update" ? renderUpdate() : renderSetup(); }
+MODE === "update" ? renderUpdate() : refresh();
+</script>
+</body>
+</html>

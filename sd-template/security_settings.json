@@ -1,0 +1,19 @@
+{
+  "wifi": {
+    "ssid": "",
+    "password": ""
+  },
+  "security": {
+    "ota_pin": ""
+  },
+  "telegram": {
+    "chatid": "",
+    "token": ""
+  },
+  "Google": {
+    "token": ""
+  },
+  "weather": {
+    "token": ""
+  }
+}

@@ -1,0 +1,1837 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<script src="i18n.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Застосунки</title>
+<link rel="icon" type="image/png" sizes="32x32"
+      href="https://cdn-icons-png.flaticon.com/512/1946/1946488.png">
+<link rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<link rel="stylesheet" href="common.css">
+<style>
+
+/* ===== GRID ===== */
+#apps {
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(320px,1fr));
+  gap:12px;
+  margin-top:12px;
+  
+  align-items:start;
+}
+
+/* ===== CARD ===== */
+.card {
+  background:#fff;
+  padding:12px;
+  border-radius:12px;
+  box-shadow:0 2px 6px rgba(0,0,0,0.08);
+
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+}
+
+.card.new {
+  border:2px dashed #009688;
+  background:#e0f2f1;
+}
+
+.card label {
+  font-size:13px;
+  font-weight:600;
+  margin-bottom:2px;
+  display:block;
+}
+
+.card-row {
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+}
+/* звук сповіщення: список файлів /audio і ▶ — програти на контролері */
+.audio-pick {
+  display:flex;
+  gap:6px;
+}
+.audio-pick select {
+  flex:1;
+  min-width:0;
+}
+.audio-pick .audio-play {
+  flex:none;
+  width:40px;
+}
+.card.collapsed {
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+.card.collapsed .card-content {
+  display: none;
+}
+
+.card-header {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+}
+
+.card-title {
+  font-size:15px;
+  font-weight:600;
+}
+.card {
+  transition: all .2s ease;
+}
+.card:not(.collapsed) {
+  grid-column: span 2;
+}
+
+.card.disabled {
+
+  opacity: .65;
+
+  background: #f1f1f1;
+}
+.expand-icon {
+  font-size:18px;
+  color:#607d8b;
+}
+.inputs {
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+}
+
+.badge {
+  display:inline-block;
+  padding:2px 6px;
+  background:#ff9800;
+  color:#fff;
+  border-radius:4px;
+  font-size:11px;
+  width:fit-content;
+}
+
+select:invalid {
+  border: 1px solid #e53935;
+}
+
+.buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* .btn overrides common.css — needs flex:1 inside .buttons rows */
+.btn {
+  flex: 1;
+  padding: 8px 10px;
+  background: #009688;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.btn-danger { background: #e53935; }
+.btn:hover  { opacity: .9; }
+
+.ud-field {
+  background: #f8fafc;
+  border-radius: 8px;
+  padding: 8px;
+  border: 1px solid #e5e7eb;
+}
+
+/* Погодна компенсація термостата */
+.weather-hint {
+  font-size: 12px;
+  color: #6b7280;
+  margin-top: 4px;
+}
+
+.weather-preview {
+  font-size: 12px;
+  color: #374151;
+  background: #eef6f5;
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-top: 4px;
+}
+
+.weather-off {
+  opacity: .5;
+}
+
+.user-defined.weather-auto {
+  opacity: .5;
+}
+
+.switch input:checked + .slider:before {
+  transform: translateX(24px);
+}
+.icon-preview {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  padding:8px;
+  background:#f8fafc;
+  border:1px solid #e5e7eb;
+  border-radius:8px;
+}
+
+.icon-preview i {
+  font-size:22px;
+  width:28px;
+  text-align:center;
+}
+
+.header-actions {
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+
+.icon-btn {
+
+  width:34px;
+  height:34px;
+
+  border:none;
+  border-radius:8px;
+
+  cursor:pointer;
+
+  display:flex;
+  align-items:center;
+  justify-content:center;
+
+  background:#f3f4f6;
+
+  font-size:16px;
+}
+
+.icon-btn:hover {
+  background:#e5e7eb;
+}
+
+.save-btn {
+  background:#e0f2f1;
+}
+
+.delete-btn {
+  background:#ffebee;
+}
+
+#ungrouped-zone {
+
+  margin-top:20px;
+
+  border:2px solid #cfd8dc;
+
+  border-radius:12px;
+
+  padding:12px;
+
+  background:#fafafa;
+}
+.group-drop-zone {
+
+  margin-top:12px;
+
+  border:2px dashed #009688;
+
+  border-radius:12px;
+
+  padding:20px;
+
+  text-align:center;
+
+  color:#607d8b;
+
+  background:#f8fffe;
+}
+
+.group-drop-zone.drag-over {
+
+  background:#e0f2f1;
+
+  border-color:#00695c;
+}
+
+.group-box {
+
+  margin-top:20px;
+
+  border:2px dashed #b0bec5;
+
+  border-radius:12px;
+
+  padding:12px;
+
+  background:#fafafa;
+}
+
+.group-header {
+
+  display:flex;
+
+  justify-content:space-between;
+
+  align-items:center;
+
+  margin-bottom:12px;
+
+  font-weight:600;
+}
+
+.group-apps {
+
+  display:grid;
+
+  grid-template-columns:repeat(auto-fill,minmax(320px,1fr));
+
+  gap:12px;
+
+  align-items:start;
+}
+
+.group-box.drag-over {
+
+  border-color:#009688;
+
+  background:#e0f2f1;
+}
+
+.drag-handle {
+
+  cursor: grab;
+
+  color:#9ca3af;
+
+  font-size:18px;
+
+  padding:4px;
+}
+
+.drag-handle:hover {
+  color:#009688;
+}
+</style>
+
+</head>
+
+<body>
+
+<header>
+  <button class="header-back" onclick="history.back()">
+    <i class="fas fa-arrow-left"></i>
+  </button>
+  <i class="fas fa-table-cells"></i>
+  Застосунки
+  <span id="memBadge" class="mem-badge" onclick="alert(this.title)">Пам'ять…</span>
+</header>
+
+<div id="memBanner" class="mem-banner" style="display:none"></div>
+
+<div style="padding:10px 12px 0">
+  <button class="btn" style="max-width:260px;flex:none" onclick="addAppCard()">
+    <i class="fas fa-plus"></i> Додати застосунок
+  </button>
+</div>
+<div
+  id="ungrouped-zone"
+  class="group-box">
+
+  <div class="group-header">
+
+    <span>
+      📦 Застосунки без групи
+    </span>
+
+  </div>
+
+  <div id="apps" class="group-apps"></div>
+
+</div>
+
+<div id="new-group-zone" class="group-drop-zone">
+
+  ➕ Перетягни застосунок сюди для створення нової групи
+
+</div>
+<div id="groups"></div>
+<script src="memstatus.js"></script>
+<script>
+
+let apps = [];
+const urlParams = new URLSearchParams(window.location.search);
+const filterAppId =urlParams.get('app');
+let catalog = [];
+let values = [];
+let controlsList = [];
+let expandedCard = null;
+let groups = {};
+
+function renderGroups() {
+
+  const groupsEl =
+    document.getElementById('groups');
+
+  groupsEl.innerHTML = '';
+
+  Object.values(groups).forEach(group => {
+
+    const box =
+      document.createElement('div');
+
+    box.className = 'group-box';
+
+    box.dataset.groupId = group.id;
+
+    box.innerHTML = `
+      <div class="group-header">
+
+        <span>
+          Група ${group.id}${group.mixed ? ' ⚠ стан неузгоджений — перемкніть групу' : ''}
+        </span>
+
+        <label class="switch">
+
+          <input
+            type="checkbox"
+            class="group-toggle"
+            data-group="${group.id}"
+            ${group.enabled ? 'checked' : ''}>
+
+          <span class="slider"></span>
+
+        </label>
+
+      </div>
+
+      <div class="group-apps"></div>
+    `;
+
+    groupsEl.appendChild(box);
+	box.addEventListener('dragover', e => {
+
+  e.preventDefault();
+
+  box.classList.add('drag-over');
+});
+
+box.addEventListener('dragleave', () => {
+
+  box.classList.remove('drag-over');
+});
+
+box.addEventListener(
+  'drop',
+  async e => {
+
+    e.preventDefault();
+
+    box.classList.remove('drag-over');
+
+    const appId =
+      e.dataTransfer.getData('appId');
+
+    const groupId =
+      parseInt(
+        box.dataset.groupId
+      );
+
+    assignToGroup(
+      appId,
+      groupId
+    );
+
+    const app =
+      apps.find(a => a.id === appId);
+
+    await saveAppObject(app);
+
+    loadAll();
+  }
+);
+  });
+
+  bindGroupToggles();
+}
+function buildGroups() {
+
+  groups = {};
+
+  apps.forEach(app => {
+
+    if (!app.group)
+      return;
+
+    const gid = app.group.id;
+
+    if (!groups[gid]) {
+
+      groups[gid] = {
+        id: gid,
+        enabled: app.group.enabled,
+        mixed: false
+      };
+    }
+    // учасники групи мають різний прапорець — показуємо це, а не ховаємо
+    else if (groups[gid].enabled !== app.group.enabled) {
+      groups[gid].mixed = true;
+    }
+  });
+}
+
+function collapseAllCards() {
+
+  document.querySelectorAll('.card').forEach(card => {
+    card.classList.add('collapsed');
+  });
+}
+
+function expandCard(card) {
+
+  if (expandedCard && expandedCard !== card) {
+    expandedCard.classList.add('collapsed');
+  }
+
+  card.classList.remove('collapsed');
+
+  expandedCard = card;
+}
+
+function addAppCard() {
+
+  // стан пам'яті — лише попередження, додавання не блокує
+  loadMemStatus('memBadge', 'memBanner');
+
+  const el = document.getElementById('apps');
+
+  const card = document.createElement('div');
+  card.className = 'card new';
+
+  card.innerHTML = `
+    <div class="badge">НОВИЙ</div>
+
+    <div class="card-row">
+      <label>Назва</label>
+      <input class="app-name" placeholder="Введіть назву">
+    </div>
+
+    <div class="card-row">
+      <label>Тип застосунку</label>
+      <select class="app-type"></select>
+    </div>
+
+    <div class="inputs"></div>
+	<div class="controls"></div>
+	<div class="icon-settings"></div>
+	<div class="view-settings"></div>
+	<div class="unit-settings"></div>
+    <div class="user-defined"></div>
+    <div class="weather-settings"></div>
+	<div class="alert-settings"></div>
+    <div class="buttons">
+      <button class="btn" onclick="saveApp(this)">Зберегти</button>
+      <button class="btn btn-danger" onclick="this.closest('.card').remove()">
+        Скасувати
+      </button>
+    </div>
+  `;
+
+  el.prepend(card);
+	collapseAllCards();
+	expandCard(card);
+  fillAppTypes(card);
+}
+
+function fillAppTypes(card) {
+
+  const sel = card.querySelector('.app-type');
+
+  catalog.forEach(a => {
+    const o = document.createElement('option');
+    o.value = a.id;
+    o.textContent = a.name;
+    sel.appendChild(o);
+  });
+
+  sel.onchange = () => buildInputs(card, sel.value);
+
+  if (catalog.length) {
+    sel.value = catalog[0].id;
+    buildInputs(card, sel.value);
+  }
+}
+function buildIconSettings(card, appId, existingApp = null) {
+
+  const container = card.querySelector('.icon-settings');
+
+  container.innerHTML = '';
+
+  const app = catalog.find(a => a.id === appId);
+
+  if (!app) return;
+
+  const currentIcon =
+    existingApp?.icon ||
+    app.icon ||
+    'fa-circle';
+
+  const row = document.createElement('div');
+
+  row.className = 'ud-field';
+
+  row.innerHTML = `
+    <h3 style="margin-top:0">Іконка</h3>
+
+    <div class="card-row">
+
+      <label>FontAwesome icon</label>
+
+      <input
+        type="text"
+        data-icon="icon"
+        value="${currentIcon}"
+        placeholder="fa-car">
+
+    </div>
+
+    <div class="icon-preview">
+
+      <i class="fa-solid ${currentIcon}"></i>
+
+      <span>${currentIcon}</span>
+
+    </div>
+  `;
+
+  container.appendChild(row);
+
+  const input = row.querySelector('[data-icon="icon"]');
+
+  const iconEl = row.querySelector('i');
+
+  const textEl = row.querySelector('span');
+
+  input.addEventListener('input', () => {
+
+    const cls = input.value.trim() || 'fa-circle';
+
+    iconEl.className = `fa-solid ${cls}`;
+
+    textEl.textContent = cls;
+  });
+}
+function buildInputs(card, appId, existingApp = null) {
+
+  const container = card.querySelector('.inputs');
+  const userDefinedContainer = card.querySelector('.user-defined');
+
+  container.innerHTML = '';
+  userDefinedContainer.innerHTML = '';
+
+  const app = catalog.find(a => a.id === appId);
+  if (!app) return;
+
+  // ===== INPUTS =====
+  app.inputs.forEach(input => {
+
+    const row = document.createElement('div');
+    row.className = 'card-row';
+
+    row.innerHTML = `
+      <label>${input.label || input.name}</label>
+      <select data-input="${input.name}"></select>
+    `;
+
+    container.appendChild(row);
+
+    const sel = row.querySelector('select');
+
+    let filtered = values.filter(v =>
+      v.param.toLowerCase().includes(input.name.toLowerCase())
+    );
+
+    if (!filtered.length) {
+      filtered = values;
+    }
+
+    if (!filtered.length) {
+
+      const o = document.createElement('option');
+      o.textContent = 'Немає доступних сенсорів';
+      o.disabled = true;
+      o.selected = true;
+      sel.appendChild(o);
+
+    } else {
+
+      filtered.forEach(v => {
+        const o = document.createElement('option');
+        o.value = v.key;
+        o.textContent = v.label;
+        sel.appendChild(o);
+      });
+    }
+
+    if (existingApp?.inputs?.[input.name]) {
+      sel.value = existingApp.inputs[input.name];
+    } else if (filtered.length === 1) {
+      sel.value = filtered[0].key;
+    }
+  });
+
+  // ===== USER DEFINED =====
+  if (app.preset && Array.isArray(app.preset)) {
+
+    app.preset.forEach(field => {
+
+      const row = document.createElement('div');
+      row.className = 'ud-field';
+
+      let currentValue = field.value;
+
+      if (
+        existingApp &&
+        existingApp.preset &&
+        existingApp.preset[field.name] !== undefined
+      ) {
+        currentValue = existingApp.preset[field.name];
+      }
+
+      // type "bool" — галочка (зберігається як 1/0), інакше — число
+      row.innerHTML = field.type === 'bool' ? `
+        <div class="card-row">
+          <label>${field.label || field.name}</label>
+          <input
+            type="checkbox"
+            data-user-defined="${field.name}"
+            ${Number(currentValue) ? 'checked' : ''}
+          >
+        </div>
+      ` : `
+        <div class="card-row">
+          <label>${field.label || field.name}</label>
+          <input
+            type="number"
+            step="any"
+            data-user-defined="${field.name}"
+            value="${currentValue}"
+          >
+        </div>
+      `;
+
+      userDefinedContainer.appendChild(row);
+    });
+  }
+  
+  buildControls(card, appId, existingApp);
+  buildWeatherSettings(card, appId, existingApp);
+  buildIconSettings(card, appId, existingApp);
+  buildViewSettings(card, appId, existingApp);
+  buildUnitSettings(card, appId, existingApp);
+  buildAlertSettings(card, appId, existingApp);
+}
+
+function buildControls(card, appId, existingApp = null) {
+
+  const container = card.querySelector('.controls');
+
+  container.innerHTML = '';
+
+  const app = catalog.find(a => a.id === appId);
+
+  if (!app || !app.controls) return;
+
+  app.controls.forEach(ctrl => {
+
+    const row = document.createElement('div');
+    row.className = 'card-row';
+
+    row.innerHTML = `
+      <label>${ctrl.label || ctrl.name}</label>
+      <select data-control="${ctrl.name}"></select>
+    `;
+
+    container.appendChild(row);
+
+    const sel = row.querySelector('select');
+
+    // ===== MATCHING CONTROL =====
+    const matched = controlsList.find(c =>
+      c.control &&
+      c.control.toLowerCase().includes(ctrl.name.toLowerCase())
+    );
+
+    // ===== НЕОБОВ'ЯЗКОВИЙ (напр. клапан термостата) =====
+    if (ctrl.optional) {
+      const none = document.createElement('option');
+      none.value = 0;
+      none.textContent = '— Відсутній —';
+      sel.appendChild(none);
+    }
+
+    // ===== SHOW ALL CONTROLS =====
+    controlsList.forEach(c => {
+
+      const o = document.createElement('option');
+
+      o.value = c.key;
+      o.textContent = c.label;
+
+      sel.appendChild(o);
+    });
+
+    // ===== SELECT EXISTING =====
+    // 0 — збережене «Відсутній», його не підміняємо автопідбором
+    if (existingApp?.controls &&
+        (existingApp.controls[ctrl.name] || (ctrl.optional && existingApp.controls[ctrl.name] === 0))) {
+
+      sel.value = existingApp.controls[ctrl.name];
+
+    }
+    // ===== AUTO SELECT MATCH =====
+    else if (matched) {
+
+      sel.value = matched.key;
+    }
+  });
+}
+// ===== LOAD =====
+async function loadAll() {
+
+	const a = await fetch('/api/apps/list').then(r=>r.json());
+	const c = await fetch('/api/apps/catalog').then(r=>r.json());
+	const v = await fetch('/api/values/list').then(r=>r.json());
+	const ctrls = await fetch('/api/controls/list').then(r=>r.json());
+  
+
+  apps = a.apps || [];
+  catalog = c.catalog || [];
+  values = v.values || [];
+controlsList = ctrls.controls || [];
+buildGroups();
+  render();
+}
+
+function generateId(type) {
+  return type + "_" + Date.now();
+}
+
+// ===== RENDER =====
+function render() {
+
+if (filterAppId) {
+
+  document.getElementById('groups').style.display = 'none';
+
+  document.getElementById('new-group-zone').style.display = 'none';
+
+  const header =
+    document.querySelector(
+      '#ungrouped-zone .group-header'
+    );
+
+  if (header)
+    header.style.display = 'none';
+}
+
+ const el = document.getElementById('apps');
+
+  const groupsEl = document.getElementById('groups');
+
+  el.innerHTML = '';
+  groupsEl.innerHTML = '';
+
+  renderGroups();
+apps.filter(app => {
+
+    if (!filterAppId)
+      return true;
+
+    return app.id === filterAppId;
+  })
+  .forEach(app => {
+    const card = document.createElement('div');
+	
+	card.className = 'card';
+	if (!filterAppId) {
+  card.classList.add('collapsed');
+}
+
+	
+
+card.innerHTML = `
+
+<div class="card-header">
+    <span class="drag-handle"
+          draggable="true">
+
+      <i class="fa-solid fa-grip-vertical"></i>
+
+    </span>
+	
+  <div class="card-title">
+    ${app.name || 'Без назви'}
+  </div>
+
+  <div class="header-actions">
+
+    <button
+      class="icon-btn save-btn"
+      onclick="event.stopPropagation(); saveApp('${app.id}', this)">
+      💾
+    </button>
+
+    <button
+      class="icon-btn delete-btn"
+      onclick="event.stopPropagation(); deleteApp('${app.id}')">
+      🗑️
+    </button>
+
+    <label class="switch">
+
+      <input
+        type="checkbox"
+        class="enabled-toggle"
+        ${app.enabled !== false ? 'checked' : ''}>
+
+      <span class="slider"></span>
+
+    </label>
+
+    <div class="expand-icon">
+      ▼
+    </div>
+
+  </div>
+
+</div>
+
+  <div class="card-content">
+
+      <div class="card-row">
+        <label>Назва</label>
+        <input class="app-name" value="${app.name || ''}">
+      </div>
+
+      <div class="card-row">
+        <label>Тип</label>
+        <select class="type"></select>
+      </div>
+
+      <div class="inputs"></div>
+
+      <div class="controls"></div>
+
+      <div class="user-defined"></div>
+
+      <div class="weather-settings"></div>
+
+      <div class="icon-settings"></div>
+
+      <div class="view-settings"></div>
+
+      <div class="unit-settings"></div>
+
+      <div class="alert-settings"></div>
+
+      <div class="buttons">
+
+        <button class="btn" onclick="saveApp('${app.id}', this)">
+          Зберегти
+        </button>
+
+        <button class="btn btn-danger" onclick="deleteApp('${app.id}')">
+          Видалити
+        </button>
+
+      </div>
+
+  </div>
+`;
+  if (filterAppId) {
+
+  el.appendChild(card);
+
+} else if (app.group) {
+
+  const groupContainer =
+    document.querySelector(
+      `[data-group-id="${app.group.id}"] .group-apps`
+    );
+
+  if (groupContainer) {
+
+    groupContainer.appendChild(card);
+
+  } else {
+
+    el.appendChild(card);
+  }
+
+} else {
+
+  el.appendChild(card);
+}
+
+    
+bindCard(card, app);
+const handle =
+  card.querySelector('.drag-handle');
+
+handle.addEventListener('dragstart', e => {
+
+  e.stopPropagation();
+
+  e.dataTransfer.setData(
+    'appId',
+    app.id
+  );
+
+});
+
+const header = card.querySelector('.card-header');
+
+const toggle = card.querySelector('.enabled-toggle');
+
+if (toggle) {
+  toggle.addEventListener('click', e => {
+    e.stopPropagation();
+  });
+}
+
+const expandBtn =
+  card.querySelector('.expand-icon');
+
+expandBtn.onclick = () => {
+
+  const isCollapsed =
+    card.classList.contains('collapsed');
+
+  collapseAllCards();
+
+  if (isCollapsed) {
+    expandCard(card);
+  }
+};
+
+  });
+  
+  
+}
+
+function bindGroupToggles() {
+
+  document
+    .querySelectorAll('.group-toggle')
+    .forEach(toggle => {
+
+      toggle.addEventListener('change', async e => {
+
+        const groupId =
+          parseInt(e.target.dataset.group);
+
+        const enabled =
+          e.target.checked;
+
+        await setGroupEnabled(
+          groupId,
+          enabled
+        );
+      });
+    });
+}
+// Один застосунок = один запис усього apps.json на контролері. Запит може не
+// пройти (контролер зайнятий), тому перевіряємо відповідь і повторюємо.
+// POST із повторами: контролер відповідає 503, поки SD зайнята (після збереження він
+// кілька секунд перечитує apps.json для всіх модулів).
+async function postWithRetry(url, obj) {
+
+  for (let attempt = 0; attempt < 6; attempt++) {
+
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(obj)
+      });
+
+      if (res.ok)
+        return true;
+    } catch (e) {
+      // мережа — пробуємо ще раз
+    }
+
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+
+  return false;
+}
+
+async function saveAppWithRetry(app) {
+  return postWithRetry('/api/apps/add', app);
+}
+
+async function setGroupEnabled(groupId, enabled) {
+
+  // Прапорець групи лежить у кожному її застосунку, тому пишемо лише учасників
+  // групи (а не всі застосунки) і перевіряємо кожен запис: обірвана серія
+  // лишала групу наполовину увімкненою.
+  const members =
+    apps.filter(app => app.group && app.group.id === groupId);
+
+  const failed = [];
+
+  for (const app of members) {
+
+    app.group.enabled = enabled;
+
+    if (!await saveAppWithRetry(app))
+      failed.push(app.name || app.id);
+  }
+
+  if (failed.length) {
+    alert(
+      'Не вдалося зберегти стан групи для: ' + failed.join(', ') +
+      '. Перемкніть групу ще раз.');
+  }
+
+  await loadAll();
+}
+
+function assignToGroup(appId, groupId) {
+
+  const app =
+    apps.find(a => a.id === appId);
+
+  if (!app)
+    return;
+
+  app.group = {
+
+    id: groupId,
+    enabled: true
+  };
+}
+
+function removeFromGroup(appId) {
+
+  const app =
+    apps.find(a => a.id === appId);
+
+  if (!app)
+    return;
+
+  delete app.group;
+}
+
+function generateGroupId() {
+
+  let maxId = 0;
+
+  apps.forEach(app => {
+
+    if (app.group?.id > maxId)
+      maxId = app.group.id;
+
+  });
+
+  return maxId + 1;
+}
+// ===== BIND =====
+function bindCard(card, app) {
+
+  const typeSel = card.querySelector('.type');
+
+  catalog.forEach(c => {
+    const o = document.createElement('option');
+    o.value = c.id;
+    o.textContent = c.name;
+    typeSel.appendChild(o);
+  });
+
+  typeSel.value = app.typeId;
+
+  function renderInputs() {
+    buildInputs(card, typeSel.value, app);
+  }
+
+  renderInputs();
+
+  typeSel.onchange = renderInputs;
+}
+
+async function saveAppObject(app) {
+
+  if (!await saveAppWithRetry(app))
+    window.alert('Не вдалося зберегти «' + (app.name || app.id) + '». Спробуйте ще раз.');
+}
+// ===== SAVE =====
+async function saveApp(arg1, arg2) {
+
+  let btn, appId = null;
+
+  if (typeof arg1 === 'string') {
+    appId = arg1;
+    btn = arg2;
+  } else {
+    btn = arg1;
+  }
+
+  const card = btn.closest('.card');
+
+  const typeSel = card.querySelector('.app-type') || card.querySelector('.type');
+  const typeId = typeSel.value;
+
+  const appTemplate = catalog.find(a => a.id === typeId);
+
+  // ===== INPUTS =====
+  const inputs = {};
+
+  card.querySelectorAll('[data-input]').forEach(sel => {
+    const name = sel.dataset.input;
+    inputs[name] = parseInt(sel.value);
+  });
+  // ===== CONTROLS =====
+const controls = {};
+
+card.querySelectorAll('[data-control]').forEach(sel => {
+
+  const name = sel.dataset.control;
+
+  controls[name] = parseInt(sel.value);
+});
+
+  // ===== preset =====
+  const preset = {};
+
+  card.querySelectorAll('[data-user-defined]').forEach(inp => {
+
+    const name = inp.dataset.userDefined;
+
+    if (inp.type === 'checkbox') {
+      preset[name] = inp.checked ? 1 : 0;
+      return;
+    }
+
+    let val = inp.value;
+
+    if (val !== '' && !isNaN(val)) {
+      val = parseFloat(val);
+    }
+
+    preset[name] = val;
+  });
+
+	
+
+  // ===== WEATHER (термостат) =====
+  const weather = readWeatherSettings(card);
+
+  if (weather?.on && !weather.out) {
+    window.alert('Погодна компенсація: оберіть датчик вуличної температури.');   // alert нижче — локальна змінна
+    return;
+  }
+
+  // ===== NAME =====
+  const nameInput = card.querySelector('.app-name');
+  const customName = nameInput ? nameInput.value.trim() : "";
+  const enabled = card.querySelector('.enabled-toggle')?.checked ?? true;
+  
+  // ===== ALERT =====
+let alert = undefined;
+
+const alertFields = card.querySelectorAll('[data-alert]');
+
+if (alertFields.length) {
+
+  alert = {};
+
+  alertFields.forEach(inp => {
+
+    const name = inp.dataset.alert;
+
+    if (inp.type === 'checkbox') {
+
+      alert[name] = inp.checked;
+
+    } else if (inp.type === 'number') {
+
+      alert[name] = parseInt(inp.value) || 0;
+
+    } else {
+
+      alert[name] = inp.value;
+    }
+  });
+}
+const iconInput = card.querySelector('[data-icon="icon"]');
+
+const icon =iconInput?.value?.trim() ||appTemplate.icon;
+  
+const viewSel = card.querySelector('[data-view="view"]');
+
+const view =  viewSel?.value || 'card';
+const unitSel = card.querySelector('[data-unit="unit"]');
+const unit = unitSel?.value ?? '';
+
+const existing =
+  apps.find(
+    a => a.id === appId
+  );
+  
+  // ===== PAYLOAD =====
+  const payload = {
+    id: appId || generateId(typeId),
+    typeId: typeId,
+	enabled,
+    type: appTemplate.type,
+    icon: icon,
+	group: existing?.group,
+    unit,
+	view,
+    inputs,
+	controls,
+    preset,
+	alert
+  };
+
+  if (weather)
+    payload.weather = weather;
+
+  if (customName) {
+    payload.name = customName;
+    payload.tooltip = customName;
+  } else {
+    payload.name = appTemplate.name;
+    payload.tooltip = appTemplate.tooltip;
+  }
+
+  Object.keys(appTemplate).forEach(k => {
+    if (!(k in payload) && k !== 'inputs') {
+      payload[k] = appTemplate[k];
+    }
+  });
+
+  if (!await saveAppWithRetry(payload))
+    window.alert('Не вдалося зберегти «' + payload.name + '». Спробуйте ще раз.');   // alert вище — локальна змінна
+
+  loadAll();
+}
+
+// ===== DELETE =====
+async function deleteApp(id) {
+
+  if (!await postWithRetry('/api/apps/delete', { id }))
+    alert('Не вдалося видалити застосунок. Спробуйте ще раз.');
+
+  loadAll();
+}
+function buildUnitSettings(card, appId, existingApp = null) {
+
+  const container = card.querySelector('.unit-settings');
+
+  container.innerHTML = '';
+
+  const app = catalog.find(a => a.id === appId);
+
+  if (!app) return;
+
+  const currentUnit =
+    existingApp?.unit ??
+    app.unit ??
+    '';
+
+  const row = document.createElement('div');
+
+  row.className = 'ud-field';
+
+  row.innerHTML = `
+
+    <h3 style="margin-top:0">Одиниці виміру</h3>
+
+    <div class="card-row">
+
+      <label>Units</label>
+
+      <select data-unit="unit">
+
+        <option value="">Без одиниць</option>
+
+        <option>%</option>
+
+        <option>°C</option>
+
+        <option>В</option>
+
+        <option>А</option>
+
+        <option>кВт</option>
+
+        <option>Вт</option>
+
+      </select>
+
+    </div>
+  `;
+
+  container.appendChild(row);
+
+  const sel = row.querySelector('[data-unit="unit"]');
+
+  sel.value = currentUnit;
+}
+
+function buildViewSettings(card, appId, existingApp = null) {
+
+  const container = card.querySelector('.view-settings');
+
+  container.innerHTML = '';
+
+  const app = catalog.find(a => a.id === appId);
+
+  if (!app) return;
+
+  const currentView =
+    existingApp?.view ||
+    app.view ||
+    'card';
+
+  const row = document.createElement('div');
+
+  row.className = 'ud-field';
+
+  row.innerHTML = `
+
+    <h3 style="margin-top:0">Відображення</h3>
+
+    <div class="card-row">
+
+      <label>Тип view</label>
+
+      <select data-view="view">
+
+        <option value="card">Card</option>
+
+        <option value="icon">Icon</option>
+
+        <option value="value">Value</option>
+
+        <option value="alert">Alert</option>
+		<option value="weather">Weather</option>
+
+      </select>
+
+    </div>
+  `;
+
+  container.appendChild(row);
+
+  const sel = row.querySelector('[data-view="view"]');
+
+  sel.value = currentView;
+}
+function generateAlertId() {
+
+  const ts = Math.floor(Date.now() / 1000);
+
+  const rnd = Math.floor(Math.random() * 10000);
+
+  return ts ^ rnd;
+}
+
+// ===== ПОГОДНА КОМПЕНСАЦІЯ (лише thermostat) =====
+// Уставка росте з морозом: у мороз сухіше повітря й холодніші стіни.
+// Формула та сама, що в прошивці (appthermostat.cpp), — тут лише попередній перегляд.
+const WEATHER_DEFAULTS = {
+  on: false, out: 0, base: 20.0, k: 0.045,
+  night: 1.5, nmin: 17.0, max: 22.5, hyst: 0.3
+};
+const WEATHER_REF_OUT = 10;
+const WEATHER_SPAN = 30;
+
+function weatherDaySet(w, tout) {
+  const cold = Math.min(Math.max(WEATHER_REF_OUT - tout, 0), WEATHER_SPAN);
+  return Math.min(w.base + w.k * cold, w.max);
+}
+
+function weatherPreviewText(w) {
+  return [10, 0, -10, -20].map(t => {
+    const day = weatherDaySet(w, t);
+    const night = Math.min(Math.max(day - w.night, w.nmin), day);
+    const tt = t > 0 ? '+' + t : String(t);
+    return `${tt}°: день ${day.toFixed(1)}, ніч ${night.toFixed(1)}`;
+  }).join(' · ');
+}
+
+function buildWeatherSettings(card, appId, existingApp = null) {
+
+  const container = card.querySelector('.weather-settings');
+  const userDefined = card.querySelector('.user-defined');
+
+  container.innerHTML = '';
+  userDefined.classList.remove('weather-auto');
+
+  if (appId !== 'thermostat')
+    return;
+
+  const w = { ...WEATHER_DEFAULTS, ...(existingApp?.weather || {}) };
+
+  const row = document.createElement('div');
+  row.className = 'ud-field';
+
+  const num = (name, label, step, hint = '') => `
+    <div class="card-row">
+      <label>${label}</label>
+      <input type="number" step="${step}" data-weather="${name}" value="${w[name]}">
+      ${hint ? `<div class="weather-hint">${hint}</div>` : ''}
+    </div>`;
+
+  row.innerHTML = `
+    <h3 style="margin-top:0">Погодна компенсація</h3>
+
+    <div class="card-row">
+      <label style="margin-bottom:6px">Розраховувати межі за вуличною температурою</label>
+      <label class="switch">
+        <input type="checkbox" data-weather="on" ${w.on ? 'checked' : ''}>
+        <span class="slider"></span>
+      </label>
+      <div class="weather-hint">
+        Увімкнено — ручні межі вище не діють (зберігаються як запасні: на них
+        термостат переходить, якщо з вуличного датчика годину немає даних).
+      </div>
+    </div>
+
+    <div class="weather-body">
+      <div class="card-row">
+        <label>Датчик вуличної температури</label>
+        <select data-weather="out"></select>
+      </div>
+
+      ${num('base', 'Базова уставка, °C (вулиця +10° і тепліше)', '0.1')}
+      ${num('k', 'Надбавка на 1° морозу, °C', '0.005',
+            '0,045 — кімнати, що остигають повільно; 0,08 — кутові, з великими вікнами; кухня 0,05')}
+      ${num('night', 'Нічне зниження, °C', '0.1')}
+      ${num('nmin', 'Мінімальна нічна уставка, °C', '0.1')}
+      ${num('max', 'Максимальна уставка, °C', '0.1')}
+      ${num('hyst', 'Гістерезис ±, °C', '0.1', 'Межі = уставка ∓ гістерезис')}
+
+      <div class="weather-preview"></div>
+    </div>
+  `;
+
+  container.appendChild(row);
+
+  // Датчики: спершу температурні, вуличний — за назвою
+  const sel = row.querySelector('[data-weather="out"]');
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = '— оберіть датчик —';
+  sel.appendChild(none);
+
+  values.forEach(v => {
+    const o = document.createElement('option');
+    o.value = v.key;
+    o.textContent = v.label;
+    sel.appendChild(o);
+  });
+
+  if (w.out) {
+    sel.value = String(w.out);
+  } else {
+    const guess = values.find(v => /вул|outdoor|outside|street/i.test(v.label));
+    if (guess) sel.value = String(guess.key);
+  }
+
+  const toggle = row.querySelector('[data-weather="on"]');
+  const body = row.querySelector('.weather-body');
+  const preview = row.querySelector('.weather-preview');
+
+  const refresh = () => {
+    const cur = readWeatherSettings(card);
+    body.classList.toggle('weather-off', !cur.on);
+    userDefined.classList.toggle('weather-auto', cur.on);
+    sel.required = cur.on;
+    preview.textContent = 'Уставки при вулиці ' + weatherPreviewText(cur);
+  };
+
+  row.querySelectorAll('[data-weather]').forEach(el => {
+    el.addEventListener('input', refresh);
+    el.addEventListener('change', refresh);
+  });
+
+  refresh();
+}
+
+function readWeatherSettings(card) {
+
+  const fields = card.querySelectorAll('.weather-settings [data-weather]');
+
+  if (!fields.length)
+    return undefined;
+
+  const w = { ...WEATHER_DEFAULTS };
+
+  fields.forEach(el => {
+    const name = el.dataset.weather;
+
+    if (el.type === 'checkbox') {
+      w[name] = el.checked;
+    } else if (name === 'out') {
+      w[name] = parseInt(el.value) || 0;
+    } else {
+      const v = parseFloat(el.value);
+      if (!isNaN(v)) w[name] = v;
+    }
+  });
+
+  return w;
+}
+
+function buildAlertSettings(card, appId, existingApp = null) {
+
+  const container = card.querySelector('.alert-settings');
+
+  container.innerHTML = '';
+
+  const app = catalog.find(a => a.id === appId);
+
+  if (!app || !app.alert)
+    return;
+
+  const alert =
+  existingApp?.alert ||
+  structuredClone(app.alert);
+  
+  if (!alert.id) {
+  alert.id = generateAlertId();
+	}
+  const row = document.createElement('div');
+
+  row.className = 'ud-field';
+
+  row.innerHTML = `
+
+    <h3 style="margin-top:0">Нотифікації</h3>
+
+    <div class="card-row">
+      <label>ID нотифікації</label>
+      <input
+        type="text"
+        data-alert="id"
+		readonly
+        value="${alert.id || 0}">
+    </div>
+
+    <div class="card-row">
+      <label>Текст алерта</label>
+      <input
+        type="text"
+        data-alert="alertText"
+        value="${alert.alertText || ''}">
+    </div>
+
+    <div class="card-row">
+      <label>Текст нормалізації</label>
+      <input
+        type="text"
+        data-alert="normalText"
+        value="${alert.normalText || ''}">
+    </div>
+
+    <div class="card-row">
+      <label>Звук тривоги</label>
+      <div class="audio-pick">
+        <select data-alert="alertAudio">${audioOptions(alert.alertAudio)}</select>
+        <button type="button" class="audio-play" title="Програти на контролері">▶</button>
+      </div>
+    </div>
+
+    <div class="card-row">
+      <label>Звук нормалізації</label>
+      <div class="audio-pick">
+        <select data-alert="normalAudio">${audioOptions(alert.normalAudio)}</select>
+        <button type="button" class="audio-play" title="Програти на контролері">▶</button>
+      </div>
+    </div>
+
+	<div class="card-row">
+
+  <label style="margin-bottom:6px">
+    Дозволити вночі
+  </label>
+
+  <label class="switch">
+
+    <input
+      type="checkbox"
+      data-alert="night"
+      ${alert.night ? 'checked' : ''}>
+
+    <span class="slider"></span>
+
+  </label>
+
+</div>
+
+  `;
+
+  container.appendChild(row);
+  fillAudioSelects(row);
+}
+
+// Звуки сповіщень — файли /audio/*.wav на SD; список запитуємо один раз
+let audioFilesPromise = null;
+
+function audioFiles() {
+  if (!audioFilesPromise)
+    audioFilesPromise = fetch('/api/audio/list')
+      .then(r => r.json())
+      .then(j => (j.files || []).sort())
+      .catch(() => { audioFilesPromise = null; return []; });
+  return audioFilesPromise;
+}
+
+// Поки список не прийшов — лише поточний вибір (щоб збереження його не втратило)
+function audioOptions(cur, files = []) {
+  const esc = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  const paths = files.map(f => '/audio/' + f);
+  if (cur && !paths.includes(cur)) paths.unshift(cur);   // файлу вже немає на SD — показати як є
+  return '<option value="">— без звуку —</option>' +
+    paths.map(p => `<option value="${esc(p)}"${p === cur ? ' selected' : ''}>${esc(p.replace(/^.*\//, ''))}</option>`).join('');
+}
+
+async function fillAudioSelects(row) {
+  const files = await audioFiles();
+  row.querySelectorAll('.audio-pick').forEach(pick => {
+    const sel = pick.querySelector('select');
+    sel.innerHTML = audioOptions(sel.value, files);
+    pick.querySelector('.audio-play').onclick = async () => {
+      if (!sel.value) return;
+      try {
+        await fetch('/api/audio/play?file=' + encodeURIComponent(sel.value.replace(/^.*\//, '')), { method: 'POST' });
+      } catch (e) {}
+    };
+  });
+}
+
+loadMemStatus('memBadge');
+loadAll();
+const zone =
+  document.getElementById(
+    'new-group-zone'
+  );
+
+zone.addEventListener(
+  'dragover',
+  e => {
+
+    e.preventDefault();
+
+    zone.classList.add(
+      'drag-over'
+    );
+  }
+);
+
+zone.addEventListener(
+  'dragleave',
+  () => {
+
+    zone.classList.remove(
+      'drag-over'
+    );
+  }
+);
+
+zone.addEventListener(
+  'drop',
+  async e => {
+
+    e.preventDefault();
+
+    zone.classList.remove('drag-over');
+
+    const appId =
+      e.dataTransfer.getData('appId');
+
+    const groupId =
+      generateGroupId();
+
+    assignToGroup(
+      appId,
+      groupId
+    );
+
+    const app =
+      apps.find(a => a.id === appId);
+
+    await saveAppObject(app);
+
+    loadAll();
+  }
+);
+
+const ungroupedZone =
+  document.getElementById(
+    'ungrouped-zone'
+  );
+
+ungroupedZone.addEventListener(
+  'dragover',
+  e => {
+
+    e.preventDefault();
+
+    ungroupedZone.classList.add(
+      'drag-over'
+    );
+  }
+);
+
+ungroupedZone.addEventListener(
+  'dragleave',
+  () => {
+
+    ungroupedZone.classList.remove(
+      'drag-over'
+    );
+  }
+);
+
+ungroupedZone.addEventListener(
+  'drop',
+  async e => {
+
+    e.preventDefault();
+
+    const appId =
+      e.dataTransfer.getData('appId');
+
+    removeFromGroup(appId);
+
+    const app =
+      apps.find(a => a.id === appId);
+
+    await saveAppObject(app);
+
+    loadAll();
+  }
+);
+</script>
+
+</body>
+</html>

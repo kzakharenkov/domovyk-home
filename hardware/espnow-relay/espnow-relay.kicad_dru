@@ -1,0 +1,13 @@
+(version 1)
+
+# Звичайна ізоляція 230 В / 5 В: повітряний зазор на одному шарі >= 3 мм.
+# Між шарами розділяє склотекстоліт (1,6 мм), тож 5 В під 230 В на іншому шарі допустимо.
+(rule "230V - LV 3mm"
+  (condition "A.NetClass == 'HV' && (B.NetClass == 'Default' || B.NetClass == 'Power')")
+  (constraint clearance (min 3mm)))
+
+# L - N: пробій = коротке замикання -> основна ізоляція >= 2,5 мм.
+# Фаза - фаза (L, L після запобіжника, L розетки, затвор) — функціональна, клас HV 0,6 мм.
+(rule "L - N 2.5mm"
+  (condition "A.NetName == 'Net-(J2-Pin_1)' && B.NetClass == 'HV' && B.NetName != 'Net-(J2-Pin_1)'")
+  (constraint clearance (min 2.5mm)))

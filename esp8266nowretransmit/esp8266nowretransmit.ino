@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Kirill Zakharenkov
+#include <ESP8266WiFi.h>
+#include <espnow.h>
+#include "ds.h"
+#include "io.h"
+#include "esp_now_manager.h"
+#include "provision.h"
+#include "node_ota.h"
+#include "config.h"
+#ifdef SOLAR
+#include "solar.h"
+#endif
+
+// Датчик подій: АЦП міряє батарею через дільник R24/R25 (ADC_TOUT — типовий режим)
+
+void setup()
+{
+#ifdef VER3
+    // Утримати живлення самим: імпульс U1 закінчується непередбачувано, а подію треба
+    // довести до ACK. Знімає power_off() (LOW після DONE); зависання — скине WDT, R38 відпустить
+    power_control(HIGH);
+#endif
+
+#ifdef DEBUG_NOW
+    Serial.begin(115200);
+    Serial.println("Power on:");
+#endif
+
+    pinMode(PROVISION_BUTTON, INPUT_PULLUP);
+
+#ifdef VER3
+    // Зациклення (модуль знову й знову будить сам себе): радіо не вмикати, одразу вимкнутись.
+    // Кнопка провізії — виняток
+    quickWakeCheck();
+    if (quickWakeSuppressed() && digitalRead(PROVISION_BUTTON) == HIGH)
+    {
+        Serial.begin(115200);
+        Serial.println("Quick wake loop: power off without radio");
+        eventDone = true;
+        power_off();
+    }
+#endif
+
+#ifndef VER3  // датчику подій не можна гаяти час одновібратора
+    delay(1000);
+#endif
+#ifdef RELAY_EXIST
+    init_relay();
+#endif
+
+    WiFi.mode(WIFI_STA);
+    WiFi.disconnect();
+    loadConfig();
+
+#ifdef DEBUG_NOW
+    Serial.println(" ");
+    Serial.print("MAC:");
+    Serial.println(WiFi.macAddress());
+    Serial.print("Node id:");
+    Serial.println(cfg.nodeId);
+#endif
+
+    esp_now_start();
+
+    // Перший старт після OTA — повідомити контролеру результат і нову версію
+    uint8_t otaResult;
+    if (otaBootResult(otaResult) && !noconfig)
+    {
+        scheduleOtaReport(otaResult);   // і ще раз — з відповідями на перші опитування
+        delay(OTA_INFO_DELAY);
+        for (uint8_t i = 0; i < OTA_INFO_REPEATS; i++)
+        {
+            if (i > 0) delay(OTA_INFO_GAP);
+            sendInfo(otaResult);
+        }
+    }
+}
+
+void loop()
+{
+    provisionMode();
+    hangleAction();
+
+#ifdef SOLAR
+    // I2C (і разом з ним SDA на GPIO0) — лише після вікна провізії й відпущеної кнопки
+    if (!solarStarted && millis() > PROVISION_WINDOW && !provisioningStarted &&
+        digitalRead(PROVISION_BUTTON) == HIGH)
+        solarBegin();
+
+    solarLoop();
+#elif defined(DS_DEFINED)
+    hangleDsSensor();
+#endif
+
+#ifdef VER3  // Датчик подій: надіслати стан і вимкнутись
+    sendEvent(getEventState());
+    power_off();
+#endif
+}

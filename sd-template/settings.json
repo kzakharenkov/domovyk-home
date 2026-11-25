@@ -1,0 +1,40 @@
+{
+  "settings": [
+    {
+      "id": 1,
+      "name": "Початок нічного режиму",
+      "type": "number",
+      "value": 23
+    },
+    {
+      "id": 2,
+      "name": "Початок денного режиму",
+      "type": "number",
+      "value": 7
+    },
+    {
+      "id": 3,
+      "name": "Широта",
+      "type": "number",
+      "value": 50.45
+    },
+    {
+      "id": 4,
+      "name": "Довгота",
+      "type": "number",
+      "value": 30.52
+    },
+    {
+      "id": 5,
+      "name": "Ім'я в мережі (адреса ім'я.local)",
+      "type": "text",
+      "value": "domovyk"
+    },
+    {
+      "id": 6,
+      "name": "Мова (uk / en)",
+      "type": "text",
+      "value": "uk"
+    }
+  ]
+}

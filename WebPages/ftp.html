@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+<script src="i18n.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SD Manager</title>
+  <link rel="icon" type="image/png" sizes="32x32"
+        href="https://cdn-icons-png.flaticon.com/512/1946/1946488.png">
+  <link rel="stylesheet"
+        href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+  <link rel="stylesheet" href="common.css">
+  <style>
+  .toolbar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+    align-items: center;
+  }
+
+  .crumbs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 10px;
+    font-size: .95em;
+  }
+
+  .crumb {
+    border: none;
+    background: none;
+    padding: 2px 4px;
+    color: #009688;
+    font-weight: 600;
+    cursor: pointer;
+    font-size: 1em;
+  }
+
+  .crumb:hover   { text-decoration: underline; }
+  .crumb.current { color: #333; cursor: default; text-decoration: none; }
+  .crumb-sep     { color: #aaa; }
+
+  .file-search {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 8px 12px;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    margin-bottom: 8px;
+    font-size: .95em;
+  }
+
+  .file-summary {
+    font-size: .8em;
+    color: #888;
+    margin-bottom: 10px;
+    min-height: 1.2em;
+  }
+
+  .file-name.dir-link { color: #009688; cursor: pointer; }
+  .file-name.dir-link:hover { text-decoration: underline; }
+
+  .file-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .file-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #f8fafc;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    padding: 8px 12px;
+  }
+
+  .file-item:hover { background: #eef7f6; }
+
+  .file-name {
+    font-weight: 600;
+    font-size: .95em;
+    word-break: break-all;
+  }
+
+  .file-size {
+    font-size: .8em;
+    color: #888;
+    margin-top: 2px;
+  }
+
+  .file-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+    margin-left: 12px;
+  }
+
+  .file-btn {
+    width: 34px;
+    height: 34px;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #f3f4f6;
+    font-size: 15px;
+    color: #555;
+    transition: background .15s;
+  }
+
+  .file-btn:hover         { background: #e5e7eb; }
+  .file-btn.edit          { color: #009688; }
+  .file-btn.delete:hover  { background: #ffebee; color: #e53935; }
+
+  /* modal-overlay uses .hidden toggle — different from .modal-backdrop */
+  .modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+  }
+  </style>
+</head>
+
+<body>
+
+<header>
+  <button class="header-back" onclick="history.back()">
+    <i class="fas fa-arrow-left"></i>
+  </button>
+  <i class="fas fa-sd-card"></i>
+  SD Manager
+</header>
+
+<div class="container">
+  <div class="card">
+
+    <div class="toolbar">
+      <button class="btn btn-primary" onclick="loadFiles()">
+        <i class="fas fa-rotate"></i> Оновити
+      </button>
+
+      <label class="btn btn-secondary" style="cursor:pointer; margin:0">
+        <i class="fas fa-folder-open"></i> Вибрати файл
+        <input type="file" id="fileInput" style="display:none">
+      </label>
+
+      <button class="btn btn-primary" onclick="upload()">
+        <i class="fas fa-upload"></i> Завантажити
+      </button>
+    </div>
+
+    <div id="crumbs" class="crumbs"></div>
+
+    <input type="search" id="search" class="file-search"
+           placeholder="Пошук за назвою..." oninput="render()">
+
+    <div id="summary" class="file-summary"></div>
+
+    <ul id="files" class="file-list"></ul>
+
+  </div>
+</div>
+
+<!-- Modal — uses .hidden class toggle -->
+<div id="uiModalOverlay" class="modal-overlay hidden">
+  <div class="modal">
+    <div id="uiModalTitle" style="font-weight:600;margin-bottom:10px;font-size:1.05em;color:#009688">
+      Повідомлення
+    </div>
+    <div id="uiModalText" style="margin-bottom:18px;line-height:1.4;"></div>
+    <div class="modal-actions">
+      <button id="uiModalCancel" class="btn btn-secondary">Скасувати</button>
+      <button id="uiModalOk" class="btn btn-primary">OK</button>
+    </div>
+  </div>
+</div>
+
+<script>
+
+function uiAlert(text, title = 'Повідомлення') {
+  return new Promise(resolve => {
+    document.getElementById('uiModalTitle').textContent = title;
+    document.getElementById('uiModalText').textContent = text;
+    document.getElementById('uiModalCancel').style.display = 'none';
+
+    document.getElementById('uiModalOk').onclick = () => {
+      closeUiModal();
+      resolve(true);
+    };
+
+    document.getElementById('uiModalOverlay').classList.remove('hidden');
+  });
+}
+
+function uiConfirm(text, title = 'Підтвердження') {
+  return new Promise(resolve => {
+    document.getElementById('uiModalTitle').textContent = title;
+    document.getElementById('uiModalText').textContent = text;
+
+    const cancel = document.getElementById('uiModalCancel');
+    const ok = document.getElementById('uiModalOk');
+
+    cancel.style.display = '';
+
+    cancel.onclick = () => { closeUiModal(); resolve(false); };
+    ok.onclick     = () => { closeUiModal(); resolve(true); };
+
+    document.getElementById('uiModalOverlay').classList.remove('hidden');
+  });
+}
+
+function closeUiModal() {
+  document.getElementById('uiModalOverlay').classList.add('hidden');
+}
+
+const urlToken = new URLSearchParams(location.search).get('token');
+const PAGE_LIMIT = 20;          // розмір сторінки списку (ліміт прошивки — 25)
+
+let currentDir = '/';
+let allFiles   = [];
+let loading    = false;
+let loadError  = '';
+let loadSeq    = 0;             // відсікає застарілі відповіді після зміни теки
+
+/* шлях для параметра file: відносно кореня, без початкового "/" */
+function fsPath(name) {
+  return currentDir === '/' ? name : currentDir.slice(1) + '/' + name;
+}
+
+function formatSize(bytes) {
+  if (bytes < 1024)        return `${bytes} байт`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
+  return `${(bytes / 1024 / 1024).toFixed(2)} МБ`;
+}
+
+function openDir(dir) {
+  currentDir = dir;
+  document.getElementById('search').value = '';
+  loadFiles();
+}
+
+/* Список тягнемо сторінками, суворо по одній — контролер тримає в пам'яті лише одну */
+async function loadFiles() {
+  const seq = ++loadSeq;
+
+  allFiles  = [];
+  loading   = true;
+  loadError = '';
+  renderCrumbs();
+  render();
+
+  let offset = 0;
+
+  try {
+    while (true) {
+      const res = await fetch(
+        `/api/fs/list?token=${urlToken}&dir=${encodeURIComponent(currentDir)}` +
+        `&offset=${offset}&limit=${PAGE_LIMIT}`);
+      if (seq !== loadSeq) return;
+
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403)
+          throw new Error('Сесія завершилась — увійдіть знову з головної сторінки');
+        if (res.status === 503)
+          throw new Error('Контролеру бракує оперативної пам’яті — спробуйте оновити ще раз');
+        if (res.status === 404)
+          throw new Error('Теку не знайдено');
+        throw new Error(`Помилка ${res.status}`);
+      }
+
+      const data = await res.json();
+      if (seq !== loadSeq) return;
+
+      const page = data.files || [];
+      allFiles.push(...page);
+      offset += page.length;
+
+      if (!data.more || page.length === 0) break;
+      render();
+    }
+  } catch (e) {
+    if (seq !== loadSeq) return;
+    loadError = e.message;
+  }
+
+  loading = false;
+  render();
+}
+
+function renderCrumbs() {
+  const box = document.getElementById('crumbs');
+  box.innerHTML = '';
+
+  const parts = currentDir.split('/').filter(Boolean);
+
+  const add = (label, dir, isLast) => {
+    const b = document.createElement('button');
+    b.className = 'crumb' + (isLast ? ' current' : '');
+    b.textContent = label;
+    if (!isLast) b.onclick = () => openDir(dir);
+    box.appendChild(b);
+  };
+
+  add('SD', '/', parts.length === 0);
+
+  let path = '';
+  parts.forEach((part, i) => {
+    const sep = document.createElement('span');
+    sep.className = 'crumb-sep';
+    sep.textContent = '/';
+    box.appendChild(sep);
+
+    path += '/' + part;
+    add(part, path, i === parts.length - 1);
+  });
+}
+
+function render() {
+  const ul      = document.getElementById('files');
+  const summary = document.getElementById('summary');
+  const query   = document.getElementById('search').value.trim().toLowerCase();
+
+  /* теки зверху, далі за назвою */
+  const list = allFiles
+    .filter(f => !query || f.name.toLowerCase().includes(query))
+    .sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, 'uk', { numeric: true }));
+
+  const fileCount = allFiles.filter(f => !f.dir).length;
+  const dirCount  = allFiles.length - fileCount;
+  const total     = allFiles.reduce((sum, f) => sum + (f.dir ? 0 : f.size), 0);
+
+  let text = `Файлів: ${fileCount}, тек: ${dirCount} · ${formatSize(total)}`;
+  if (query)   text += ` · знайдено: ${list.length}`;
+  if (loading) text += ' · завантаження...';
+  summary.textContent = text;
+
+  ul.innerHTML = '';
+
+  if (loadError) {
+    const li = document.createElement('li');
+    li.style.cssText = 'color:#e53935;padding:8px';
+    li.textContent = loadError + (allFiles.length ? ' (список неповний)' : '');
+    ul.appendChild(li);
+  }
+
+  if (list.length === 0 && !loading && !loadError) {
+    const li = document.createElement('li');
+    li.style.cssText = 'color:#999;padding:8px';
+    li.textContent = query ? 'Нічого не знайдено' : 'Тека порожня';
+    ul.appendChild(li);
+    return;
+  }
+
+  list.forEach(f => {
+    const li = document.createElement('li');
+    li.className = 'file-item';
+
+    const info = document.createElement('div');
+    const name = document.createElement('div');
+    name.className = 'file-name';
+    info.appendChild(name);
+
+    if (f.dir) {
+      const icon = document.createElement('i');
+      icon.className = 'fas fa-folder';
+      icon.style.marginRight = '8px';
+      name.appendChild(icon);
+      name.appendChild(document.createTextNode(f.name));
+      name.classList.add('dir-link');
+      name.onclick = () => openDir((currentDir === '/' ? '' : currentDir) + '/' + f.name);
+
+      li.appendChild(info);
+      ul.appendChild(li);
+      return;
+    }
+
+    name.textContent = f.name;
+
+    const size = document.createElement('div');
+    size.className = 'file-size';
+    size.textContent = formatSize(f.size);
+    info.appendChild(size);
+
+    const actions = document.createElement('div');
+    actions.className = 'file-actions';
+
+    /* редактор JSON працює лише з файлами в корені */
+    if (currentDir === '/' && f.name.endsWith('.json')) {
+      const edit = document.createElement('button');
+      edit.className = 'file-btn edit';
+      edit.title = 'Редагувати JSON';
+      edit.innerHTML = '<i class="fas fa-pen"></i>';
+      edit.onclick = () => {
+        window.open(`/json-editor.html?token=${urlToken}&file=${encodeURIComponent(f.name)}`, '_blank');
+      };
+      actions.appendChild(edit);
+    }
+
+    const open = document.createElement('button');
+    open.className = 'file-btn';
+    open.title = 'Відкрити';
+    open.innerHTML = '<i class="fas fa-eye"></i>';
+    open.onclick = () => window.open(
+      `/api/fs/download?token=${urlToken}&inline=1&file=${encodeURIComponent(fsPath(f.name))}`,
+      '_blank');
+
+    const dl = document.createElement('button');
+    dl.className = 'file-btn';
+    dl.title = 'Завантажити';
+    dl.innerHTML = '<i class="fas fa-download"></i>';
+    dl.onclick = () => {
+      window.location = `/api/fs/download?token=${urlToken}&file=${encodeURIComponent(fsPath(f.name))}`;
+    };
+
+    const del = document.createElement('button');
+    del.className = 'file-btn delete';
+    del.title = 'Видалити';
+    del.innerHTML = '<i class="fas fa-trash"></i>';
+    del.onclick = () => deleteFile(f.name);
+
+    actions.appendChild(open);
+    actions.appendChild(dl);
+    actions.appendChild(del);
+
+    li.appendChild(info);
+    li.appendChild(actions);
+    ul.appendChild(li);
+  });
+}
+
+async function deleteFile(name) {
+  const ok = await uiConfirm(`Видалити файл "${name}"?`);
+  if (!ok) return;
+
+  let error = null;
+
+  try {
+    const res = await fetch(`/api/fs/delete?token=${urlToken}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'file=' + encodeURIComponent(fsPath(name))
+    });
+
+    if (!res.ok) {
+      let j = null;
+      try { j = await res.json(); } catch (e) { /* не JSON — 401/403/503 текстом */ }
+      error = (j && j.error) || `HTTP ${res.status}`;
+    }
+  } catch (e) {
+    error = 'контролер не відповів';
+  }
+
+  if (error)
+    await uiAlert(`Файл "${name}" не видалено: ${error}`, 'Помилка');
+
+  loadFiles();
+}
+
+async function upload() {
+  const input = document.getElementById('fileInput');
+  if (!input.files.length) {
+    await uiAlert('Оберіть файл для завантаження');
+    return;
+  }
+
+  const file = input.files[0];
+  const form = new FormData();
+  form.append('file', file);
+
+  await fetch(`/api/fs/upload?token=${urlToken}&dir=${encodeURIComponent(currentDir)}`, {
+    method: 'POST',
+    body: form
+  });
+
+  input.value = '';
+  loadFiles();
+}
+
+loadFiles();
+</script>
+
+</body>
+</html>

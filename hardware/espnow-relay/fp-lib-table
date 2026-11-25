@@ -1,0 +1,4 @@
+(fp_lib_table
+	(version 7)
+	(lib (name "espnow-relay")(type "KiCad")(uri "${KIPRJMOD}/espnow-relay.pretty")(options "")(descr "Власні посадочні місця вузла-реле"))
+)

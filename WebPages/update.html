@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<script src="i18n.js"></script>
+<title>Оновлення прошивки</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<link rel="stylesheet"
+  href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<link rel="stylesheet" href="common.css">
+
+<style>
+.panel {
+  background: #fff;
+  margin: 12px;
+  padding: 16px;
+  border-radius: 12px;
+}
+
+/* panel h3 inherits .card h3 color from common.css via .panel h3 rule */
+.panel h3 {
+  margin-top: 0;
+  color: #009688;
+}
+
+button {
+  width: 100%;
+  margin-top: 14px;
+  padding: 14px;
+  font-size: 1em;
+  border: none;
+  border-radius: 12px;
+  background: #009688;
+  color: #fff;
+  cursor: pointer;
+}
+
+button:disabled { background: #aaa; }
+
+/* progress height overrides common.css (12px vs 10px) */
+.progress { margin-top: 12px; height: 12px; }
+
+/* ===== Вузли ===== */
+.node {
+  border-top: 1px solid #eee;
+  padding: 12px 0;
+}
+.node:first-of-type { border-top: none; }
+
+.node-title {
+  font-weight: 600;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.node-meta {
+  font-size: .85em;
+  color: #666;
+  margin-top: 4px;
+  line-height: 1.5;
+}
+
+.node-status { font-size: .85em; font-weight: 600; }
+.node-status.ok   { color: #2e7d32; }
+.node-status.err  { color: #e53935; }
+.node-status.wait { color: #ef6c00; }
+
+.node-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 8px;
+}
+.node-actions input[type=file] { flex: 1 1 180px; min-width: 0; }
+.node-actions button {
+  width: auto;
+  margin-top: 0;
+  padding: 8px 12px;
+  font-size: .9em;
+}
+.btn-secondary { background: #607d8b; }
+
+.hint { font-size: .85em; color: #666; margin-top: 8px; }
+</style>
+</head>
+
+<body>
+
+<header>
+  <button class="header-back" onclick="history.back()">
+    <i class="fas fa-arrow-left"></i>
+  </button>
+  <i class="fas fa-upload"></i>
+  Оновлення прошивки
+</header>
+
+<div class="container">
+<div class="panel">
+  <h3><i class="fas fa-lock"></i> Авторизація</h3>
+  <div class="pin-wrapper">
+  <input type="password" id="pin" placeholder="PIN доступу">
+  <button
+    type="button"
+    class="pin-toggle"
+    onclick="togglePin()"
+    aria-label="Показати PIN">
+    <i id="pinEye" class="fa-solid fa-eye"></i>
+  </button>
+</div>
+  <button onclick="authUI()">Підтвердити</button>
+</div>
+
+<div class="panel">
+  <h3><i class="fas fa-microchip"></i> Контролер</h3>
+  <input type="file" id="firmware" accept=".bin" disabled>
+  <button id="uploadBtn" onclick="startOTA()" disabled>
+    Почати оновлення
+  </button>
+
+  <div class="progress">
+    <div class="progress-bar" id="progressBar"></div>
+  </div>
+</div>
+
+<div class="panel">
+  <h3><i class="fas fa-tower-broadcast"></i> ESP-NOW вузли</h3>
+  <div id="nodes" class="hint">Увійдіть, щоб побачити вузли.</div>
+  <button id="cancelBtn" class="btn-secondary" onclick="cancelNodeJobs()" disabled>
+    Скасувати очікування
+  </button>
+  <div class="hint">
+    Вузол, що спить (датчик кота), отримає команду, коли прокинеться.
+    Спершу «Опитати» — контролер дізнається варіант і вільне місце у flash.
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+</div>
+
+<script>
+let pin = null;
+let uiToken = null;
+let nodeJobs = { ota: null, info: null };
+let statusTimer = null;
+let lastStatus = '';
+let lastDevicesTs = 0;
+const DEVICES_REFRESH = 30000;   // devices.json читаємо рідко: обробник тримає SdLock
+
+/* ===== TOAST ===== */
+function showToast(msg, error=false) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (error ? ' error' : '');
+  setTimeout(() => t.classList.remove('show'), 3000);
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g,
+    c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+}
+
+/* ===== AUTH ===== */
+// Токен UI — для вузлів. Токен OTA контролера беремо лише перед його
+// оновленням: поки він виданий, цикл контролера стоїть (і ESP-NOW теж)
+async function authUI() {
+  const value = document.getElementById('pin').value.trim();
+  if (!value) {
+    showToast("Введіть PIN", true);
+    return;
+  }
+
+  try {
+    const r = await fetch("/api/auth/ui", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ pin: value })
+    });
+    if (!r.ok) throw new Error();
+
+    pin = value;
+    startSession(await r.text());
+    showToast("Доступ дозволено");
+  } catch {
+    showToast("Невірний PIN", true);
+  }
+}
+
+// Токен UI живе в sessionStorage цієї вкладки: браузер (особливо на телефоні)
+// може перезавантажити вкладку, напр. після вибору файлу. PIN не зберігаємо.
+const TOKEN_KEY = 'updateUiToken';
+
+function saveToken(t) {
+  try { t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY); } catch {}
+}
+
+function startSession(token) {
+  uiToken = token;
+  saveToken(token);
+
+  document.getElementById('firmware').disabled = false;
+  document.getElementById('uploadBtn').disabled = false;
+  document.getElementById('cancelBtn').disabled = false;
+
+  refreshNodes(true);
+  if (!statusTimer) statusTimer = setInterval(refreshNodes, 4000);
+}
+
+// Контролер тримає один токен UI на всіх: вхід з іншої сторінки робить наш недійсним
+function endSession() {
+  uiToken = null;
+  saveToken(null);
+  if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
+
+  document.getElementById('firmware').disabled = true;
+  document.getElementById('uploadBtn').disabled = true;
+  document.getElementById('cancelBtn').disabled = true;
+  document.getElementById('nodes').className = 'hint';
+  document.getElementById('nodes').dataset.ids = '';
+  document.getElementById('nodes').textContent =
+    'Сесію завершено (вхід з іншої сторінки або перезапуск контролера). Введіть PIN.';
+  showToast("Сесію завершено — введіть PIN", true);
+}
+
+async function resumeSession() {
+  let t = null;
+  try { t = sessionStorage.getItem(TOKEN_KEY); } catch {}
+  if (!t) return;
+
+  try {
+    const r = await fetch(`/api/node/ota/status?token=${encodeURIComponent(t)}`);
+    if (r.ok) startSession(t);
+    else saveToken(null);
+  } catch {
+    // контролер недоступний — токен лишаємо, спробуємо при наступному завантаженні
+  }
+}
+
+resumeSession();
+
+/* ===== OTA контролера ===== */
+async function startOTA() {
+  const file = document.getElementById('firmware').files[0];
+  if (!file) {
+    showToast("Оберіть файл прошивки", true);
+    return;
+  }
+
+  // після перезавантаження вкладки PIN у пам'яті немає — беремо з поля
+  if (!pin) pin = document.getElementById('pin').value.trim();
+  if (!pin) {
+    showToast("Введіть PIN для оновлення контролера", true);
+    return;
+  }
+
+  let otaToken;
+  try {
+    const r = await fetch("/api/auth/ota", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ pin })
+    });
+    if (!r.ok) throw new Error();
+    otaToken = await r.text();
+  } catch {
+    showToast("Невірний PIN", true);
+    return;
+  }
+
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/update?token=" + otaToken, true);
+
+  xhr.upload.onprogress = e => {
+    if (e.lengthComputable) {
+      const percent = Math.round((e.loaded / e.total) * 100);
+      document.getElementById('progressBar').style.width = percent + "%";
+    }
+  };
+
+  xhr.onload = () => {
+    if (xhr.status === 200) {
+      showToast("Оновлення завершено. Перезавантаження...");
+    } else {
+      showToast("Помилка OTA", true);
+    }
+  };
+
+  xhr.onerror = () => showToast("Збій передачі", true);
+
+  const formData = new FormData();
+  formData.append("update", file);
+
+  xhr.send(formData);
+}
+
+/* ===== Вузли ===== */
+const OTA_ERRORS = {
+  'err:1': 'не підключився до Wi-Fi',
+  'err:2': 'збій завантаження',
+  'err:3': 'MD5 / немає місця',
+  'err:timeout': 'немає підтвердження'
+};
+
+function nodeStatus(d) {
+  const id = d.nodeid;
+  if (nodeJobs.ota && nodeJobs.ota.node === id) {
+    return nodeJobs.ota.state === 'downloading'
+      ? { cls: 'wait', text: 'завантажує прошивку…' }
+      : { cls: 'wait', text: 'очікує вузол (оновлення)' };
+  }
+  if (nodeJobs.info && nodeJobs.info.node === id)
+    return { cls: 'wait', text: 'очікує вузол (опитування)' };
+
+  const ota = d.fw && d.fw.ota;
+  if (ota === 'ok') return { cls: 'ok', text: 'оновлено' };
+  if (ota) return { cls: 'err', text: 'помилка: ' + (OTA_ERRORS[ota] || ota) };
+  return { cls: '', text: '' };
+}
+
+function renderNodes(devices) {
+  const box = document.getElementById('nodes');
+  const nodes = devices.filter(d => d.interface === 'ESP');
+
+  if (!nodes.length) {
+    box.textContent = 'Немає ESP-NOW вузлів.';
+    box.dataset.ids = '';
+    return;
+  }
+
+  // Розмітку будуємо лише коли змінився склад вузлів: поле вибору файлу
+  // не можна перестворювати — інакше обраний файл губиться
+  const ids = nodes.map(d => d.nodeid).join(',');
+  if (box.dataset.ids !== ids) {
+    box.dataset.ids = ids;
+    box.className = '';
+    box.innerHTML = nodes.map(d => `
+      <div class="node">
+        <div class="node-title">
+          <span>${esc(d.name || d.id)} <small>#${d.nodeid}</small></span>
+          <span class="node-status" id="st_${d.nodeid}"></span>
+        </div>
+        <div class="node-meta" id="meta_${d.nodeid}"></div>
+        <div class="node-actions">
+          <button class="btn-secondary" id="q_${d.nodeid}" onclick="queryNode(${d.nodeid})">Опитати</button>
+          <input type="file" accept=".bin" id="fw_${d.nodeid}">
+          <button id="u_${d.nodeid}" onclick="updateNode(${d.nodeid})">Оновити</button>
+        </div>
+      </div>`).join('');
+  }
+
+  nodes.forEach(d => {
+    const id = d.nodeid;
+    const fw = d.fw || {};
+    const st = nodeStatus(d);
+    const seen = fw.ts ? new Date(fw.ts * 1000).toLocaleString('uk-UA') : '—';
+    const relay = d.viaId ? ' · через ретранслятор (лише UART)' : '';
+
+    const stEl = document.getElementById('st_' + id);
+    stEl.className = 'node-status ' + st.cls;
+    stEl.textContent = st.text;
+
+    document.getElementById('meta_' + id).innerHTML = (fw.variant
+      ? `${esc(fw.variant)} · v${esc(fw.ver)} · flash ${fw.flash} КБ · вільно ${fw.free} КБ<br>опитано: ${seen}`
+      : 'ще не опитано') + relay;
+
+    const canUpdate = !d.viaId && !!fw.variant;
+    document.getElementById('q_' + id).disabled = !!d.viaId;
+    document.getElementById('fw_' + id).disabled = !canUpdate;
+    document.getElementById('u_' + id).disabled = !canUpdate;
+  });
+}
+
+// Кожні 4 с — лише легкий статус слотів; список пристроїв (devices.json)
+// перечитуємо, коли статус змінився, після дії користувача або раз на 30 с
+let devicesCache = [];
+
+async function refreshNodes(force = false) {
+  if (!uiToken) return;
+  try {
+    const t = encodeURIComponent(uiToken);
+    const r = await fetch(`/api/node/ota/status?token=${t}`);
+    if (r.status === 401 || r.status === 403) { endSession(); return; }
+    if (r.ok) nodeJobs = await r.json();
+
+    const status = JSON.stringify(nodeJobs);
+    const stale = Date.now() - lastDevicesTs > DEVICES_REFRESH;
+
+    if (force || stale || status !== lastStatus) {
+      const dev = await fetch('/api/devices/list');
+      if (dev.ok) {
+        devicesCache = (await dev.json()).devices || [];
+        lastDevicesTs = Date.now();
+      }
+    }
+    lastStatus = status;
+    renderNodes(devicesCache);
+  } catch {
+    /* наступне оновлення за таймером */
+  }
+}
+
+async function nodeRequest(url, opts) {
+  const r = await fetch(url, opts);
+  if (r.ok) return true;
+  if (r.status === 401 || r.status === 403) { endSession(); return false; }
+  let msg = 'Помилка ' + r.status;
+  try { msg = (await r.json()).error || msg; } catch {}
+  showToast(msg, true);
+  return false;
+}
+
+async function queryNode(id) {
+  const t = encodeURIComponent(uiToken);
+  if (await nodeRequest(`/api/node/info?node=${id}&token=${t}`, { method: 'POST' })) {
+    showToast('Запит надіслано');
+    refreshNodes(true);
+  }
+}
+
+async function updateNode(id) {
+  const input = document.getElementById('fw_' + id);
+  const file = input.files[0];
+  if (!file) {
+    showToast("Оберіть файл прошивки", true);
+    return;
+  }
+
+  const formData = new FormData();
+  formData.append("firmware", file);
+
+  const t = encodeURIComponent(uiToken);
+  if (await nodeRequest(`/api/node/ota/upload?node=${id}&token=${t}`,
+                        { method: 'POST', body: formData })) {
+    input.value = '';
+    showToast('Прошивку прийнято, чекаємо вузол');
+    refreshNodes(true);
+  }
+}
+
+async function cancelNodeJobs() {
+  const t = encodeURIComponent(uiToken);
+  if (await nodeRequest(`/api/node/ota/cancel?token=${t}`, { method: 'POST' })) {
+    showToast('Очікування скасовано');
+    refreshNodes(true);
+  }
+}
+
+function togglePin() {
+  const input = document.getElementById('pin');
+  const eye = document.getElementById('pinEye');
+
+  if (input.type === 'password') {
+    input.type = 'text';
+    eye.className = 'fa-solid fa-eye-slash';
+  } else {
+    input.type = 'password';
+    eye.className = 'fa-solid fa-eye';
+  }
+
+  input.focus();
+}
+
+</script>
+
+</body>
+</html>

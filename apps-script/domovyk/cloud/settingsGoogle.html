@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+
+<meta charset="UTF-8">
+<meta name="viewport"
+      content="width=device-width, initial-scale=1.0">
+
+<title>Налаштування</title>
+<link rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+
+<style>
+
+    <?!= include('common'); ?>
+.container-narrow {
+  max-width: 600px;
+}
+
+.field label {
+  font-size: 1em;
+}
+
+.status {
+  margin-top: 12px;
+  color: #009688;
+  font-size: .9em;
+}
+
+button {
+  margin-top: 20px;
+  background: #009688;
+  color: #fff;
+  border: none;
+  padding: 12px 18px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 1em;
+}
+</style>
+
+</head>
+
+<body>
+
+<header>
+  <button class="header-back" onclick="history.back()">
+    <i class="fas fa-arrow-left"></i>
+  </button>
+  <i class="fas fa-gear"></i>
+  Налаштування
+</header>
+
+<div class="container container-narrow">
+  <div class="card">
+
+<div class="settings-container">
+
+  <div class="setting-row">
+    <label>Початок нічного режиму</label>
+    <input id="night_start" type="number" min="0" max="23">
+  </div>
+
+  <div class="setting-row">
+    <label>Початок денного режиму</label>
+    <input id="night_end" type="number" min="0" max="23">
+  </div>
+
+  <div class="setting-row">
+    <label>Широта</label>
+    <input id="lat" type="number" step="0.000001">
+  </div>
+
+  <div class="setting-row">
+    <label>Довгота</label>
+    <input id="lon" type="number" step="0.000001">
+
+  </div>
+
+  <button onclick="saveSettings()">
+    Зберегти
+  </button>
+
+</div>
+
+    <div class="status" id="status"></div>
+
+  </div>
+
+</div>
+
+<script>
+
+const CONTROLLER_ID =
+  <?!= JSON.stringify(controllerId) ?>;
+
+function saveSettings()
+{
+  const settings =
+  {
+    night_start:
+      Number(document.getElementById("night_start").value),
+
+    night_end:
+      Number(document.getElementById("night_end").value),
+
+    lat:
+      Number(document.getElementById("lat").value),
+
+    lon:
+      Number(document.getElementById("lon").value)
+  };
+
+  return new Promise((resolve, reject) => {
+
+    google.script.run
+      .withSuccessHandler(result => {
+
+        document.getElementById('status').textContent =
+          'Збережено в чергу';
+
+        resolve(result);
+      })
+      .withFailureHandler(err => {
+
+        document.getElementById('status').textContent =
+          'Помилка';
+
+        reject(err);
+      })
+      .serverqueueSaveSettings(
+        CONTROLLER_ID,
+        settings
+      );
+
+  });
+}
+
+async function loadSettings()
+{
+  try
+  {
+    const cfg =
+      await new Promise((resolve, reject) =>
+      {
+        google.script.run
+          .withSuccessHandler(resolve)
+          .withFailureHandler(reject)
+          .serverGetSettingsData(CONTROLLER_ID);
+      });
+
+    document.getElementById("night_start").value =
+      cfg.night_start;
+
+    document.getElementById("night_end").value =
+      cfg.night_end;
+
+    document.getElementById("lat").value =
+      cfg.lat;
+
+    document.getElementById("lon").value =
+      cfg.lon;
+  }
+  catch(err)
+  {
+    console.error(err);
+  }
+}
+
+loadSettings();
+</script>
+
+</body>
+</html>

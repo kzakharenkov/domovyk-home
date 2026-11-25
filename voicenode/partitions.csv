@@ -1,0 +1,14 @@
+# Розділи flash 16 МБ
+# model    — моделі esp-sr (WakeNet + VADNet), заливає збірка (srmodels.bin)
+# storage  — LittleFS: /cfg/config.json (налаштування; прошивка його не перезаписує)
+# testpcm  — еталонний запис для selftest (сирий PCM 16 кГц з заголовком, до ~30 с), пише esptool
+#            окремо: tools/write_testpcm.py — прошивка його не чіпає
+# ttscache — кеш озвучених фраз (tts_cache.c): записи по колу, сектор стирається раз за оберт
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x6000
+phy_init, data, phy,     0xf000,   0x1000
+factory,  app,  factory, 0x10000,  4M
+model,    data, spiffs,  ,         5M
+storage,  data, littlefs,,         1M
+testpcm,  data, 0x40,    ,         1M
+ttscache, data, 0x41,    ,         4M

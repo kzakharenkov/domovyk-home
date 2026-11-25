@@ -1,0 +1,954 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<script src="i18n.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Журнал</title>
+<link rel="icon" type="image/png" sizes="32x32"
+      href="https://cdn-icons-png.flaticon.com/512/1946/1946488.png">
+<link rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<link rel="stylesheet" href="common.css">
+
+<style>
+
+/* ===== CARDS / LOG AREAS ===== */
+
+.debug-card,
+.log-filter {
+  background: #fff;
+  margin: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  box-shadow: 0 1px 4px rgba(0,0,0,.1);
+}
+
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 6px;
+  background: #009688;
+  color: #fff;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background .15s;
+}
+
+button:hover  { background: #00796b; }
+button:active { background: #00695c; }
+
+.btn-secondary {
+  background: #e0e0e0;
+  color: #333;
+}
+
+.btn-secondary:hover { background: #c5c5c5; }
+
+.controls {
+  margin: 10px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ===== LOG FILTER ===== */
+
+.log-filter input,
+.log-filter select {
+  width: 100%;
+  padding: 8px;
+
+  border: 1px solid #ddd;
+  border-radius: 6px;
+
+  box-sizing: border-box;
+}
+
+.filter-row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.filter-item {
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+}
+
+.filter-item label {
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #555;
+}
+
+.filter-message {
+  flex: 1;
+  min-width: 250px;
+}
+/* ===== DEBUG SETTINGS ===== */
+
+.debug-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  margin-bottom: 12px;
+
+  color: #009688;
+  font-size: 1.1em;
+  font-weight: 600;
+}
+
+.debug-options {
+  display: flex;
+  gap: 20px;
+  flex-wrap: wrap;
+
+  margin-bottom: 12px;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.debug-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+
+  margin-bottom: 12px;
+}
+
+.tag-grid {
+  display: grid;
+  grid-template-columns:
+      repeat(auto-fill, minmax(170px, 1fr));
+
+  gap: 8px;
+}
+
+.tag-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  padding: 8px;
+
+  border-radius: 8px;
+
+  background: #f5f7fa;
+
+  border-left: 4px solid #009688;
+
+  transition: all .15s;
+}
+
+.tag-chip:hover {
+  background: #eef7f6;
+}
+
+.tag-chip.disabled {
+  opacity: .5;
+  border-left-color: #9e9e9e;
+}
+
+.tag-chip input {
+  margin: 0;
+}
+
+/* ===== LOG TABLE ===== */
+
+/* ===== CLEAN GRID TABLE ===== */
+
+#logTable {
+  width: 100%;
+  border-collapse: collapse;
+  background: #fff;
+  table-layout: fixed;
+
+  border: 1px solid #cfd8dc;
+}
+
+/* HEADER */
+#logTable thead th {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+
+  background: #009688;
+  color: #fff;
+
+  padding: 10px;
+  font-weight: 600;
+  font-size: 13px;
+
+  border: 1px solid #00796b;
+}
+
+/* CELLS */
+#logTable td {
+  padding: 8px;
+
+  border: 1px solid #e0e0e0;
+
+  vertical-align: top;
+  font-size: 12.5px;
+}
+
+/* ROW STRIPING */
+#logTable tbody tr:nth-child(even) {
+  background: #f7f9fa;
+}
+
+#logTable tbody tr:hover {
+  background: #e3f2fd;
+}
+
+/* COLUMN WIDTHS */
+#logTable th:nth-child(1),
+#logTable td:nth-child(1) {
+  width: 160px;
+  white-space: nowrap;
+}
+
+#logTable th:nth-child(2),
+#logTable td:nth-child(2) {
+  width: 120px;
+  white-space: nowrap;
+}
+
+#logTable th:nth-child(3),
+#logTable td:nth-child(3) {
+  width: auto;
+  word-break: break-word;
+  font-family: Consolas, monospace;
+}
+
+/* FILTER INPUTS IN HEADER */
+#logTable th input,
+#logTable th select {
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px;
+
+  border: 1px solid #b0bec5;
+  border-radius: 4px;
+
+  font-size: 12px;
+}
+
+
+/* ===== LOG TAG BADGES ===== */
+
+.log-tag {
+  display: inline-block;
+
+  padding: 3px 8px;
+
+  border-radius: 6px;
+
+  color: white;
+  font-size: .8em;
+  font-weight: 600;
+
+  white-space: nowrap;
+}
+
+.tag-SD          { background:#607d8b; }
+.tag-BLE         { background:#2196f3; }
+.tag-SETTINGS    { background:#795548; }
+.tag-Charger     { background:#4caf50; }
+.tag-Solar       { background:#ff9800; }
+.tag-Thermostat  { background:#9c27b0; }
+.tag-BMS         { background:#4caf50; }
+.tag-CTRL        { background:#e91e63; }
+.tag-ESP_NOW     { background:#3f51b5; }
+.tag-CACHE       { background:#607d8b; }
+.tag-DS          { background:#009688; }
+.tag-KWS         { background:#795548; }
+.tag-RS485       { background:#ff5722; }
+.tag-PROVISION   { background:#673ab7; }
+.tag-JSON        { background:#009688; }
+.tag-PARAM       { background:#795548; }
+.tag-REKEY       { background:#d32f2f; }
+.tag-RTC         { background:#607d8b; }
+.tag-SCH         { background:#4caf50; }
+.tag-TG          { background:#2196f3; }
+
+/* ===== MODAL ===== */
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+
+  background: rgba(0,0,0,.45);
+  backdrop-filter: blur(3px);
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  z-index: 9999;
+}
+
+/* logs-specific modal — uses .hidden toggle (not .show) */
+.modal-box {
+  background: #fff;
+  padding: 20px;
+  border-radius: 12px;
+  min-width: 320px;
+  max-width: 420px;
+  box-shadow: 0 10px 25px rgba(0,0,0,.25);
+  animation: modalIn .18s ease;
+}
+
+.modal-title {
+  font-size: 1.1em;
+  font-weight: 600;
+  margin-bottom: 10px;
+  color: #009688;
+}
+
+.modal-text {
+  margin-bottom: 20px;
+  line-height: 1.4;
+}
+
+.modal-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 768px) {
+  .debug-options { flex-direction: column; gap: 10px; }
+  .debug-actions { flex-direction: column; }
+  .debug-actions button { width: 100%; }
+  .tag-grid { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <button class="header-back" onclick="history.back()">
+    <i class="fas fa-arrow-left"></i>
+  </button>
+  <i class="fas fa-book"></i>
+  Журнал системи
+</header>
+
+<div id="tooltip" class="tooltip hidden"></div>
+
+<div class="debug-card">
+
+  <div class="debug-header">
+    <i class="fas fa-bug"></i>
+    <span>Debug Settings</span>
+  </div>
+
+  <div class="debug-options">
+
+    <label class="switch-row">
+      <input type="checkbox" id="serialEnabled">
+      <span>Serial Output</span>
+    </label>
+
+    <label class="switch-row">
+      <input type="checkbox" id="sdEnabled">
+      <span>SD Card Output</span>
+    </label>
+
+  </div>
+
+  <div class="debug-actions">
+
+    <button class="footer-update-btn"
+            onclick="enableAllTags()">
+      Enable All
+    </button>
+
+    <button class="footer-update-btn"
+            onclick="disableAllTags()">
+      Disable All
+    </button>
+
+  </div>
+
+  <div id="tagContainer"
+       class="tag-grid">
+  </div>
+
+</div>
+<div class="card">
+
+<div class="controls">
+  <button onclick="loadLogs()">Reload</button>
+  <label>
+    <input type="checkbox" id="autoRefresh" onchange="toggleAutoRefresh()"> Auto Refresh (5s)
+  </label>
+  <button onclick="clearLog()" style="background:#e74c3c;">
+  🗑 Clear Log
+  </button>
+
+</div>
+<div class="log-filter">
+
+  <div class="filter-row">
+
+    <div class="filter-item">
+      <label for="fromTime">From</label>
+      <input type="datetime-local"
+             id="fromTime"
+             onchange="applyFilters()">
+    </div>
+
+    <div class="filter-item">
+      <label for="toTime">To</label>
+      <input type="datetime-local"
+             id="toTime"
+             onchange="applyFilters()">
+    </div>
+
+    <div class="filter-item">
+      <label for="tagFilter">Tag</label>
+      <select id="tagFilter"
+              onchange="applyFilters()">
+        <option value="">All</option>
+      </select>
+    </div>
+
+    <div class="filter-item filter-message">
+      <label for="msgFilter">Message</label>
+      <input type="text"
+             id="msgFilter"
+             placeholder="Search..."
+             oninput="applyFilters()">
+    </div>
+
+  </div>
+
+</div>
+<table id="logTable">
+<thead>
+  <tr>
+    <th onclick="sortTable(0)">Date</th>
+    <th onclick="sortTable(1)">Tag</th>
+    <th onclick="sortTable(2)">Message</th>
+  </tr>
+</thead>
+  <tbody></tbody>
+</table>
+<div style="text-align:center; margin:12px 0;">
+  <button id="olderBtn" onclick="loadOlder()" style="display:none;">Старіші записи</button>
+</div>
+
+<!-- Custom Modal instead of alert -->
+<div id="modalOverlay" class="modal-overlay hidden">
+  <div class="modal-box">
+
+    <div id="modalTitle" class="modal-title">Message</div>
+    <div id="modalText" class="modal-text"></div>
+
+    <div class="modal-buttons">
+      <button id="modalCancel" class="btn-secondary">Cancel</button>
+      <button id="modalOk" class="btn-primary">OK</button>
+    </div>
+
+  </div>
+</div>
+</div>
+
+<script>
+
+let rawData = [];
+let filteredData = [];
+let autoRefreshInterval = null;
+
+const modal = document.getElementById("modalOverlay");
+const modalTitle = document.getElementById("modalTitle");
+const modalText = document.getElementById("modalText");
+const modalOk = document.getElementById("modalOk");
+const modalCancel = document.getElementById("modalCancel");
+
+let modalResolver = null;
+
+function showModal({title="Message", text="", confirm=false}) {
+  modalTitle.textContent = title;
+  modalText.textContent = text;
+
+  modalCancel.style.display = confirm ? "inline-block" : "none";
+
+  modal.classList.remove("hidden");
+
+  return new Promise(resolve => {
+    modalResolver = resolve;
+  });
+}
+
+modalOk.onclick = () => closeModal(true);
+modalCancel.onclick = () => closeModal(false);
+
+modal.onclick = (e) => {
+  if (e.target === modal) closeModal(false);
+};
+
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") closeModal(false);
+});
+
+function closeModal(result) {
+  modal.classList.add("hidden");
+  if (modalResolver) modalResolver(result);
+}
+
+
+// Журнал сторінками (/api/log/page): весь debug.csv (до 1 МБ) одним запитом вішав контролер.
+// logStart / logEnd — межі завантаженого шматка у файлі (завжди на початку рядка).
+let logStart = 0;
+let logEnd = 0;
+let logBusy = false;
+
+// Журнал читається лише з токеном входу (PIN на головній відкриває logs.html?token=…)
+const LOG_TOKEN = new URLSearchParams(location.search).get("token") || "";
+
+async function fetchLogPage(query) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const res = await fetch('/api/log/page?' + query + '&token=' + encodeURIComponent(LOG_TOKEN) + '&_=' + Date.now());
+    if (res.status === 401 || res.status === 403) {   // без входу або вхід застарів
+      throw new Error('Потрібен вхід за PIN: відкрийте журнал з головної сторінки');
+    }
+    if (res.status === 503) {                       // контролер віддає інший шматок — зачекати
+      await new Promise(r => setTimeout(r, 1000));
+      continue;
+    }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return {
+      bytes: new Uint8Array(await res.arrayBuffer()),
+      start: Number(res.headers.get('X-Log-Start')),
+      end: Number(res.headers.get('X-Log-End')),
+      size: Number(res.headers.get('X-Log-Size'))
+    };
+  }
+  throw new Error('BUSY');
+}
+
+function parseLines(text, baseOffset) {
+  const out = [];
+  let pos = 0;
+  while (pos < text.length) {
+    let nl = text.indexOf('\n', pos);
+    if (nl < 0) nl = text.length;
+    const line = text.slice(pos, nl).replace(/\r$/, '');
+    if (line) {
+      const parts = line.split(',');
+      out.push({
+        epoch: Number(parts[0]),      // ← головний ключ
+        date: parts[1],
+        tag: parts[2],
+        message: parts.slice(3).join(','),
+        lineIndex: baseOffset + pos   // ← стабілізатор: зміщення рядка у файлі
+      });
+    }
+    pos = nl + 1;
+  }
+  return out;
+}
+
+// Межі сторінок — у байтах (розріз може пройти посеред літери), тож ріжемо байти, а не рядок
+const utf8 = new TextDecoder('utf-8');
+
+function dropFirstPartialLine(p) {          // перший рядок сторінки розрізано — відкидаємо
+  if (p.start <= 0) return;
+  const nl = p.bytes.indexOf(10);
+  const cut = nl < 0 ? p.bytes.length : nl + 1;
+  p.start += cut;
+  p.bytes = p.bytes.subarray(cut);
+}
+
+function updateOlderButton() {
+  document.getElementById('olderBtn').style.display = logStart > 0 ? '' : 'none';
+}
+
+async function loadLogs() {
+  if (logBusy) return;
+  logBusy = true;
+  try {
+    const p = await fetchLogPage('size=16384');
+    dropFirstPartialLine(p);
+    logStart = p.start;
+    logEnd = p.end;
+    rawData = parseLines(utf8.decode(p.bytes), p.start);
+
+    populateTagFilter();
+    setDefaultDateFilter();
+    applyFilters();
+    updateOlderButton();
+  } catch (e) {
+    console.error(e);
+    showTooltip(e.message.startsWith('Потрібен') ? e.message : 'Журнал зараз недоступний, спробуйте пізніше');
+  } finally {
+    logBusy = false;
+  }
+}
+
+async function loadOlder() {
+  if (logBusy || logStart <= 0) return;
+  logBusy = true;
+  try {
+    const p = await fetchLogPage('before=' + logStart + '&size=16384');
+    dropFirstPartialLine(p);
+    logStart = p.start;
+    rawData = parseLines(utf8.decode(p.bytes), p.start).concat(rawData);
+    populateTagFilter();
+    applyFilters();
+    updateOlderButton();
+  } catch (e) {
+    console.error(e);
+    showTooltip('Не вдалося завантажити старіші записи');
+  } finally {
+    logBusy = false;
+  }
+}
+
+// Лише нові рядки після logEnd; файл став меншим — його ротовано, перечитуємо
+async function loadNewer() {
+  if (logBusy) return;
+  logBusy = true;
+  let reload = false;
+  try {
+    for (let i = 0; i < 4; i++) {
+      const p = await fetchLogPage('from=' + logEnd + '&size=16384');
+      if (p.size < logEnd) { reload = true; break; }
+      const lastNl = p.bytes.lastIndexOf(10);
+      if (lastNl < 0) break;                         // недописаний рядок — наступного разу
+      const bytes = p.bytes.subarray(0, lastNl + 1);
+      rawData = rawData.concat(parseLines(utf8.decode(bytes), logEnd));
+      logEnd += bytes.length;
+      if (logEnd >= p.size) break;
+    }
+    populateTagFilter();
+    applyFilters();
+  } catch (e) {
+    console.error(e);
+  } finally {
+    logBusy = false;
+  }
+  if (reload) loadLogs();
+}
+
+
+function setDefaultDateFilter() {
+  const today = new Date();
+  const yyyy = today.getFullYear();
+  const mm = String(today.getMonth() + 1).padStart(2, '0');
+  const dd = String(today.getDate()).padStart(2, '0');
+
+  const start = `${yyyy}-${mm}-${dd}T00:00`;
+  const end = `${yyyy}-${mm}-${dd}T23:59`;
+
+  document.getElementById("fromTime").value = start;
+  document.getElementById("toTime").value = end;
+}
+
+function populateTagFilter() {
+  const select = document.getElementById("tagFilter");
+  const tags = [...new Set(rawData.map(r => r.tag))];
+
+  select.innerHTML = '<option value="">All</option>';
+  tags.forEach(tag => {
+    const opt = document.createElement("option");
+    opt.value = tag;
+    opt.textContent = tag;
+    select.appendChild(opt);
+  });
+}
+
+function renderTable(data) {
+  const tbody = document.querySelector('#logTable tbody');
+  tbody.innerHTML = '';
+
+  data.forEach(row => {
+    const tr = document.createElement('tr');
+
+    const tdDate = document.createElement('td');
+    tdDate.textContent = row.date;
+
+    const tdTag = document.createElement('td');
+    tdTag.textContent = row.tag;
+    tdTag.className = "tag-" + row.tag;
+
+    const tdMsg = document.createElement('td');
+    tdMsg.textContent = row.message;
+
+    tr.appendChild(tdDate);
+    tr.appendChild(tdTag);
+    tr.appendChild(tdMsg);
+
+    tbody.appendChild(tr);
+  });
+}
+
+function applyFilters() {
+
+  const from = document.getElementById("fromTime").value;
+  const to = document.getElementById("toTime").value;
+  const tag = document.getElementById("tagFilter").value;
+  const msg = document.getElementById("msgFilter").value.toLowerCase();
+
+  const fromEpoch = from ? Math.floor(Date.parse(from) / 1000) : 0;
+  const toEpoch = to ? Math.floor(Date.parse(to) / 1000) : Infinity;
+
+  filteredData = rawData.filter(r =>
+    r.epoch >= fromEpoch &&
+    r.epoch <= toEpoch &&
+    (tag === "" || r.tag === tag) &&
+    r.message.toLowerCase().includes(msg)
+  );
+
+  // 🔥 КРИТИЧНО ВАЖЛИВО
+  // 1. Сортуємо по epoch
+  // 2. Якщо однаковий — по lineIndex
+  filteredData.sort((a, b) => {
+    if (b.epoch !== a.epoch)
+      return b.epoch - a.epoch;     // новіші зверху
+
+    return b.lineIndex - a.lineIndex; // новіші рядки зверху
+  });
+
+  renderTable(filteredData);
+}
+
+
+
+function toggleAutoRefresh() {
+  const enabled = document.getElementById("autoRefresh").checked;
+
+  clearTimeout(autoRefreshInterval);
+  if (!enabled) return;
+
+  // наступний запит — лише після завершення попереднього
+  const tick = async () => {
+    await loadNewer();
+    if (document.getElementById("autoRefresh").checked)
+      autoRefreshInterval = setTimeout(tick, 5000);
+  };
+  autoRefreshInterval = setTimeout(tick, 5000);
+}
+function renderTags(tags)
+{
+    const container =
+        document.getElementById("tagContainer");
+
+    container.innerHTML = "";
+
+    tags.forEach(tag =>
+    {
+        const div =
+            document.createElement("label");
+
+        div.className =
+            tag.enabled
+            ? "tag-chip"
+            : "tag-chip disabled";
+
+        div.innerHTML = `
+            <input
+                type="checkbox"
+                ${tag.enabled ? "checked" : ""}
+                onchange="toggleTag(
+                    '${tag.name}',
+                    this.checked)">
+            <span>${tag.name}</span>
+        `;
+
+        container.appendChild(div);
+    });
+}
+async function toggleTag(name, enabled)
+{
+    await fetch(
+        `/api/log/tag?tag=${encodeURIComponent(name)}&enabled=${enabled ? 1 : 0}`
+    );
+
+    loadLogConfig();
+}
+const tooltip =
+    document.getElementById('tooltip');
+
+let tooltipTimer = null;
+
+function showTooltip(text)
+{
+    tooltip.textContent = text;
+    tooltip.classList.remove('hidden');
+
+    clearTimeout(tooltipTimer);
+
+    tooltipTimer = setTimeout(() =>
+    {
+        tooltip.classList.add('hidden');
+    }, 2500);
+}
+async function enableAllTags()
+{
+    try
+    {
+        const res =
+            await fetch("/api/log/enableAll");
+
+        if (!res.ok)
+            throw new Error();
+
+        await loadLogConfig();
+
+        showTooltip("Усі теги увімкнені");
+    }
+    catch(e)
+    {
+        console.error(e);
+        alert("Помилка увімкнення тегів");
+    }
+}
+
+async function disableAllTags()
+{
+    try
+    {
+        const res =
+            await fetch("/api/log/disableAll");
+
+        if (!res.ok)
+            throw new Error();
+
+        await loadLogConfig();
+
+        showTooltip("Усі теги вимкнені");
+    }
+    catch(e)
+    {
+        console.error(e);
+        alert("Помилка вимкнення тегів");
+    }
+}
+async function loadLogConfig()
+{
+    const res =
+        await fetch('/api/log/status');
+
+    const cfg =
+        await res.json();
+
+    document.getElementById("serialEnabled").checked =
+        cfg.serial;
+
+    document.getElementById("sdEnabled").checked =
+        cfg.sd;
+
+    renderTags(cfg.tags);
+}
+async function clearLog() {
+ 
+  const ok = await showModal({
+  title: "Delete log",
+  text: "Видалити debug.csv ?",
+  confirm: true
+});
+
+if (!ok) return;
+
+  const urlToken = new URLSearchParams(location.search).get("token");
+	if (!urlToken) {
+	await showModal({
+  title: "Error",
+  text: "Token not found in URL"
+	});
+	return;
+	}
+
+  try {
+    const res = await fetch(`/api/fs/delete?token=${urlToken}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      body: "file=" + encodeURIComponent("logs/debug.csv")
+    });
+
+    if (res.status === 401) {
+      
+	  await showModal({
+		title: "Error",
+		text: "NO TOKEN"
+		});
+      return;
+    }
+
+    if (res.status === 403) {
+     
+	  await showModal({
+		title: "Error",
+		text: "Bad token"
+		});
+	  
+      return;
+    }
+
+    if (!res.ok) throw new Error("Delete failed");
+
+    // очищаємо таблицю
+    rawData = [];
+    filteredData = [];
+    logStart = 0;
+    logEnd = 0;
+    updateOlderButton();
+    renderTable([]);
+
+  } catch (e) {
+    
+	await showModal({
+		title: "Error",
+		text: "Error deleting file"
+		});
+    console.error(e);
+  }
+}
+
+document
+.getElementById('serialEnabled')
+.addEventListener('change', async e =>
+{
+    await fetch(
+        `/api/log/output?target=serial&enabled=${e.target.checked ? 1 : 0}`
+    );
+});
+document
+.getElementById('sdEnabled')
+.addEventListener('change', async e =>
+{
+    await fetch(
+        `/api/log/output?target=sd&enabled=${e.target.checked ? 1 : 0}`
+    );
+});
+
+window.addEventListener("DOMContentLoaded", () =>
+{
+    loadLogs();
+    loadLogConfig();
+});
+
+</script>
+
+
+</body>
+</html>

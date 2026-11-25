@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+
+<meta charset="UTF-8">
+<script src="i18n.js"></script>
+<meta name="viewport"
+      content="width=device-width, initial-scale=1.0">
+
+<title>Налаштування</title>
+<link rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<link rel="stylesheet" href="common.css">
+
+<style>
+.container-narrow {
+  max-width: 600px;
+}
+
+.field label {
+  font-size: 1em;
+}
+
+.status {
+  margin-top: 12px;
+  color: #009688;
+  font-size: .9em;
+}
+
+button {
+  background: #009688;
+  color: #fff;
+  border: none;
+  padding: 12px 18px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 1em;
+}
+
+.btn-no  { background: #e0e0e0; color: #333; }
+.btn-yes { background: #009688; color: #fff; }
+
+.controller-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.controller-row input { flex: 1; }
+.controller-row button { flex: 0 0 auto; }
+
+#pinInput { padding-right: 40px; }
+</style>
+
+</head>
+
+<body>
+
+<header>
+  <button class="header-back" onclick="history.back()">
+    <i class="fas fa-arrow-left"></i>
+  </button>
+  <i class="fas fa-gear"></i>
+  Налаштування
+</header>
+
+<div class="container container-narrow">
+<div id="tooltip" class="tooltip hidden"></div>	
+  <div class="card">
+
+    <div id="settingsContainer"></div>
+
+    <button onclick="saveSettings()">
+      Зберегти
+    </button>
+
+    <div class="status" id="status"></div>
+
+  </div>
+  
+<div class="card">
+
+  <h3>🔒 Налаштування безпеки</h3>
+
+  <button onclick="requestSecurityAccess()">
+    Відкрити доступ
+  </button>
+
+</div>
+
+<div class="card"
+     id="securityCard"
+     style="display:none">
+
+  <h3>WiFi</h3>
+
+  <div class="field">
+    <label>SSID</label>
+    <input id="wifi_ssid">
+  </div>
+
+  <div class="field">
+    <label>Пароль WiFi</label>
+    <input id="wifi_password">
+  </div>
+
+  <h3>Пароль адміністратора</h3>
+
+  <div class="field">
+    <label>OTA PIN</label>
+    <input id="ota_pin">
+  </div>
+
+  <h3>Telegram</h3>
+
+  <div class="field">
+    <label>Chat ID</label>
+    <input id="tg_chatid">
+  </div>
+
+  <div class="field">
+    <label>Bot Token</label>
+    <input id="tg_token">
+  </div>
+
+ <h3>Google</h3>
+
+  <div class="field">
+    <label>Token</label>
+    <input id="go_token">
+  </div>
+
+  <div class="field">
+    <label>Ключ контролера (з майстра «Налаштувати» в Google-таблиці)</label>
+    <input id="go_key">
+  </div>
+
+ <h3>Weather</h3>
+
+  <div class="field">
+    <label>Token</label>
+    <input id="w_token">
+  </div>
+
+  <button onclick="saveSecuritySettingsUI()">
+    Зберегти
+  </button>
+
+</div>
+
+<div class="card"
+     id="controllersCard"
+     style="display:none;">
+
+  <h3>Контролери</h3>
+
+  <div id="controllersContainer"></div>
+
+  <button onclick="addController()">
+    + Додати
+  </button>
+
+  <button onclick="saveControllers()">
+    Зберегти
+  </button>
+
+</div>
+
+</div>
+
+<!-- ===== PIN MODAL ===== -->
+<div class="modal-backdrop" id="pinModal">
+  <div class="modal">
+
+    <h3>
+      Введіть пароль адміністратора
+    </h3>
+
+    <div class="pin-wrapper">
+      <input
+        id="pinInput"
+        type="password"
+        placeholder="PIN"
+        maxlength="10"
+      />
+
+      <span id="pinToggle" class="pin-toggle">
+        👁
+      </span>
+    </div>
+
+    <div id="pinError"
+         style="display:none;color:#f44336;margin-bottom:10px;">
+      Невірний пароль
+    </div>
+
+    <div class="modal-actions">
+      <button class="btn-no"
+              onclick="closePinModal()">
+        Скасувати
+      </button>
+
+      <button class="btn-yes"
+              onclick="submitPin()">
+        Увійти
+      </button>
+    </div>
+
+  </div>
+</div>
+
+</div>
+
+<script>
+
+let settings = [];
+let securityToken = null;
+
+let securityUnlocked = false;
+let uiToken = null;
+
+const tooltip = document.getElementById('tooltip');
+let tooltipTimer = null;
+
+document
+.getElementById('pinInput')
+.addEventListener('keydown', e => {
+
+  if (e.key === 'Enter')
+    submitPin();
+});
+document
+.getElementById('pinModal')
+.addEventListener('click', e => {
+
+  if (e.target.id === 'pinModal')
+    closePinModal();
+});
+
+function showTooltip(text) {
+  tooltip.textContent = text;
+  tooltip.classList.remove('hidden');
+
+  clearTimeout(tooltipTimer);
+  tooltipTimer = setTimeout(() => {
+    tooltip.classList.add('hidden');
+  }, 2500);
+}
+async function loadControllers()
+{
+  const url =
+    `/api/controllers?token=${encodeURIComponent(uiToken)}`;
+
+  const res = await fetch(url);
+
+  const data = await res.json();
+
+  renderControllers(
+    data.controllers || []
+  );
+      document
+      .getElementById('controllersCard')
+      .style.display = 'block';
+}
+function renderControllers(list)
+{
+  const container =
+    document.getElementById(
+      'controllersContainer'
+    );
+
+  container.innerHTML = '';
+
+  list.forEach(ctrl => {
+
+    const row =
+      document.createElement('div');
+
+    row.className =
+      'controller-row';
+
+    row.innerHTML = `
+      <input
+        placeholder="Name"
+        class="ctrl-name"
+        value="${ctrl.name || ''}">
+
+      <input
+        placeholder="IP"
+        class="ctrl-ip"
+        value="${ctrl.ip || ''}">
+
+      <button
+        onclick="this.parentElement.remove()">
+        ✕
+      </button>
+    `;
+
+    container.appendChild(row);
+  });
+}
+
+function addController()
+{
+  const container =
+    document.getElementById(
+      'controllersContainer'
+    );
+
+  const row =
+    document.createElement('div');
+
+  row.className =
+    'controller-row';
+
+  row.innerHTML = `
+    <input placeholder="ID"
+           class="ctrl-id">
+
+    <input placeholder="Назва"
+           class="ctrl-name">
+
+    <input placeholder="IP адреса"
+           class="ctrl-ip">
+
+    <button
+      onclick="this.parentElement.remove()">
+      ✕
+    </button>
+  `;
+
+  container.appendChild(row);
+}
+async function saveControllers()
+{
+  const rows =
+    document.querySelectorAll(
+      '.controller-row'
+    );
+
+  const controllers = [];
+
+rows.forEach(row => {
+
+  const name =
+    row.querySelector('.ctrl-name')
+       .value.trim();
+
+  const ip =
+    row.querySelector('.ctrl-ip')
+       .value.trim();
+
+  if (!name || !ip)
+    return;
+
+  controllers.push({
+    name,
+    ip
+  });
+});
+
+  const url =
+    `/api/controllers?token=${encodeURIComponent(uiToken)}`;
+
+  const res =
+    await fetch(url, {
+
+      method: 'POST',
+
+      headers: {
+        'Content-Type':
+          'application/json'
+      },
+
+      body: JSON.stringify({
+        controllers
+      })
+    });
+
+  if (res.ok)
+	showTooltip("Контролери збережені");
+}
+function openPinModal() {
+
+  document.getElementById('pinInput').value = '';
+
+  document.getElementById('pinError').style.display =
+    'none';
+
+  document
+    .getElementById('pinModal')
+    .classList.add('show');
+}
+function closePinModal() {
+
+  document
+    .getElementById('pinModal')
+    .classList.remove('show');
+}
+async function submitPin()
+{
+    const pin =
+        document.getElementById('pinInput')
+        .value.trim();
+
+    if (!pin)
+        return;
+
+    try
+    {
+        const res = await fetch('/api/auth/ui', {
+            method:'POST',
+            headers:{
+                'Content-Type':'application/json'
+            },
+            body: JSON.stringify({ pin })
+        });
+
+        if (!res.ok)
+            throw new Error();
+
+        uiToken = await res.text();
+
+        securityToken = uiToken;
+
+        securityUnlocked = true;
+
+        closePinModal();
+
+        document
+            .getElementById('securityCard')
+            .style.display = 'block';
+
+        await loadSecuritySettingsUI();
+    }
+    catch(e)
+    {
+        document
+            .getElementById('pinError')
+            .style.display = 'block';
+    }
+}
+async function loadSettings() {
+
+  const res =
+    await fetch('/api/settings');
+
+  const json =
+    await res.json();
+
+  settings =
+    json.settings || [];
+
+  renderSettings();
+}
+
+function requestSecurityAccess()
+{
+     openPinModal(null);
+}
+
+async function loadSecuritySettingsUI()
+{
+console.log("Load security settings");
+    const res =
+        await fetch(
+            `/api/security/settings?token=${securityToken}`);
+
+    const cfg =
+        await res.json();
+
+    document.getElementById('wifi_ssid').value =
+        cfg.wifi?.ssid || '';
+
+    document.getElementById('wifi_password').value =
+        cfg.wifi?.password || '';
+
+    document.getElementById('ota_pin').value =
+        cfg.security?.ota_pin || '';
+
+    document.getElementById('tg_chatid').value =
+        cfg.telegram?.chatid || '';
+
+    document.getElementById('tg_token').value =
+        cfg.telegram?.token || '';
+		
+	document.getElementById('go_token').value =
+        cfg.Google?.token || '';
+	document.getElementById('go_key').value =
+        cfg.Google?.key || '';
+		
+	document.getElementById('w_token').value =
+        cfg.weather?.token || '';
+		
+}
+async function saveSecuritySettingsUI()
+{
+    const payload =
+    {
+        wifi:
+        {
+            ssid:
+                document.getElementById('wifi_ssid').value,
+
+            password:
+                document.getElementById('wifi_password').value
+        },
+
+        security:
+        {
+            ota_pin:
+                document.getElementById('ota_pin').value
+        },
+
+        telegram:
+        {
+            chatid:
+                document.getElementById('tg_chatid').value,
+
+            token:
+                document.getElementById('tg_token').value
+        },
+		
+		Google:
+        {
+           
+            token:
+                document.getElementById('go_token').value,
+
+            key:
+                document.getElementById('go_key').value
+        },
+		weather:
+        {
+           
+            token:
+                document.getElementById('w_token').value
+        }
+    };
+
+    const res =
+        await fetch(
+            `/api/security/settings?token=${securityToken}`,
+            {
+                method:'POST',
+                headers:
+                {
+                    'Content-Type':'application/json'
+                },
+                body:JSON.stringify(payload)
+            });
+
+    document.getElementById('status').textContent =
+        res.ok
+            ? 'Security settings saved'
+            : 'Save error';
+}
+
+function renderSettings() {
+
+  const container =
+    document.getElementById('settingsContainer');
+
+  container.innerHTML = '';
+
+  settings.forEach(s => {
+
+    const field =
+      document.createElement('div');
+
+    field.className = 'field';
+
+    let inputHtml = '';
+
+    // ===== NUMBER =====
+    if (s.type === 'number') {
+
+      inputHtml = `
+        <input
+          type="number"
+          id="${s.id}"
+          value="${s.value}">
+      `;
+    }
+
+    // ===== BOOL =====
+    else if (s.type === 'bool') {
+
+      inputHtml = `
+        <select id="${s.id}">
+          <option value="true"
+            ${s.value ? 'selected' : ''}>
+            Увімкнено
+          </option>
+
+          <option value="false"
+            ${!s.value ? 'selected' : ''}>
+            Вимкнено
+          </option>
+        </select>
+      `;
+    }
+
+    // ===== TEXT =====
+    else {
+
+      inputHtml = `
+        <input
+          type="text"
+          id="${s.id}"
+          value="${s.value}">
+      `;
+    }
+
+    field.innerHTML = `
+      <label>${s.name}</label>
+      ${inputHtml}
+    `;
+
+    container.appendChild(field);
+  });
+}
+
+async function saveSettings() {
+
+  settings.forEach(s => {
+
+    const el =
+      document.getElementById(s.id);
+
+    if (!el) return;
+
+    if (s.type === 'number') {
+      s.value = Number(el.value);
+    }
+    else if (s.type === 'bool') {
+      s.value = (el.value === 'true');
+    }
+    else {
+      s.value = el.value;
+    }
+  });
+
+  const res = await fetch('/api/settings', {
+
+    method:'POST',
+
+    headers:{
+      'Content-Type':'application/json'
+    },
+
+    body: JSON.stringify({
+      settings
+    })
+  });
+
+  if (res.ok)
+    document.getElementById('status').textContent =
+      'Збережено';
+  else
+    document.getElementById('status').textContent =
+      'Помилка';
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+
+  const pinInput =
+    document.getElementById('pinInput');
+
+  const pinToggle =
+    document.getElementById('pinToggle');
+
+  pinToggle.addEventListener('click', () => {
+
+    pinInput.type =
+      pinInput.type === 'password'
+        ? 'text'
+        : 'password';
+
+    pinToggle.textContent =
+      pinInput.type === 'password'
+        ? '👁'
+        : '🙈';
+  });
+});
+
+loadSettings();
+loadControllers();
+</script>
+
+</body>
+</html>

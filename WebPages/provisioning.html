@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<script src="i18n.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Пристрої</title>
+<link rel="icon" type="image/png" sizes="32x32"
+      href="https://cdn-icons-png.flaticon.com/512/1946/1946488.png">
+<link rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<link rel="stylesheet" href="common.css">
+
+<style>
+
+/* provisioning card overrides — needs margin:10px */
+.card {
+  background: #fff;
+  margin: 10px;
+  padding: 15px;
+  border-radius: 12px;
+  box-shadow: 0 2px 6px rgba(0,0,0,.1);
+}
+
+.card.added        { border-left: 5px solid #4caf50; }
+.card.candidate    { border-left: 5px solid #ff9800; }
+.card.lmk-changed  { border-left: 5px solid #e53935; background: #fff5f5; }
+
+label {
+  display: block;
+  margin-top: 10px;
+  font-size: 13px;
+  color: #555;
+}
+
+.row { display: flex; gap: 10px; align-items: center; }
+
+/* progress bar color override — green for device signal */
+.bar {
+  height: 100%;
+  width: 0%;
+  background: #4caf50;
+}
+
+.btn {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border: none;
+  background: #009688;
+  color: #fff;
+  border-radius: 6px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: .9em;
+}
+
+.btn:hover    { opacity: .9; }
+.btn-danger   { background: #e53935; }
+.btn-stop     { background: #e53935; }
+.btn-add      { background: #009688; color: #fff; }
+
+.type-label {
+  padding: 6px;
+  background: #e3f2fd;
+  border-radius: 6px;
+  font-size: 13px;
+}
+#candidates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.card.candidate {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #222;
+  font-size: 12px;
+  line-height: 1.15;
+  border: 1px solid #e0e0e0;
+}
+
+.card.candidate:hover {
+  background: #f5f5f5;
+}
+
+.card .title {
+  font-weight: 600;
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+
+.card .addr {
+  font-size: 10px;
+  color: #666;
+  word-break: break-all;
+}
+
+.card .meta {
+  font-size: 10px;
+  color: #888;
+}
+.btn {
+  flex: 1;
+  font-size: 11px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+}
+
+.btn-add {
+  background: #009688;
+  color: white;
+}
+
+.btn-add:hover {
+  background: #009688;
+}
+
+.btn-danger {
+  background: #ff5252;
+  color: white;
+}
+
+.btn-danger:hover {
+  background: #e53935;
+}
+#devices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 8px;
+}
+
+.card.device {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #fafafa;
+  border: 1px solid #ddd;
+  font-size: 12px;
+  color: #222;
+}
+
+/* якість зв'язку на картці пристрою */
+.link { font-size: 12px; color: #666; margin-top: 4px; }
+.link .good { color: #2e7d32; font-weight: 600; }
+.link .mid  { color: #ef6c00; font-weight: 600; }
+.link .bad  { color: #e53935; font-weight: 600; }
+</style>
+</head>
+
+<body>
+
+<header>
+  <button class="header-back" onclick="history.back()">
+    <i class="fas fa-arrow-left"></i>
+  </button>
+  <i class="fas fa-sitemap"></i>
+  Пристрої
+  <span id="memBadge" class="mem-badge" onclick="alert(this.title)">Пам'ять…</span>
+</header>
+
+<div id="memBanner" class="mem-banner" style="display:none"></div>
+
+<div class="card">
+
+  <label for="addr">RS485 адреса (опціонально)</label>
+  <input id="addr" type="number" placeholder="Наприклад 1">
+
+  <label for="rssi">Фільтр рівня сигналу (RSSI)</label>
+  <input id="rssi" type="number" value="-100" placeholder="Наприклад -70">
+<div style="font-size:11px;color:#888;margin-top:4px;">
+  Чим вище RSSI (ближче до 0), тим сильніший сигнал
+</div>
+  <button class="btn" onclick="startProvision()">Старт провіжена</button>
+  <button class="btn btn-stop" onclick="stopProvision()">Стоп</button>
+  <div class="progress">
+    <div id="bar" class="bar"></div>
+  </div>
+
+  <div id="status" style="font-size:12px;color:#666"></div>
+
+</div>
+
+<h3 style="margin:10px">Кандидати</h3>
+<div id="candidates"></div>
+
+<h3 style="margin:10px">Додані пристрої</h3>
+<div id="devices"></div>
+
+<script src="memstatus.js"></script>
+<script>
+
+// ===== STATE =====
+let candidates = [];
+let devices = [];
+let linkStats = {};   // addr (верхній регістр) → якість зв'язку з /api/link/stats
+let deviceTypes = [];
+let prevLmkMap = {};   // id -> lmk
+let changedLmk = {};   // id -> true
+
+let statusTimer = null;
+
+async function checkStatus() {
+
+  const r = await fetch('/api/provision/status');
+  const s = await r.json();
+
+  
+  renderStatus(s);
+
+  if (!s.active) {
+    clearInterval(statusTimer);
+    statusTimer = null;
+  }
+}
+
+function startStatusPolling() {
+
+  if (statusTimer) return;
+
+  checkStatus(); // одразу
+  statusTimer = setInterval(checkStatus, 1000);
+}
+
+// ===== START PROVISION =====
+
+async function startProvision() {
+  loadMemStatus('memBadge', 'memBanner').then(renderCandidates);
+
+  const addr = document.getElementById('addr').value.trim();
+  const rssi = document.getElementById('rssi').value.trim() || "-100";
+
+  let url = '/api/provision/scan';
+
+  const params = [];
+
+  if (addr !== '') params.push('addr=' + addr);
+  else params.push('addr=0');
+  if(rssi !== '') params.push('rssi=' + rssi);
+  else params.push('rssi=0');
+  
+  url += '?' + params.join('&');
+
+  try {
+    const r = await fetch(url);
+    const j = await r.json();
+
+    if (j.provisioning) {
+      startStatusPolling();
+    }
+
+  } catch(e) {
+    console.error("Provision start error", e);
+  }
+}
+
+async function stopProvision() {
+
+  try {
+    await fetch('/api/provision/stop', { method: 'POST' });
+
+    if (statusTimer) {
+      clearInterval(statusTimer);
+      statusTimer = null;
+    }
+
+    renderStatus({
+      active: false,
+      remaining: 0,
+      progress: 0
+    });
+
+  } catch(e) {
+    console.error("Stop error", e);
+  }
+}
+
+// ===== LOAD =====
+
+// Запити — по черзі, не паралельно: кожен буферизує всю відповідь у heap
+// контролера, три одночасні під час провізії з'їдали пам'ять до ~6 КБ і разом
+// із TLS хмари клали контролер (WDT, BUG-20 у docs/KNOWN-BUGS.md).
+// Типи пристроїв не змінюються — читаємо один раз.
+let loadBusy = false;
+let loadAgain = false;   // попросили оновити, поки йшов попередній запит
+
+async function loadAll(withDevices = true) {
+
+  if (loadBusy) {
+    if (withDevices) loadAgain = true;
+    return;
+  }
+  loadBusy = true;
+
+  try {
+    const cand = await fetch('/api/provision/list').then(r=>r.json());
+    candidates = cand.candidates || [];
+
+    if (!deviceTypes.length) {
+      const types = await fetch('/api/device-types').then(r=>r.json());
+      deviceTypes = types.device_types || [];
+    }
+
+    if (withDevices) {
+      const devs = await fetch('/api/devices/list').then(r=>r.json());
+      applyDevices(devs);
+    }
+  } catch (e) {
+    console.error('Load error', e);
+  } finally {
+    loadBusy = false;
+  }
+
+  renderCandidates();
+  renderDevices();
+
+  if (loadAgain) {
+    loadAgain = false;
+    loadAll();
+  }
+}
+
+function applyDevices(devs) {
+
+  // ===== LMK CHANGE DETECTION =====
+  changedLmk = {};
+
+  (devs.devices || []).forEach(d => {
+
+    if (d.interface === 'ESP') {
+
+      const prev = prevLmkMap[d.id];
+
+      if (prev && d.lmk && prev !== d.lmk) {
+        changedLmk[d.id] = Date.now();
+        console.log("LMK changed for", d.id);
+      }
+
+      // оновлюємо кеш
+      prevLmkMap[d.id] = d.lmk;
+    }
+  });
+
+  devices = devs.devices || [];
+}
+
+// ===== STATUS =====
+function renderStatus(s) {
+
+  const bar = document.getElementById('bar');
+  const text = document.getElementById('status');
+
+  const startBtn = document.querySelector('.btn');
+  const stopBtn = document.querySelector('.btn-stop');
+
+  bar.style.width = (s.progress || 0) + "%";
+
+  text.innerHTML = s.active
+    ? `Активний (${s.remaining} мс)`
+    : "Завершено";
+
+  // 🔒 toggle кнопок
+  if (s.active) {
+    startBtn.disabled = true;
+    stopBtn.disabled = false;
+  } else {
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+  }
+
+  if (!s.active && statusTimer) {
+    clearInterval(statusTimer);
+    statusTimer = null;
+  }
+}
+
+// ===== ICON =====
+function icon(type) {
+  return {
+    ESP:'🛜',
+    DS:'🌡',
+    RS485:'⚡',
+	BLE:'ᚼᛒ',
+    REST:'🌐'
+  }[type] || '❓';
+}
+
+// ===== FORMAT ADDR =====
+function formatAddr(d) {
+
+  if (d.interface === 'ESP') {
+    return `ID:${d.nodeId} | ${d.addr}`;
+  }
+
+  if (d.interface === 'DS') {
+    return d.addr;
+  }
+
+  if (d.interface === 'BLE') {
+    return `BLE #${d.addr}`;
+  }
+
+  if (d.interface === 'REST') {
+    return `POST /api/data?addr=${d.addr}`;
+  }
+
+
+  return '';
+}
+
+// ===== CANDIDATES =====
+function renderCandidates() {
+
+  const el = document.getElementById('candidates');
+  el.innerHTML = '';
+
+  candidates.forEach(d => {
+
+    const name = d.name ||  '';
+    const addr = formatAddr(d);
+
+    // слоти кешу значень: тип пристрою займає по одному на параметр
+    const need = (deviceTypes.find(t => t.id == d.devicetype)?.params || []).length;
+    const freeSlots = memStatus ? memFreeSlots(memStatus) : Infinity;
+    const noSlots = need > freeSlots;
+    const addTitle = noSlots
+      ? `Немає вільних слотів: потрібно ${need}, вільно ${freeSlots}. Видаліть непотрібний пристрій`
+      : (need ? `Займе слотів: ${need}` : '');
+
+    const card = document.createElement('div');
+    card.className = 'card candidate';
+
+    card.innerHTML = `
+      <div class="title">
+        ${icon(d.interface)} ${name || d.interface}
+      </div>
+
+      <div class="addr">${addr}</div>
+
+      <div class="meta">
+        ${d.rssi ?? ''} dBm • seen ${d.seenCount || 1}
+      </div>
+
+      <div class="row">
+        <button class="btn btn-add" onclick="addDevice('${d.id}')"
+                ${noSlots ? 'disabled' : ''} title="${addTitle}">
+          Додати
+        </button>
+
+        <button class="btn btn-danger" onclick="deleteCandidate('${d.id}')">
+          Видалити
+        </button>
+      </div>
+    `;
+
+    el.appendChild(card);
+  });
+}
+
+// ===== DEVICES =====
+function renderDevices() {
+
+  const el = document.getElementById('devices');
+  el.innerHTML = '';
+
+  devices.forEach(d => {
+
+    const type = getType(d.id);
+    const lmkChanged = changedLmk[d.id] && (Date.now() - changedLmk[d.id] < 20000);
+	const isSystem = d.system === true;
+	
+    const card = document.createElement('div');
+    card.className = 'card added ' + (lmkChanged ? 'lmk-changed' : '');
+
+    card.innerHTML = `
+      <b>${icon(type)} ${type}</b>
+
+      <div style="font-size:12px;color:#666">
+        ${formatDeviceAddr(d)}
+      </div>
+
+      ${(d.interface === 'ESP' || d.interface === 'BLE') ? `
+        <div class="link" data-addr="${escAttr(String(d.addr || '').toUpperCase())}"
+             data-via="${d.viaId || 0}"></div>
+      ` : ''}
+
+      <label>Тип пристрою</label>
+      <div class="type-label">
+        ${getDeviceTypeName(d.devicetype)}
+      </div>
+
+      <label>Ім'я</label>
+      <input class="name" value="${d.name || ''}">
+
+      <label>Інтервал опитування</label>
+      <input class="poll" type="number" value="${d.pollInterval || 0}">
+
+      ${type === 'ESP' ? `
+        <label>Через ноду (viaId)</label>
+        <input class="via" type="number" value="${d.viaId || 0}">
+      ` : ''}
+
+      ${d.devicetype == 103 ? `
+        <label>Час відсутності, хв</label>
+        <input class="absent" type="number" min="0" value="${d.absentMin || 0}">
+        <div style="font-size:12px;color:#666">
+          Скільки хвилин мітку не чути, перш ніж вважати її відсутньою. 0 — одразу (~30–45 с)
+        </div>
+      ` : ''}
+
+      ${d.interface === 'REST' ? `
+        <label>Токен пристрою (X-Token)</label>
+        <input class="token" maxlength="32" autocomplete="off" value="${escAttr(d.token || '')}">
+        ${d.token ? `
+          <div style="font-size:12px;color:#666">
+            Пакети без цього токена відхиляються
+          </div>
+        ` : `
+          <div style="color:#e53935;font-size:12px;margin-top:6px">
+            ⚠️ Токен не задано — вразливо: будь-хто в локальній мережі може надсилати дані
+          </div>
+        `}
+        <button class="btn" style="width:100%"
+                onclick="location.href='rest.html?dev=' + encodeURIComponent('${d.id}')">
+          Параметри пакета
+        </button>
+      ` : ''}
+
+      ${lmkChanged ? `
+        <div style="color:#e53935;font-size:12px;margin-top:6px">
+          🔑 Ключ безпеки оновлено
+        </div>
+      ` : ''}
+
+      <div class="row">
+        <button class="btn" onclick="saveDevice('${d.id}', this)">Зберегти</button>
+		 ${!isSystem ? `
+    <button class="btn btn-danger" onclick="deleteDevice('${d.id}')">
+      Видалити
+    </button>
+  ` : ''}
+       
+      </div>
+    `;
+
+    el.appendChild(card);
+  });
+
+  renderLinkInfo();
+}
+
+// ===== ЯКІСТЬ ЗВ'ЯЗКУ =====
+// Дані — з ОЗП контролера (після рестарту накопичуються заново). Оновлюємо лише
+// рядки зв'язку, а не картки: повний перерендер стер би незбережені правки в полях.
+function fmtAgo(s) {
+  if (s < 60) return s + ' с тому';
+  if (s < 3600) return Math.round(s / 60) + ' хв тому';
+  return Math.round(s / 3600) + ' год тому';
+}
+
+function linkHtml(l, via) {
+  if (!l)
+    return "📶 Зв'язок: ще немає даних після рестарту контролера";
+
+  const parts = [];
+
+  if (l.rssi !== undefined) {
+    const cls = l.avg >= -67 ? 'good' : l.avg >= -80 ? 'mid' : 'bad';
+    parts.push(`<span class="${cls}">${l.rssi} дБм</span> (сер. ${l.avg}, мін. ${l.min})`);
+  } else if (via > 0) {
+    parts.push(`рівень — у ретранслятора (вузол ${via})`);
+  }
+
+  const ago = [l.seen, l.answered].filter(x => x !== null && x !== undefined);
+  if (ago.length) parts.push('чути ' + fmtAgo(Math.min(...ago)));
+
+  if (l.polls) parts.push(`без відповіді ${l.miss} з ${l.polls} опитувань`);
+
+  return '📶 ' + parts.join(' · ');
+}
+
+function renderLinkInfo() {
+  document.querySelectorAll('.link[data-addr]').forEach(el => {
+    el.innerHTML = linkHtml(linkStats[el.dataset.addr], parseInt(el.dataset.via || 0));
+  });
+}
+
+async function loadLinkStats() {
+  try {
+    const r = await fetch('/api/link/stats');
+    if (!r.ok) return;
+    const j = await r.json();
+    linkStats = {};
+    (j.links || []).forEach(l => { linkStats[l.addr] = l; });
+    renderLinkInfo();
+  } catch (e) {
+    // контролер зайнятий — наступна спроба за таймером
+  }
+}
+
+setInterval(loadLinkStats, 15000);
+
+function getDeviceTypeName(typeId) {
+  const t = deviceTypes.find(x => x.id == typeId);
+  return t ? t.type : 'Невідомо';
+}
+
+
+
+async function saveDevice(id, btn) {
+
+  const card = btn.closest('.card');
+
+  const payload = {
+    id,
+    name: card.querySelector('.name').value,
+     pollInterval: parseInt(card.querySelector('.poll').value || 0)
+  };
+
+  const via = card.querySelector('.via');
+  if (via) {
+    payload.viaId = parseInt(via.value || 0);
+  }
+
+  const absent = card.querySelector('.absent');
+  if (absent) {
+    payload.absentMin = Math.max(0, parseInt(absent.value || 0) || 0);
+  }
+
+  const token = card.querySelector('.token');
+  if (token) {
+    payload.token = token.value.trim();
+  }
+
+  const res = await fetch('/api/device/save', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload)
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(err.error || ('Помилка збереження: ' + res.status));
+  }
+
+  loadAll();
+}
+
+function escAttr(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+// ===== TYPE =====
+function getType(id) {
+  if (id.startsWith('esp')) return 'ESP';
+  if (id.startsWith('ds')) return 'DS';
+  if (id.startsWith('kws')) return 'RS485';
+  if (id.startsWith('ble')) return 'BLE';
+  if (id.startsWith('BMS')) return 'BLE';
+  if (id.startsWith('REST') || id.startsWith('rest')) return 'REST';
+  
+  return 'UNK';
+}
+
+// ===== FORMAT DEVICE =====
+function formatDeviceAddr(d) {
+
+  if (d.id.startsWith('esp')) {
+    return `ID:${d.nodeid} | ${d.addr}`;
+  }
+
+  if (d.id.startsWith('ds')) {
+    return d.addr;
+  }
+
+  if (d.id.startsWith('kws')) {
+    return `RS485 #${d.addr}`;
+  }
+
+  if (d.interface === 'REST') {
+    return `REST, addr ${d.addr}`;
+  }
+
+  return '';
+}
+
+// ===== ADD DEVICE =====
+async function addDevice(id) {
+
+  const res = await fetch('/api/provision/add', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ id })
+  });
+
+  if (!res.ok) {
+    // кандидата не видаляємо — додати можна буде після звільнення слотів
+    const err = await res.json().catch(() => ({}));
+    alert(err.error || ('Помилка додавання: ' + res.status));
+    await loadMemStatus('memBadge', 'memBanner');
+    renderCandidates();
+    return;
+  }
+
+  await loadMemStatus('memBadge', 'memBanner');
+
+  // 🔥 видаляємо кандидата
+  await fetch('/api/provision/delete', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ id })
+  });
+
+  loadAll();
+}
+async function deleteCandidate(id) {
+  await fetch('/api/provision/delete', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ id })
+  });
+
+  loadAll();
+}
+
+async function deleteDevice(id) {
+  await fetch('/api/devices/delete', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ id })
+  });
+
+  await loadMemStatus('memBadge', 'memBanner');
+  loadAll();
+}
+
+
+
+// ===== AUTO REFRESH =====
+// Поки provisioning активний: кандидати раз на 3 с, пристрої (зміна LMK) — раз на 12 с
+let refreshTick = 0;
+
+setInterval(() => {
+  if (statusTimer) {
+    loadAll(refreshTick++ % 4 === 0);
+  }
+}, 3000);
+
+// ===== INIT =====
+loadMemStatus('memBadge', 'memBanner').then(loadAll).then(loadLinkStats);
+
+</script>
+</body>
+</html>

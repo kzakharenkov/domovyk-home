@@ -1,0 +1,1475 @@
+<!DOCTYPE html>
+<html lang="uk" class="gas-app">
+<head>
+  <meta charset="UTF-8">
+  <title>Статус системи</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <base target="_top">
+  <link rel="stylesheet"
+        href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+  <link rel="icon" type="image/png" sizes="32x32"
+        href="https://cdn-icons-png.flaticon.com/512/1946/1946488.png">
+
+  <style>
+    <?!= include('common'); ?>
+
+    html {
+      font-size: 16px;
+      -webkit-text-size-adjust: 100%;
+      text-size-adjust: 100%;
+    }
+
+    body {
+      background: #f5f5f5;
+      width: 100%;
+      max-width: 100%;
+      overflow-x: hidden;
+    }
+
+    h1 {
+      margin: 12px;
+      font-size: 1.4em;
+      text-align: center;
+      color: inherit;
+    }
+
+    /* ===== STATUS BAR ===== */
+.status-bar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  padding: 6px 10px;
+  background: #ffffff;
+  border-bottom: 1px solid #ddd;
+  font-size: 1.2em;
+}
+
+/* sensor item */
+.status-sensor {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #009688;
+}
+
+.status-sensor.error {
+  color: #f44336;
+}
+
+.status-sensor.offline {
+  color: #9e9e9e;
+}
+
+.status-sensor.offline,
+.status-sensor.offline i,
+.status-sensor.offline span {
+    color: #999 !important;
+}
+
+    .status-icon {
+      color: #009688;
+      cursor: default;
+    }
+
+    .status-icon.error {
+      color: #f44336;
+    }
+	
+.weather-title {
+  color: #009688;
+  font-weight: 600;
+}
+
+.weather-panel {
+  background: #ffffff;
+  margin: 10px;
+  padding: 10px;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+}
+	
+.weather-panel h2 i {
+  color: #009688;
+  margin-right: 4px;
+}
+
+.weather-panel h2 span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: normal;
+  font-size: 0.9em;
+  color: #555;
+}
+
+
+/* hourly forecast */
+.weather-hours {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  scrollbar-width: thin;
+}
+
+/* scrollbar for webkit */
+.weather-hours::-webkit-scrollbar {
+  height: 6px;
+}
+.weather-hours::-webkit-scrollbar-thumb {
+  background: #ccc;
+  border-radius: 3px;
+}
+
+.weather-hour {
+  min-width: 46px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 0.75em;
+}
+
+
+
+.weather-hour img {
+  width: 28px;
+  height: 28px;
+}
+
+
+/* sensor values */
+.sensor-values {
+  display: flex;
+  gap: 20px;
+  font-size: 1.1em;
+}
+
+.sensor-values i {
+  color: #009688;
+  margin-right: 4px;
+}
+
+.control-section {
+  padding: 10px;
+}
+
+.control-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+
+
+.control-card {
+  background: #fff;
+  border-radius: 10px;
+  padding: 10px;
+  text-align: center;
+  box-shadow: 0 1px 4px rgba(0,0,0,.1);
+  cursor: pointer;
+  transition: transform .1s, box-shadow .1s;
+}
+
+.control-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 3px 8px rgba(0,0,0,.15);
+}
+
+.control-card i {
+  font-size: 1.8em;
+  color: #009688;
+}
+
+.control-card.active i {
+  color: #4caf50;
+}
+
+.control-card.off i {
+  color: #9e9e9e;
+}
+
+.control-label {
+  margin-top: 6px;
+  font-size: .9em;
+}
+
+.control-sub {
+  font-size: .8em;
+  color: #666;
+  margin-top: 4px;
+}
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,.4);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 200;
+}
+
+.modal-backdrop.show {
+  display: flex;
+}
+
+.modal {
+  position: relative; 
+  box-sizing: border-box;   
+  background: #fff;
+  border-radius: 10px;
+  padding: 16px;
+  width: 90%;
+  max-width: 320px;
+  text-align: center;
+}
+
+
+.modal h3 {
+  margin: 0 0 14px;
+  font-size: 1em;
+}
+
+.modal-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.modal-actions button {
+  flex: 1;
+  padding: 8px;
+  font-size: .9em;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+}
+
+.btn-no {
+  background: #e0e0e0;
+}
+
+.btn-no:focus {
+  outline: 2px solid #009688;
+}
+
+.btn-yes {
+  background: #009688;
+  color: #fff;
+}
+
+.btn-settings {
+  width: 100%;
+  padding: 8px;
+  font-size: .85em;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+  background: #009688;
+  color: #fff;               /* ← головна правка */
+  margin-bottom: 10px;
+}
+
+.btn-settings:hover {
+  background: #00796b;
+}
+
+.btn-settings:active {
+  background: #00695c;
+}
+
+
+.btn-settings i {
+  margin-right: 6px;
+}
+
+.apps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 10px;
+}
+
+
+
+.app-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 50;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  background: #ffffff;
+  border-top: 1px solid #ddd;
+  font-size: 0.8em;
+  flex-wrap: wrap;
+  
+}
+
+
+
+.footer-update-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 0.85em;
+  border: none;
+  border-radius: 6px;
+  background: #009688;
+  color: #fff;
+  cursor: pointer;
+}
+
+.footer-update-btn i {
+  font-size: 0.9em;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.tooltip {
+  position: fixed;
+  bottom: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0,0,0,0.85);
+  color: #fff;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 0.85em;
+  max-width: 90%;
+  text-align: center;
+  z-index: 1000;
+  pointer-events: none;
+}
+
+.tooltip.hidden {
+  display: none;
+}
+
+.modal-close {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+
+  background: none;
+  border: none;
+  font-size: 22px;
+  font-weight: bold;
+  cursor: pointer;
+
+  color: #667;
+}
+
+.modal-close:hover {
+  color: #000;
+}
+
+.app-card {
+  background: #fff;
+  border-radius: 10px;
+  padding: 10px;
+  box-shadow: 0 1px 4px rgba(0,0,0,.1);
+  border-left: 4px solid #009688;
+}
+
+.app-card.offline {
+  opacity: 0.6;
+  border-left-color: #9e9e9e;
+}
+
+.app-card.warn {
+  border-left-color: #ff9800;
+}
+
+.app-card.error {
+  border-left-color: #f44336;
+}
+
+.app-card-title {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  font-weight:600;
+  margin-bottom:8px;
+  color:#333;
+}
+
+.app-card-title i {
+  color:#009688;
+}
+
+.app-meta {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:6px;
+}
+
+.app-meta-item {
+  background:#f5f7fa;
+  border-radius:6px;
+  padding:6px;
+}
+
+.app-meta-name {
+  font-size:.75em;
+  color:#666;
+}
+
+.app-meta-value {
+  font-size:1em;
+  font-weight:600;
+}
+
+.ud-setting {
+  margin-bottom: 12px;
+  text-align: left;
+}
+
+.ud-setting label {
+  display:block;
+  margin-bottom:4px;
+  font-size:.9em;
+  font-weight:600;
+}
+
+.ud-setting input {
+  width:100%;
+  box-sizing:border-box;
+}
+#appsGrid .app-card {
+  height: fit-content;
+}
+.app-meta-item.clickable {
+  cursor:pointer;
+  transition:background .15s;
+  border-radius:8px;
+}
+
+.app-meta-item.clickable:hover {
+  background:#f3f4f6;
+}
+/* Базовий стиль для великих екранів */
+.apps-section {
+  margin: 12px;
+  width: auto;
+}
+
+.apps-section h2 {
+  margin-bottom: 8px;
+  color: #009688;
+  font-size: 1.1em;
+}
+
+/* Перетворюємо контейнер на Flexbox */
+html body #appsGrid.apps-grid {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 10px !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+/* НАЛАШТУВАННЯ КАРТОК:
+   160px — це мінімальна ширина однієї картки.
+   calc(50% - 5px) — це ідеальна ширина для 2 карток в ряд.
+   Браузер автоматично обере 50% на телефоні, бо екран вузький, 
+   і скине до 25% на комп'ютері, бо там екран широкий. */
+html body #appsGrid.apps-grid .app-card {
+  display: block !important;
+  flex: 1 1 calc(50% - 5px) !important;
+  box-sizing: border-box !important;
+  min-width: 150px !important; /* Не дає ставати 3 чи 4 карткам на мобільному */
+  max-width: 100% !important;
+}
+
+/* Спеціальне правило для великих екранів (моніторів комп'ютерів) */
+@media screen and (min-width: 1000px) {
+  html body #appsGrid.apps-grid .app-card {
+    flex: 1 1 calc(25% - 10px) !important; /* 4 картки в ряд на ПК */
+    max-width: calc(25% - 10px) !important;
+  }
+}
+
+
+
+.app-card.disabled {
+  opacity: 0.5;
+  border-left-color: #cfcfcf;
+  background: #f3f3f3;
+}
+
+.app-card.disabled .app-card-title i {
+  color: #b0b0b0;
+}
+
+.app-card.disabled .app-meta-item {
+  background: #ececec;
+}
+.controller-badge
+{
+    margin-top: 8px;
+
+    font-size: 11px;
+
+    color: #666;
+
+    text-align: right;
+}
+
+.footer-info {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+  color: #555;
+}
+
+.app-footer > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.footer-controller {
+  flex: 1 1 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.footer-controller select {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  font-size: 16px;
+}
+@media (max-width: 600px) {
+  .app-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+}
+
+/* кнопки футера на телефоні (клас ставить fixMobileScale) — під палець:
+   рівна ширина, не менше 44 px. rem — бо fixMobileScale масштабує шрифт
+   кореня під ширину макета */
+.gas-mobile .footer-update-btn {
+  flex: 1 1 0;
+  justify-content: center;
+  min-height: 2.75rem;
+  font-size: 1.25rem;
+}
+
+.gas-mobile .footer-update-btn i {
+  font-size: 1em;
+}
+
+
+  </style>
+  <script>
+    (function () {
+      var isGas = /script\.google\.com|googleusercontent\.com/i.test(location.hostname);
+      if (!isGas) return;
+
+      document.documentElement.classList.add('gas-app');
+
+      function fixMobileScale() {
+        var visualWidth = window.visualViewport
+          ? window.visualViewport.width
+          : window.innerWidth;
+        if (!visualWidth) return;
+
+        var screenWidth = window.screen && window.screen.width
+          ? window.screen.width
+          : visualWidth;
+        var layoutWidth = document.documentElement.clientWidth || visualWidth;
+
+        var meta = document.querySelector('meta[name="viewport"]');
+        if (!meta) {
+          meta = document.createElement('meta');
+          meta.name = 'viewport';
+          document.head.appendChild(meta);
+        }
+        meta.content = 'width=device-width, initial-scale=1, maximum-scale=1';
+
+        var mobileWidth = Math.min(visualWidth, screenWidth);
+
+        // ширина макета в iframe Apps Script буває більшою за екран, тож
+        // @media (max-width) на телефоні може не спрацювати — клас надійніший
+        document.documentElement.classList.toggle('gas-mobile', mobileWidth <= 768);
+
+        if (mobileWidth <= 768) {
+          var compensate = layoutWidth / mobileWidth;
+          if (!isFinite(compensate) || compensate < 1) compensate = 1;
+          if (compensate > 1.8) compensate = 1.8;
+
+          var px = 16 * compensate;
+          document.documentElement.style.fontSize = px + 'px';
+          if (document.body) {
+            document.body.style.fontSize = px + 'px';
+          }
+        } else {
+          document.documentElement.style.fontSize = '16px';
+          if (document.body) {
+            document.body.style.fontSize = '16px';
+          }
+        }
+      }
+
+      fixMobileScale();
+      document.addEventListener('DOMContentLoaded', fixMobileScale);
+      window.addEventListener('resize', fixMobileScale);
+      window.addEventListener('orientationchange', function () {
+        setTimeout(fixMobileScale, 100);
+      });
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', fixMobileScale);
+      }
+    })();
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns"></script>
+</head>
+
+<body>
+
+<h1 id="pageTitle">Поточний стан</h1>
+<div class="status-bar" id="statusBar"></div>
+<div id="tooltip" class="tooltip hidden"></div>	
+<!-- ===== WEATHER PANEL ===== -->
+<div class="weather-panel">
+  <h2 id="weatherTitle">Погода</h2>
+  <div class="weather-hours" id="weatherHours"></div>
+</div>
+<div class="info-panel" id="infoPanel"></div>
+<section class="apps-section">
+  <h2>Застосунки</h2>
+  <div class="apps-grid" id="appsGrid"></div>
+</section>
+
+<div class="modal-backdrop" id="appModal">
+
+  <div class="modal">
+
+    <button class="modal-close"
+            onclick="closeAppModal()">✕</button>
+
+    <h3 id="appModalTitle"></h3>
+
+    <div id="appModalUserDefined"></div>
+
+    <div style="height:14px"></div>
+
+    <div class="modal-actions">
+  <button class="btn-settings"
+          id="appModalSettings">
+
+    <i class="fas fa-gear"></i>
+    Налаштування
+
+  </button>
+</div>
+
+    <div style="height:12px"></div>
+
+    <div class="modal-actions"
+         id="appModalControls">
+
+      <button class="btn-yes"
+              id="appModalOn">
+        Вкл
+      </button>
+
+      <button class="btn-no"
+              id="appModalOff">
+        Відкл
+      </button>
+
+    </div>
+
+  </div>
+</div>
+<footer class="app-footer">
+
+  <div style="display:flex; gap:8px;">
+	<div class="footer-update-btn" onclick="goToSettings()" title="Налаштування">
+	<i class="fas fa-gear"></i>
+	<span></span>
+	</div>
+
+	<button class="footer-update-btn" onclick="goToScheduler()" title="Планувальник">
+	<i class="fas fa-clock"></i>
+	<!-- ===== Планувальник ===== -->
+	</button>
+
+	<button class="footer-update-btn" onclick="goToStore()" title="Магазин застосунків">
+	<i class="fas fa-store"></i>
+	<!-- ===== Магазин застосунків ===== -->
+	</button>
+
+	<button class="footer-update-btn" onclick="goToAssistant()" title="Помічник: доступ">
+	<i class="fas fa-comments"></i>
+	</button>
+
+  <div class="footer-controller">
+    <label for="controllerSelect">Оберіть контролер:</label>
+    <select id="controllerSelect">
+      <option value="">Завантаження списку...</option>
+    </select>
+  </div>
+	
+  </div>
+</footer>
+
+<script>
+let stastus_bar = [];
+let localTimeInfo = null;
+
+async function loadStatusFromGAS()
+{
+  return new Promise((resolve, reject) => {
+
+    google.script.run
+      .withSuccessHandler(resolve)
+      .withFailureHandler(reject)
+      .serverGetStatus();
+
+  });
+}
+
+
+
+
+
+
+
+function isMobile() {
+  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
+const tooltip = document.getElementById('tooltip');
+let tooltipTimer = null;
+
+function showTooltip(text) {
+  tooltip.textContent = text;
+  tooltip.classList.remove('hidden');
+
+  clearTimeout(tooltipTimer);
+  tooltipTimer = setTimeout(() => {
+    tooltip.classList.add('hidden');
+  }, 2500);
+}
+ 
+function renderStatusBar() {
+
+  const bar = document.getElementById('statusBar');
+  const appsGrid = document.getElementById('appsGrid');
+
+  bar.innerHTML = '';
+  appsGrid.innerHTML = '';
+
+  stastus_bar.forEach(item => {
+
+    // ===== CARD VIEW =====
+if (item.view === 'card') {
+
+const groupEnabled =!item.group ||item.group.enabled !== false;
+
+if (!groupEnabled) {
+  return;
+}
+
+  const card = document.createElement('div');
+
+  let cls = 'app-card';
+	if (item.enabled === false)
+  cls += ' disabled';
+  else if (item.online === false)
+    cls += ' offline';
+  else if (item.status === 'WARN')
+    cls += ' warn';
+  else if (item.status === 'ERROR')
+    cls += ' error';
+
+  card.className = cls;
+
+const metaHtml = (item.meta || []).map(m => {
+
+  const clickable = m.key !== undefined && m.key !== null;
+
+  return `
+    <div class="app-meta-item ${clickable ? 'clickable' : ''}"
+         ${clickable
+           ? `onclick="event.stopPropagation(); openChart(${m.key}, '${m.name}')"`
+           : ''}>
+
+      <div class="app-meta-name">${m.name}</div>
+
+      <div class="app-meta-value">
+        ${m.val} ${m.units || ''}
+      </div>
+
+    </div>
+  `;
+}).join('');
+
+  card.innerHTML = `
+    <div class="app-card-title">
+      <i class="fas ${item.icon || 'fa-table-cells'}"></i>
+      <span>${item.label || 'Application'}</span>
+	  
+    </div>
+
+    <div class="app-meta">
+      ${metaHtml}
+    </div>
+  `;
+
+  card.onclick = () => openAppModal(item);
+
+  appsGrid.appendChild(card);
+
+  return;
+}
+ 
+    // ===== STATUS BAR =====
+
+    const el = document.createElement('div');
+    el.classList.add('status-sensor');
+
+    const isWarn = item.status === 'WARN';
+    const isOffline = item.online === false;
+
+    if (isOffline) {
+      el.classList.add('offline');
+    } else if (isWarn) {
+      el.classList.add('error');
+    }
+
+    if (!isMobile()) {
+      el.title = item.label || '';
+    } else {
+      el.onclick = (e) => {
+        e.stopPropagation();
+        showTooltip(item.label || '');
+      };
+    }
+
+    const hasIcon =
+      item.icon &&
+      item.icon.trim() !== '' &&
+      item.icon.startsWith('fa-');
+
+    if (!hasIcon)
+      return;
+
+    const view = item.view || 'icon';
+	if (view === 'weather') return;
+    // ============================================
+    // VIEW: ALERT
+    // показуємо лише при WARN
+    // ============================================
+
+    if (view === 'alert') {
+
+      if (!isWarn)
+        return;
+
+      el.innerHTML = `
+        <i class="fas ${item.icon}"></i>
+      `;
+
+      bar.appendChild(el);
+      return;
+    }
+
+    // ============================================
+    // VIEW: VALUE
+    // іконка + value
+    // ============================================
+
+    if (view === 'value') {
+
+      el.innerHTML = `
+        <i class="fas ${item.icon}"></i>
+        <span>
+          ${item.value ?? '-'}
+          ${item.unit || ''}
+        </span>
+      `;
+
+      bar.appendChild(el);
+      return;
+    }
+
+    // ============================================
+    // VIEW: ICON
+    // лише іконка
+    // ============================================
+
+    el.innerHTML = `
+      <i class="fas ${item.icon}"></i>
+    `;
+
+    bar.appendChild(el);
+  });
+}
+function openChart(key, label)
+{
+  const params = new URLSearchParams();
+
+  params.set("page", "chart");
+  params.set("key", key);
+  params.set("label", label);
+  params.set("date", "today");
+
+  navigateTop(APP_URL + "?" + params.toString());
+}
+
+
+/* ----- page title with date/time ----- */
+function updateTitle() {
+  if (!localTimeInfo || !localTimeInfo.iso) return;
+
+  document.getElementById('pageTitle').textContent =
+    `Поточний стан на ${localTimeInfo.iso}`;
+}
+
+let WEATHER_API_KEY = "";
+let LAT = 0;
+let LON = 0;
+
+async function loadWeather() {
+  try {
+    const url = 'https://api.weatherapi.com/v1/forecast.json' +
+            '?key=' + WEATHER_API_KEY +
+            '&q=' + LAT + ',' + LON +
+            '&days=2' +
+            '&aqi=no&alerts=no';
+
+    const res = await fetch(url);
+    const data = await res.json();
+
+    const now = new Date();
+    const allHours = [
+      ...data.forecast.forecastday[0].hour,
+      ...data.forecast.forecastday[1].hour
+    ];
+
+    // 24 години від поточної
+    const next24h = allHours
+      .filter(h => new Date(h.time) >= now)
+      .slice(0, 24);
+
+    const container = document.getElementById('weatherHours');
+    container.innerHTML = '';
+
+    next24h.forEach(h => {
+      const hour = document.createElement('div');
+      hour.className = 'weather-hour';
+
+      const time = h.time.split(' ')[1];
+
+      hour.title = `${time} — ${h.temp_c}°C`;
+
+      hour.innerHTML = `
+        <div>${time}</div>
+        <img src="https:${h.condition.icon}" alt="">
+        <div>${Math.round(h.temp_c)}°</div>
+      `;
+
+      container.appendChild(hour);
+    });
+
+  } catch (e) {
+    console.error('Weather load error', e);
+  }
+}
+
+function updateOutdoorSensor() {
+
+  const title = document.getElementById('weatherTitle');
+  if (!title) return;
+
+  let weatherItems = '';
+
+  stastus_bar
+    .filter(item => item.view === 'weather')
+    .forEach(item => {
+
+      const cls =
+        item.online === false
+          ? 'offline'
+          : item.status === 'WARN'
+            ? 'error'
+            : '';
+
+	
+      weatherItems += `
+        <span class="status-sensor ${cls}"
+              title="${item.label || ''}" onclick="openWeatherChart(${item.key}, '${(item.label || '').replace(/'/g, "\\'")}')">
+          <i class="fas ${item.icon || 'fa-circle'}"></i>
+          <span>
+            ${Number(item.value).toFixed(1) ?? '--'}
+            ${item.unit || ''}
+          </span>
+        </span>
+      `;
+    });
+
+  let modeIcon = '';
+  let modeTitle = '';
+
+  if (localTimeInfo && typeof localTimeInfo.night === 'boolean') {
+    if (localTimeInfo.night) {
+      modeIcon = 'fa-moon';
+      modeTitle = 'Нічний режим';
+    } else {
+      modeIcon = 'fa-sun';
+      modeTitle = 'Денний режим';
+    }
+  }
+
+  title.innerHTML = `
+    <span class="weather-title">Погода</span>
+
+    ${weatherItems}
+
+    ${modeIcon ? `
+    <span title="${modeTitle}">
+      <i class="fas ${modeIcon}"></i>
+    </span>` : ''}
+  `;
+}
+
+function openWeatherChart(key, label)
+{
+    const url = new URL('chart.html', window.location.href);
+
+    url.searchParams.set('key', key);
+    url.searchParams.set('label', label);
+    url.searchParams.set('date', 'today');
+
+    navigateTop(url.toString());
+}
+
+
+
+let pendingApp = null;
+
+
+
+function openAppModal(app) {
+
+  pendingApp = app;
+
+  document.getElementById('appModalTitle')
+    .textContent = app.label || 'Application';
+
+  const container =
+    document.getElementById('appModalUserDefined');
+
+  container.innerHTML = '';
+
+  // ===== USER_DEFINED =====
+  (app.user_defined || []).forEach(setting => {
+
+    const row = document.createElement('div');
+
+    row.className = 'ud-setting';
+
+    row.innerHTML = `
+      <label>
+        ${setting.label || setting.name}
+      </label>
+
+      <input
+        type="number"
+        step="any"
+        data-setting="${setting.name}"
+        value="${setting.value ?? ''}"
+      >
+    `;
+
+    container.appendChild(row);
+  });
+
+  // ===== CONTROLS =====
+  const controls =
+    document.getElementById('appModalControls');
+
+  controls.style.display =
+    app.control ? 'flex' : 'none';
+
+  document
+    .getElementById('appModal')
+    .classList.add('show');
+}
+
+function closeAppModal() {
+
+  document
+    .getElementById('appModal')
+    .classList.remove('show');
+
+  pendingApp = null;
+}
+
+document.getElementById('appModalSettings').onclick =
+() => {
+
+  if (!pendingApp)
+    return;
+
+  // Хмарні картки (публіковані з магазину застосунків) несуть
+  // appId/instanceId — ведемо прямо в редагування цього інстансу.
+  // Локальні картки з пристрою такого не мають — для них лишається
+  // старий шлях (не займаємось ним тут, поза межами цього фіксу).
+  if (pendingApp.appId && pendingApp.instanceId) {
+
+    const controllerId =
+      pendingApp.realControllerId || pendingApp.controllerId;
+
+    navigateTop(
+      APP_URL + '?page=store' +
+      '&controllerId=' + encodeURIComponent(controllerId) +
+      '&openApp=' + encodeURIComponent(pendingApp.appId) +
+      '&openInstance=' + encodeURIComponent(pendingApp.instanceId)
+    );
+
+    return;
+  }
+
+  window.location.href =
+    `/application.html?app=${encodeURIComponent(pendingApp.id)}`;
+};
+
+
+document.getElementById('appModalOn').onclick =
+async () => {
+
+  if (!pendingApp)  return;
+
+  // ===== SETTINGS =====
+  const settingsPayload = {
+    id: pendingApp.id
+  };
+
+  document
+    .querySelectorAll('#appModal [data-setting]')
+    .forEach(inp => {
+
+      const key = inp.dataset.setting;
+
+      let val = inp.value;
+
+      if (!isNaN(val))
+        val = parseFloat(val);
+
+      settingsPayload[key] = val;
+    });
+
+  try {
+
+    // ===== CONTROL =====
+    if (!pendingApp.control) return;
+
+    
+    
+  await  new Promise((resolve, reject) => {
+    settingsPayload.state=1; 
+    google.script.run
+      .withSuccessHandler(result => {
+       resolve(result);
+        
+      })
+      .withFailureHandler(err => {
+        
+        reject(err);
+        
+      })
+      
+      .serverqueueControl(pendingApp.realControllerId || pendingApp.controllerId, pendingApp.control, settingsPayload);
+
+
+  });
+
+   showTooltip('Команда включення відправлена в чергу');
+
+    closeAppModal();
+
+    loadStatusBar();
+
+  } catch(e) {
+
+    console.error(e);
+
+    showTooltip('Помилка відправлення команди');
+  }
+};
+
+document.getElementById('appModalOff').onclick =
+async () => {
+
+  if (!pendingApp?.control)  return;
+   const settingsPayload = {
+    id: pendingApp.id
+  };
+
+  try {
+
+   await  new Promise((resolve, reject) => {
+    settingsPayload.state=0; 
+    google.script.run
+      .withSuccessHandler(result => {
+       resolve(result);
+        
+      })
+      .withFailureHandler(err => {
+        
+        reject(err);
+        
+      })
+      
+      .serverqueueControl(pendingApp.realControllerId || pendingApp.controllerId, pendingApp.control, settingsPayload);
+
+
+  });
+
+    showTooltip('Команда відключення відправлена в чергу');
+
+  } catch(e) {
+
+    console.error(e);
+
+    showTooltip('Помилка відправлення команди');
+  }
+
+  closeAppModal();
+};
+
+document.getElementById('appModal')
+  .addEventListener('click', e => {
+
+    if (e.target.id === 'appModal')
+      closeAppModal();
+  });
+
+const APP_URL = <?!= JSON.stringify(APP_URL) ?>;
+
+// Apps Script рендерить сторінку у вкладеному iframe
+// (userCodeAppPanel) — window.location.href навігує лише цей
+// iframe і зовні виглядає так, ніби клік нічого не робить.
+// top.location.href навігує весь браузерний таб.
+function navigateTop(url) {
+  try {
+    top.location.href = url;
+  } catch (e) {
+    window.location.href = url;
+  }
+}
+
+function goToScheduler() {
+ const controllerId =
+    document.getElementById(
+      'controllerSelect'
+    ).value;
+
+  if (!controllerId)
+  {
+    showTooltip('Оберіть контролер');
+    return;
+  }
+
+  navigateTop(
+    APP_URL + '?page=scheduler' +
+    '&controllerId=' +
+    encodeURIComponent(
+      controllerId
+    )
+  );
+}
+
+function goToSettings()
+{
+  const controllerId =
+    document.getElementById(
+      'controllerSelect'
+    ).value;
+
+  if (!controllerId)
+  {
+    showTooltip('Оберіть контролер');
+    return;
+  }
+
+  navigateTop(
+    APP_URL +
+    '?page=settings' +
+    '&controllerId=' +
+    encodeURIComponent(
+      controllerId
+    )
+  );
+}
+
+function goToAssistant()
+{
+  navigateTop(APP_URL + '?page=assistant');
+}
+
+function goToStore()
+{
+  const controllerId =
+    document.getElementById(
+      'controllerSelect'
+    ).value;
+
+  if (!controllerId)
+  {
+    showTooltip('Оберіть контролер');
+    return;
+  }
+
+  navigateTop(
+    APP_URL +
+    '?page=store' +
+    '&controllerId=' +
+    encodeURIComponent(
+      controllerId
+    )
+  );
+}
+
+
+async function loadStatusBar()
+{
+  try
+  {
+    const controllers =
+      await loadStatusFromGAS();
+
+    localTimeInfo = null;
+
+    stastus_bar = [];
+
+    controllers.forEach(controller => {
+           if (
+        !localTimeInfo &&
+        controller.localtime
+      )
+      {
+        localTimeInfo =
+          controller.localtime;
+      }
+
+
+      (controller.status || []).forEach(item => {
+
+        item.controllerId =
+          controller.controllerId;
+
+        item.fwVersion =
+          controller.fwVersion;
+
+        stastus_bar.push(item);
+      });
+
+    });
+
+    renderStatusBar();
+    updateTitle();
+    updateOutdoorSensor();
+  }
+  catch(e)
+  {
+    console.error(e);
+  }
+}
+
+async function GetWeatherConfig()
+{
+  return new Promise((resolve, reject) => {
+
+    google.script.run
+      .withSuccessHandler(resolve)
+      .withFailureHandler(reject)
+      .serverGetWeatherConfig();
+
+  });
+}
+// Функція для завантаження контролерів з сервера та заповнення списку <select>
+function loadControllers() {
+  google.script.run
+    .withSuccessHandler(controllers => {
+      const select = document.getElementById('controllerSelect');
+      select.innerHTML = ''; // Очищаємо початковий текст
+
+      if (controllers.length === 0) {
+        select.innerHTML = '<option value="">Немає доступних контролерів</option>';
+        return;
+      }
+
+      controllers.forEach(c => {
+        const option = document.createElement('option');
+        option.value = c.id;
+        option.textContent = `${c.name} (v${c.fwVersion})`;
+        select.appendChild(option);
+      });
+    })
+    .withFailureHandler(err => {
+      console.error("Помилка завантаження контролерів:", err);
+      document.getElementById('controllerSelect').innerHTML = '<option value="">Помилка завантаження</option>';
+    })
+    .serverGetControllers(); 
+   
+}
+
+// Викликаємо завантаження списку відразу після завантаження сторінки
+document.addEventListener('DOMContentLoaded', loadControllers);
+
+async function init()
+{  
+const cfg =  await GetWeatherConfig();
+
+if (cfg.error)
+{
+  console.error(cfg.error);
+  return;
+}
+
+LAT =  cfg.lat;
+
+LON =  cfg.lon;
+
+WEATHER_API_KEY = cfg.weatherToken;
+
+  await loadWeather();
+
+  await loadStatusBar();
+
+  setInterval(
+    loadStatusBar,
+    10000
+  );
+}
+
+
+
+init();
+
+</script>
+
+</body>
+</html>

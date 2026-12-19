@@ -1,0 +1,923 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<script src="i18n.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Планувальник</title>
+
+<link rel="stylesheet" href="fa.css">
+<link rel="stylesheet" href="common.css"/>
+
+<style>
+.toolbar {
+  display: flex;
+  justify-content: flex-start;
+  margin-bottom: 12px;
+}
+
+/* modal-actions override — sticky bottom with divider */
+.modal-actions {
+  position: sticky;
+  bottom: 0;
+  background: #fff;
+  padding-top: 10px;
+  border-top: 1px solid #eee;
+}
+
+.days-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.day-btn {
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid #ccc;
+  text-align: center;
+  cursor: pointer;
+  background: #fff;
+  font-family: inherit;
+  font-size: .9em;
+}
+
+.day-btn.active {
+  background: #009688;
+  color: #fff;
+  border-color: #009688;
+}
+
+.duration-row {
+  display: flex;
+  gap: 8px;
+}
+
+.duration-row > div { flex: 1; }
+
+.schedule-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.schedule-card {
+  background: #fff;
+  border-radius: 10px;
+  padding: 10px 12px;
+  border-left: 4px solid #009688;
+  box-shadow: 0 1px 3px rgba(0,0,0,.08);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: .9em;
+  width: 280px;
+  flex: 0 0 280px;
+}
+
+.schedule-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.schedule-title {
+  font-weight: 600;
+  flex: 1;
+}
+
+.schedule-row {
+  font-size: .88em;
+  color: #555;
+}
+
+.schedule-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.schedule-actions button {
+  padding: 4px 8px;
+  font-size: .8em;
+}
+
+.schedule-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  gap: 4px;
+  font-size: .8em;
+  color: #555;
+}
+
+.schedule-src {
+  color: #00796b;
+}
+
+.schedule-offline {
+  border-left-color: #e0a800;
+}
+
+.schedule-error {
+  background: #fdecea;
+  color: #b71c1c;
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+}
+
+@media (max-height: 700px) {
+  .modal { max-height: 95vh; }
+}
+
+.field-hint {
+  font-size: 12px;
+  color: #6d4c41;
+  background: #fff3e0;
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-top: 6px;
+}
+</style>
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="app.webmanifest">
+  <meta name="theme-color" content="#24594A">
+</head>
+<body>
+
+<header>
+  <button class="header-back" onclick="history.back()">
+    <i class="fas fa-arrow-left"></i>
+  </button>
+  <i class="fas fa-calendar-days"></i>
+  Планувальник
+</header>
+
+<div class="container">
+
+  <div class="toolbar">
+    <button class="btn btn-primary" onclick="openEditor()">
+      <i class="fas fa-plus"></i>
+      Додати подію
+    </button>
+  </div>
+
+  <div id="scheduleError" class="schedule-error" style="display:none"></div>
+
+  <div id="scheduleList" class="schedule-list"></div>
+
+</div>
+
+<div id="editorModal" class="modal-backdrop">
+  <div class="modal">
+
+    <h3 id="editorTitle">Нова подія</h3>
+
+    <div class="field">
+      <label>Назва події</label>
+      <input id="eventName" type="text" placeholder="Наприклад: Полив городу">
+    </div>
+	
+	<div class="field">
+  <label style="display:flex;align-items:center;gap:8px;">
+    <input id="eventEnabled" type="checkbox" checked>
+    Подія активна
+  </label>
+</div>
+
+    <div id="controllerField" class="field" style="display:none">
+      <label>Контролер</label>
+      <select id="eventController" onchange="onControllerChange()"></select>
+    </div>
+
+    <div class="field">
+      <label>Що робить</label>
+      <select id="eventKind" onchange="updateKind()">
+        <option value="relay">Перемикач (контрол)</option>
+        <option value="thermo">Термостат: задана температура</option>
+      </select>
+      <div id="kindHint" class="field-hint" style="display:none">На цьому контролері немає термостатів — лише перемикачі.</div>
+    </div>
+
+    <div id="thermoFields" style="display:none">
+      <div class="field">
+        <label>Кімната (термостат)</label>
+        <select id="eventRoom"></select>
+      </div>
+      <div class="field">
+        <label>Температура, °C</label>
+        <input id="eventTemp" type="number" min="5" max="30" step="0.5" value="21">
+        <div class="field-hint">На цей час замість заданої вдень / вночі. 5 °C — не гріти. Морозна надбавка компенсації додається. Після кінця — знову день / ніч.</div>
+      </div>
+    </div>
+
+    <div id="relayFields">
+    <div class="field">
+      <label>Контрол</label>
+      <select id="eventControl"></select>
+    </div>
+
+    <div class="field">
+      <label>Дія при старті</label>
+      <select id="eventStartAction">
+        <option value="1">Включити</option>
+        <option value="0">Виключити</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label>Дія при завершенні</label>
+      <select id="eventEndAction">
+        <option value="0">Виключити</option>
+        <option value="1">Включити</option>
+      </select>
+    </div>
+    </div>
+
+    <div class="field">
+      <label>Час початку</label>
+      <input id="startTime" type="time">
+    </div>
+
+    <div class="field">
+      <label>Режим завершення</label>
+      <select id="timeMode" onchange="updateTimeMode()">
+        <option value="end">Час завершення</option>
+        <option value="duration">Тривалість</option>
+      </select>
+    </div>
+
+    <div id="endTimeBlock" class="field">
+      <label>Час завершення</label>
+      <input id="endTime" type="time">
+    </div>
+
+    <div id="durationBlock" class="field" style="display:none">
+      <label>Тривалість</label>
+
+      <div class="duration-row">
+        <div>
+          <input id="durationHours" type="number" min="0" placeholder="Год">
+        </div>
+
+        <div>
+          <input id="durationMinutes" type="number" min="0" max="59" placeholder="Хв">
+        </div>
+      </div>
+    </div>
+
+    <div class="field">
+      <label>Періодичність</label>
+
+      <select id="repeatMode" onchange="updateRepeatMode()">
+        <option value="daily">Кожен день</option>
+        <option value="custom">Вибрані дні</option>
+      </select>
+    </div>
+
+    <div id="daysBlock" class="field" style="display:none">
+      <label>Дні тижня</label>
+
+      <div class="days-grid">
+        <div class="day-btn" data-day="1">Пн</div>
+        <div class="day-btn" data-day="2">Вт</div>
+        <div class="day-btn" data-day="3">Ср</div>
+        <div class="day-btn" data-day="4">Чт</div>
+        <div class="day-btn" data-day="5">Пт</div>
+        <div class="day-btn" data-day="6">Сб</div>
+        <div class="day-btn" data-day="0">Нд</div>
+      </div>
+    </div>
+
+    <div id="editorError" style="display:none;color:#c62828;font-weight:600;margin:4px 0 8px"></div>
+
+    <div class="modal-actions">
+      <button class="btn btn-secondary" onclick="closeEditor()">
+        Скасувати
+      </button>
+
+      <button class="btn btn-primary" onclick="saveEvent()">
+        Зберегти
+      </button>
+    </div>
+
+  </div>
+</div>
+
+
+<div id="confirmDeleteModal" class="modal-backdrop">
+  <div class="modal" style="max-width:320px;">
+
+    <h3>
+      <i class="fas fa-trash"></i>
+      Видалення
+    </h3>
+
+    <div style="margin-bottom:16px;">
+      Видалити подію?
+    </div>
+
+    <div class="modal-actions">
+      <button
+        class="btn btn-secondary"
+        onclick="closeDeleteModal()">
+
+        Скасувати
+      </button>
+
+      <button
+        class="btn btn-danger"
+        onclick="confirmDeleteEvent()">
+
+        Видалити
+      </button>
+    </div>
+
+  </div>
+</div>
+
+<script>
+
+// Розклади всіх контролерів зі списку (/api/controllers): кожна подія зберігається й виконується на своєму
+// контролері — там, де фізично підключено її пристрій. Нова подія — на вибраному в полі «Контролер», список
+// керувань — лише цього контролера. Контролер наявної події не змінюється (перенесення — видалити й створити).
+// Збереження: прочитати свіжий розклад контролера, змінити одну подію за id, записати (дві сторінки разом
+// не затирають одна одну). Інші контролери віддають розклад сторінці лише з адреси зі свого /controllers.json (CORS).
+
+const NET_TIMEOUT_MS = 6000;
+
+let sources = [];          // {name, base, self, ok, controls:[], events:[]}
+let editSrc = -1;          // джерело події, що редагується
+let editId = null;         // id події, що редагується (null — нова)
+let editOrig = null;       // подія без id (старий формат) — шукаємо за вмістом
+let pendingDelete = null;  // {si, id, orig}
+
+function fetchT(url, opts = {}) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), NET_TIMEOUT_MS);
+  return fetch(url, { ...opts, signal: ctl.signal }).finally(() => clearTimeout(timer));
+}
+
+async function getJson(url) {
+  const res = await fetchT(url);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json();
+}
+
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function loadAll() {
+
+  let selfIp = location.hostname;
+  try { selfIp = (await getJson('/api/info')).ip || selfIp; } catch (e) {}
+
+  let list = [];
+  try { list = (await getJson('/api/controllers')).controllers || []; } catch (e) {}
+
+  const h = location.hostname.toLowerCase();
+  const others = list.filter(c => c.ip &&
+    c.ip !== selfIp && c.ip !== h &&
+    !(c.host && (c.host + '.local').toLowerCase() === h));
+
+  sources = [{ name: '', base: '', self: true, ok: false, controls: [], thermos: [], events: [] }]
+    .concat(others.map(c => ({ name: c.name || c.ip, base: `http://${c.ip}`, self: false,
+                               ok: false, controls: [], thermos: [], events: [] })));
+
+  await Promise.all(sources.map(async src => {
+    try {
+      const [ctrl, sched] = await Promise.all([
+        getJson(src.base + '/api/controls/list'),
+        getJson(src.base + '/api/scheduler/list')
+      ]);
+      src.controls = ctrl.controls || [];
+      src.events = sched.events || [];
+      src.ok = true;
+      // термостати, що приймають задану з розкладу: base у статусі — прошивка S3 з 2.0.1
+      try {
+        const st = await getJson(src.base + '/api/apps/status');
+        src.thermos = (st.status || []).filter(a => a.base !== undefined).map(a => ({ id: a.id, label: a.label || a.id }));
+      } catch (e) {
+        src.thermos = [];
+      }
+    } catch (e) {
+      src.ok = false;
+    }
+  }));
+
+  fillControllerSelect();
+  renderSchedules();
+}
+
+function srcLabelHtml(src) {
+  return src.self
+    ? '<span>Цей контролер</span>'
+    : `<span data-i18n-skip>${escapeHtml(src.name)}</span>`;
+}
+
+function showError(text) {
+  const el = document.getElementById('scheduleError');
+  el.textContent = text;
+  el.style.display = text ? 'block' : 'none';
+}
+
+function renderSchedules() {
+
+  const list = document.getElementById('scheduleList');
+  list.innerHTML = '';
+
+  const multi = sources.length > 1;
+
+  const items = [];
+  sources.forEach((src, si) => src.events.forEach(ev => items.push({ si, ev })));
+  items.sort((a, b) => String(a.ev.startTime || '').localeCompare(String(b.ev.startTime || '')));
+
+  items.forEach(({ si, ev }) => {
+
+    const src = sources[si];
+    const card = document.createElement('div');
+    card.className = 'schedule-card';
+
+    const daysText =
+      ev.repeat === 'daily'
+      ? 'Кожен день'
+      : formatDays(ev.days || []);
+
+    const endText =
+      ev.timeMode === 'duration'
+      ? `${ev.durationMinutes} хв`
+      : ev.endTime;
+
+    const enabledBadge = ev.enabled !== false
+      ? '<span style="color:#2e7d32"><i class="fas fa-check-circle"></i> Активна</span>'
+      : '<span style="color:#999"><i class="fas fa-pause-circle"></i> Вимкнена</span>';
+
+    card.innerHTML = `
+      <div class="schedule-row">
+        ${enabledBadge}
+      </div>
+
+      <div class="schedule-header">
+
+        <div class="schedule-title" data-i18n-skip>
+          ${escapeHtml(ev.name)}
+        </div>
+
+        <label class="switch">
+          <input type="checkbox" ${ev.enabled !== false ? 'checked' : ''}>
+          <span class="slider"></span>
+        </label>
+
+      </div>
+
+      <div class="schedule-row">
+        <i class="fas fa-clock"></i>
+        ${escapeHtml(ev.startTime)} → ${escapeHtml(endText)}
+      </div>
+
+      <div class="schedule-row">
+        <i class="fas fa-repeat"></i>
+        ${daysText}
+      </div>
+
+      ${ev.kind === 'thermo' ? `<div class="schedule-row">
+        <i class="fas fa-temperature-half" style="color:#e65100"></i>
+        <span data-i18n-skip>${escapeHtml(ev.appLabel || ev.app)}</span> →
+        ${Number(ev.temp) <= 5 ? 'не гріти' : escapeHtml(String(ev.temp).replace('.', ',')) + ' °C'}
+      </div>` : `<div class="schedule-row" data-i18n-skip>
+        <i class="fas fa-power-off"></i>
+        ${escapeHtml(ev.controlLabel)}
+      </div>`}
+
+      ${multi ? `<div class="schedule-row schedule-src">
+        <i class="fas fa-server"></i>
+        ${srcLabelHtml(src)}
+      </div>` : ''}
+
+      <div class="schedule-actions">
+
+        <button class="btn btn-primary">
+          <i class="fas fa-pen"></i>
+        </button>
+
+        <button class="btn btn-danger">
+          <i class="fas fa-trash"></i>
+        </button>
+
+      </div>
+    `;
+
+    card.querySelector('.switch input').onchange = e => toggleEventEnabled(si, ev, e.target.checked);
+    card.querySelector('.btn-primary').onclick = () => editEvent(si, ev);
+    card.querySelector('.btn-danger').onclick = () => deleteEvent(si, ev);
+
+    // ===== DISABLED STYLE =====
+    if (ev.enabled === false) {
+      card.style.opacity = '0.55';
+      card.style.filter = 'grayscale(0.15)';
+    }
+
+    list.appendChild(card);
+  });
+
+  // недоступні контролери — рядком, без подій
+  sources.forEach(src => {
+    if (src.ok) return;
+    const card = document.createElement('div');
+    card.className = 'schedule-card schedule-offline';
+    card.innerHTML = `
+      <div class="schedule-row">
+        <i class="fas fa-triangle-exclamation"></i>
+        <span>Контролер недоступний</span>
+      </div>
+      <div class="schedule-row">
+        <i class="fas fa-server"></i>
+        ${srcLabelHtml(src)}
+      </div>`;
+    list.appendChild(card);
+  });
+}
+
+function fillControllerSelect() {
+
+  const select = document.getElementById('eventController');
+  select.innerHTML = '';
+
+  sources.forEach((src, si) => {
+    if (!src.ok) return;
+    const option = document.createElement('option');
+    option.value = si;
+    option.textContent = src.self ? 'Цей контролер' : src.name;
+    if (!src.self) option.setAttribute('data-i18n-skip', '');
+    select.appendChild(option);
+  });
+
+  // поле видно, лише коли є з чого вибирати
+  document.getElementById('controllerField').style.display =
+    sources.filter(s => s.ok).length > 1 ? 'block' : 'none';
+}
+
+function fillControls(si) {
+
+  const select = document.getElementById('eventControl');
+  select.innerHTML = '';
+
+  (sources[si]?.controls || []).forEach(ctrl => {
+    const option = document.createElement('option');
+    option.value = ctrl.key;
+    option.textContent = ctrl.label;
+    select.appendChild(option);
+  });
+}
+
+function onControllerChange() {
+  const si = Number(document.getElementById('eventController').value);
+  editSrc = si;   // нова подія — на вибраний контролер (раніше лишалась на першому)
+  fillControls(si);
+  fillKinds(si);
+}
+
+// «Термостат: задана температура» — лише на контролері, що її приймає (S3 з 2.0.1)
+function fillKinds(si, kind) {
+  const thermos = sources[si]?.thermos || [];
+  const sel = document.getElementById('eventKind');
+  sel.querySelector('option[value="thermo"]').disabled = !thermos.length;
+  sel.querySelector('option[value="thermo"]').hidden = !thermos.length;
+  sel.value = kind === 'thermo' && thermos.length ? 'thermo' : (kind || sel.value);
+  if (sel.value === 'thermo' && !thermos.length) sel.value = 'relay';
+  document.getElementById('kindHint').style.display = thermos.length ? 'none' : 'block';
+
+  const room = document.getElementById('eventRoom');
+  room.innerHTML = '';
+  thermos.forEach(t => {
+    const o = document.createElement('option');
+    o.value = t.id;
+    o.textContent = t.label;
+    o.setAttribute('data-i18n-skip', '');
+    room.appendChild(o);
+  });
+  updateKind();
+}
+
+function updateKind() {
+  const thermo = document.getElementById('eventKind').value === 'thermo';
+  document.getElementById('thermoFields').style.display = thermo ? 'block' : 'none';
+  document.getElementById('relayFields').style.display = thermo ? 'none' : 'block';
+}
+
+function openEditor() {
+
+  const firstOk = sources.findIndex(s => s.ok);
+  if (firstOk < 0) {
+    showError('Немає зв\'язку з контролером');
+    return;
+  }
+
+  editSrc = firstOk;
+  editId = null;
+  editOrig = null;
+
+  document.getElementById('editorTitle').textContent =
+    'Нова подія';
+
+  const sel = document.getElementById('eventController');
+  sel.disabled = false;
+  sel.value = String(firstOk);
+  fillControls(firstOk);
+  fillKinds(firstOk, 'relay');
+  document.getElementById('eventTemp').value = '21';
+
+  document.getElementById('eventEnabled').checked = true;
+  document.getElementById('eventName').value = '';
+  document.getElementById('startTime').value = '08:00';
+  document.getElementById('endTime').value = '09:00';
+
+  document.getElementById('editorModal')
+    .classList.add('show');
+}
+
+function closeEditor() {
+  document.getElementById('editorError').style.display = 'none';
+  document.getElementById('editorModal')
+    .classList.remove('show');
+}
+
+function updateRepeatMode() {
+
+  const mode = document.getElementById('repeatMode').value;
+
+  document.getElementById('daysBlock').style.display =
+    mode === 'custom' ? 'block' : 'none';
+}
+
+function updateTimeMode() {
+
+  const mode = document.getElementById('timeMode').value;
+
+  document.getElementById('endTimeBlock').style.display =
+    mode === 'end' ? 'block' : 'none';
+
+  document.getElementById('durationBlock').style.display =
+    mode === 'duration' ? 'block' : 'none';
+}
+
+function getSelectedDays() {
+
+  return [...document.querySelectorAll('.day-btn.active')]
+    .map(el => Number(el.dataset.day));
+}
+
+// Подія в масиві: за id, а в старих записах без id — за вмістом
+function sameEvent(e, id, orig) {
+  return id != null ? e.id === id : JSON.stringify(e) === orig;
+}
+
+// Свіжий розклад контролера → зміна → запис. Повертає false, якщо контролер не відповів
+async function mutateSchedule(si, change) {
+
+  const src = sources[si];
+
+  try {
+    const fresh = (await getJson(src.base + '/api/scheduler/list')).events || [];
+    const events = change(fresh);
+
+    const res = await fetchT(src.base + '/api/scheduler/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ events })
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+
+    src.events = events;
+    showError('');
+    return true;
+
+  } catch (e) {
+    showError('Не вдалося зберегти розклад — контролер не відповідає');
+    return false;
+  }
+}
+
+async function saveEvent() {
+
+  const si = editSrc;
+  const src = sources[si];
+  if (!src) return;
+
+  const controlKey = Number(
+    document.getElementById('eventControl').value
+  );
+
+  const controlObj = src.controls.find(c => c.key == controlKey);
+
+  const event = {
+
+    id: editId ?? Date.now(),
+
+    enabled: document.getElementById('eventEnabled').checked,
+    name: document.getElementById('eventName').value,
+
+    controlKey,
+
+    controlLabel: controlObj?.label || '',
+
+    startAction: Number(
+      document.getElementById('eventStartAction').value
+    ),
+
+    endAction: Number(
+      document.getElementById('eventEndAction').value
+    ),
+
+    startTime:
+      document.getElementById('startTime').value,
+
+    timeMode:
+      document.getElementById('timeMode').value,
+
+    endTime:
+      document.getElementById('endTime').value,
+
+    durationMinutes:
+      Number(document.getElementById('durationHours').value || 0) * 60 +
+      Number(document.getElementById('durationMinutes').value || 0),
+
+    repeat:
+      document.getElementById('repeatMode').value,
+
+    days: getSelectedDays()
+  };
+
+  // «Термостат: задана температура»: замість контролу — кімната й температура
+  if (document.getElementById('eventKind').value === 'thermo') {
+    const room = document.getElementById('eventRoom');
+    const temp = parseFloat(String(document.getElementById('eventTemp').value).replace(',', '.'));
+    const err = document.getElementById('editorError');
+    err.style.display = 'block';
+    if (!room.value) { err.textContent = 'Оберіть кімнату'; return; }
+    if (isNaN(temp) || temp < 5 || temp > 30) { err.textContent = 'Температура — від 5 до 30 °C'; return; }
+    err.style.display = 'none';
+    ['controlKey', 'controlLabel', 'startAction', 'endAction'].forEach(k => delete event[k]);
+    event.kind = 'thermo';
+    event.app = room.value;
+    event.appLabel = room.selectedOptions[0]?.textContent || room.value;
+    event.temp = temp;
+  }
+
+  const editing = editId != null || editOrig != null;
+  const id = editId, orig = editOrig;
+
+  const ok = await mutateSchedule(si, events => {
+    if (!editing) return events.concat([event]);
+    const i = events.findIndex(e => sameEvent(e, id, orig));
+    if (i >= 0) events[i] = event;
+    else events.push(event);          // подію вже видалили з іншої сторінки — зберегти як нову
+    return events;
+  });
+
+  if (!ok) return;
+
+  closeEditor();
+  renderSchedules();
+}
+
+function editEvent(si, ev) {
+
+  editSrc = si;
+  editId = ev.id ?? null;
+  editOrig = ev.id == null ? JSON.stringify(ev) : null;
+
+  // контролер наявної події не змінюється: керування — лише його
+  const sel = document.getElementById('eventController');
+  sel.value = String(si);
+  sel.disabled = true;
+  fillControls(si);
+  fillKinds(si, ev.kind === 'thermo' ? 'thermo' : 'relay');
+  if (ev.kind === 'thermo') {
+    document.getElementById('eventRoom').value = ev.app;
+    document.getElementById('eventTemp').value = ev.temp;
+  }
+
+  document.getElementById('eventEnabled').checked =
+    ev.enabled !== false;
+
+  document.getElementById('editorTitle').textContent =
+    'Редагування';
+
+  document.getElementById('eventName').value = ev.name;
+  document.getElementById('eventControl').value = ev.controlKey;
+  document.getElementById('eventStartAction').value = ev.startAction;
+  document.getElementById('eventEndAction').value = ev.endAction;
+  document.getElementById('startTime').value = ev.startTime;
+  document.getElementById('timeMode').value = ev.timeMode;
+  document.getElementById('endTime').value = ev.endTime || '00:00';
+
+  document.getElementById('durationHours').value =
+    Math.floor((ev.durationMinutes || 0) / 60);
+
+  document.getElementById('durationMinutes').value =
+    (ev.durationMinutes || 0) % 60;
+
+  document.getElementById('repeatMode').value = ev.repeat;
+
+  document.querySelectorAll('.day-btn')
+    .forEach(btn => btn.classList.remove('active'));
+
+  (ev.days || []).forEach(day => {
+
+    const btn = document.querySelector(
+      `.day-btn[data-day="${day}"]`
+    );
+
+    if (btn)
+      btn.classList.add('active');
+  });
+
+  updateRepeatMode();
+  updateTimeMode();
+
+  document.getElementById('editorModal')
+    .classList.add('show');
+}
+
+function deleteEvent(si, ev) {
+
+  pendingDelete = { si, id: ev.id ?? null, orig: ev.id == null ? JSON.stringify(ev) : null };
+
+  document.getElementById('confirmDeleteModal')
+    .classList.add('show');
+}
+
+async function toggleEventEnabled(si, ev, enabled) {
+
+  const id = ev.id ?? null, orig = ev.id == null ? JSON.stringify(ev) : null;
+
+  await mutateSchedule(si, events => {
+    const e = events.find(x => sameEvent(x, id, orig));
+    if (e) e.enabled = enabled;
+    return events;
+  });
+
+  renderSchedules();                  // і при збої — повернути перемикач у стан з контролера
+}
+
+function closeDeleteModal() {
+
+  document.getElementById('confirmDeleteModal')
+    .classList.remove('show');
+
+  pendingDelete = null;
+}
+
+async function confirmDeleteEvent() {
+
+  if (!pendingDelete)
+    return;
+
+  const { si, id, orig } = pendingDelete;
+
+  await mutateSchedule(si, events => events.filter(e => !sameEvent(e, id, orig)));
+
+  renderSchedules();
+
+  closeDeleteModal();
+}
+
+function formatDays(days) {
+
+  // «Вт» у словнику перекладу — це ват (W), тож дні тижня — мовою сторінки тут, а не словником
+  const map = document.documentElement.lang === 'en'
+    ? { 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat', 0: 'Sun' }
+    : { 1: 'Пн', 2: 'Вт', 3: 'Ср', 4: 'Чт', 5: 'Пт', 6: 'Сб', 0: 'Нд' };
+
+  return days.map(d => map[d]).join(', ');
+}
+
+document.querySelectorAll('.day-btn')
+  .forEach(btn => {
+
+    btn.addEventListener('click', () => {
+      btn.classList.toggle('active');
+    });
+  });
+
+window.onclick = e => {
+
+  if (e.target.id === 'editorModal')
+    closeEditor();
+  if (e.target.id === 'confirmDeleteModal')
+    closeDeleteModal();
+};
+
+loadAll();
+
+</script>
+
+</body>
+</html>

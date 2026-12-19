@@ -1,0 +1,1169 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<script src="i18n.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Пристрої</title>
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="app.webmanifest">
+  <meta name="theme-color" content="#24594A">
+<link rel="stylesheet" href="fa.css">
+<link rel="stylesheet" href="common.css">
+<script src="ctlswitch.js" defer></script>
+
+<style>
+
+/* provisioning card overrides — needs margin:10px */
+.card {
+  background: #fff;
+  margin: 10px;
+  padding: 15px;
+  border-radius: 12px;
+  box-shadow: 0 2px 6px rgba(0,0,0,.1);
+}
+
+.card.added        { border-left: 5px solid #4caf50; }
+.card.candidate    { border-left: 5px solid #ff9800; }
+.card.lmk-changed  { border-left: 5px solid #e53935; background: #fff5f5; }
+
+label {
+  display: block;
+  margin-top: 10px;
+  font-size: 13px;
+  color: #555;
+}
+
+.row { display: flex; gap: 10px; align-items: center; }
+
+/* progress bar color override — green for device signal */
+.bar {
+  height: 100%;
+  width: 0%;
+  background: #4caf50;
+}
+
+.btn {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border: none;
+  background: #009688;
+  color: #fff;
+  border-radius: 6px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: .9em;
+}
+
+.btn:hover    { opacity: .9; }
+.btn-danger   { background: #e53935; }
+.btn-stop     { background: #e53935; }
+.btn-add      { background: #009688; color: #fff; }
+
+.type-label {
+  padding: 6px;
+  background: #e3f2fd;
+  border-radius: 6px;
+  font-size: 13px;
+}
+#candidates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.card.candidate {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #222;
+  font-size: 12px;
+  line-height: 1.15;
+  border: 1px solid #e0e0e0;
+}
+
+.card.candidate:hover {
+  background: #f5f5f5;
+}
+
+.card .title {
+  font-weight: 600;
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+
+.card .addr {
+  font-size: 10px;
+  color: #666;
+  word-break: break-all;
+}
+
+.card .meta {
+  font-size: 10px;
+  color: #888;
+}
+.btn {
+  flex: 1;
+  font-size: 11px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+}
+
+.btn-add {
+  background: #009688;
+  color: white;
+}
+
+.btn-add:hover {
+  background: #009688;
+}
+
+.btn-danger {
+  background: #ff5252;
+  color: white;
+}
+
+.btn-danger:hover {
+  background: #e53935;
+}
+#devices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 8px;
+}
+
+.card.device {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #fafafa;
+  border: 1px solid #ddd;
+  font-size: 12px;
+  color: #222;
+}
+
+/* ===== майстер «Додати пристрій» (1.1.98) ===== */
+#wizard h2 { margin: 0 0 8px; font-size: 18px; }
+#wizard p { margin: 6px 0; font-size: 14px; line-height: 1.45; color: #555; }
+#wizard ol, #wizard ul { margin: 6px 0; padding-left: 20px; font-size: 14px; line-height: 1.5; }
+.wz-step { font-size: 12px; color: #00796b; font-weight: 600; letter-spacing: .04em; }
+.wz-btn { min-height: 48px; padding: 0 14px; border: none; border-radius: 8px; background: #009688; color: #fff;
+  font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; }
+.wz-btn.sec { background: #e0e0e0; color: #333; font-weight: normal; font-size: 15px; }
+.wz-row { display: flex; gap: 8px; margin-top: 10px; }
+.wz-row .wz-btn { flex: 1; }
+.wz-row .wz-btn.main { flex: 2; }
+.wz-kind { display: block; width: 100%; text-align: left; min-height: 64px; margin: 8px 0 0; padding: 10px 14px;
+  border: 1px solid #b2dfdb; border-radius: 10px; background: #f3fbfa; color: #333; font: inherit; cursor: pointer; }
+.wz-kind b { display: block; font-size: 15px; }
+.wz-kind span { font-size: 13px; color: #555; }
+.wz-seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
+.wz-seg.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wz-seg button { min-height: 48px; padding: 4px 6px; border: 1px solid #ccc; border-radius: 8px; background: #fff;
+  color: #333; font: inherit; font-size: 14px; cursor: pointer; }
+.wz-seg button.on { border: 2px solid #009688; background: #e0f2f1; color: #00695c; font-weight: 600; }
+.wz-seg small { display: block; font-size: 12px; font-weight: normal; }
+.wz-timer { display: flex; align-items: center; gap: 16px; margin: 10px 0; }
+.wz-ring { width: 96px; height: 96px; border-radius: 50%; border: 8px solid #b2dfdb; border-top-color: #009688;
+  display: flex; align-items: center; justify-content: center; flex: none; font-size: 26px; font-weight: 700;
+  color: #00796b; font-variant-numeric: tabular-nums; }
+.wz-found { border: 1px solid #ffcc80; background: #fffaf3; border-radius: 10px; padding: 12px; margin: 8px 0;
+  font-size: 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.wz-progress { height: 12px; background: #e0f2f1; border-radius: 6px; overflow: hidden; margin: 10px 0; }
+.wz-progress div { height: 100%; width: 0; background: #009688; }
+#wizard input, #wizard select { width: 100%; min-height: 44px; font-size: 15px; }
+details.card > summary { cursor: pointer; font-weight: 600; color: #555; }
+
+/* батарея на картці пристрою */
+.batt { margin-top: 8px; font-size: 13px; }
+.batt-row { display: flex; align-items: center; gap: 10px; }
+.batt-bar { flex: 1; height: 10px; background: #eceff1; border-radius: 5px; overflow: hidden; }
+.batt-bar div { height: 100%; }
+.batt-val { font-weight: 600; white-space: nowrap; }
+
+/* якість зв'язку на картці пристрою */
+.link { font-size: 12px; color: #666; margin-top: 4px; }
+.link .good { color: #2e7d32; font-weight: 600; }
+.link .mid  { color: #ef6c00; font-weight: 600; }
+.link .bad  { color: #e53935; font-weight: 600; }
+</style>
+</head>
+
+<body>
+
+<header>
+  <button class="header-back" onclick="history.back()">
+    <i class="fas fa-arrow-left"></i>
+  </button>
+  <i class="fas fa-sitemap"></i>
+  Пристрої
+  <span id="memBadge" class="mem-badge" onclick="alert(this.title)">Пам'ять…</span>
+</header>
+
+<div id="memBanner" class="mem-banner" style="display:none"></div>
+
+<div class="card" id="wizard"></div>
+
+<details class="card">
+  <summary>Розширений пошук</summary>
+
+  <label for="addr">RS485 адреса (опціонально)</label>
+  <input id="addr" type="number" placeholder="Наприклад 1">
+
+  <label for="rssi">Фільтр рівня сигналу (RSSI)</label>
+  <input id="rssi" type="number" value="-100" placeholder="Наприклад -70">
+<div style="font-size:11px;color:#888;margin-top:4px;">
+  Чим вище RSSI (ближче до 0), тим сильніший сигнал
+</div>
+  <button class="btn" id="provStart" onclick="startProvision()">Старт провіжена</button>
+  <button class="btn btn-stop" id="provStop" onclick="stopProvision()">Стоп</button>
+  <div class="progress">
+    <div id="bar" class="bar"></div>
+  </div>
+
+  <div id="status" style="font-size:12px;color:#666"></div>
+
+</details>
+
+<h3 style="margin:10px">Кандидати</h3>
+<div id="candidates"></div>
+
+<h3 style="margin:10px">Додані пристрої</h3>
+<div id="devices"></div>
+
+<script src="memstatus.js"></script>
+<script>
+
+// ===== STATE =====
+let candidates = [];
+let devices = [];
+let linkStats = {};   // addr (верхній регістр) → якість зв'язку з /api/link/stats
+let deviceTypes = [];
+let prevLmkMap = {};   // id -> lmk
+let changedLmk = {};   // id -> true
+
+let statusTimer = null;
+
+async function checkStatus() {
+
+  const r = await fetch('/api/provision/status');
+  const s = await r.json();
+
+  
+  renderStatus(s);
+  wizOnStatus(s);
+
+  if (!s.active) {
+    clearInterval(statusTimer);
+    statusTimer = null;
+  }
+}
+
+function startStatusPolling() {
+
+  if (statusTimer) return;
+
+  checkStatus(); // одразу
+  statusTimer = setInterval(checkStatus, 1000);
+}
+
+// ===== START PROVISION =====
+
+async function startProvision() {
+  if (wz.step !== 'idle') wzSet({ step: 'idle' });   // розширений пошук — усі типи в списку кандидатів
+  loadMemStatus('memBadge', 'memBanner').then(renderCandidates);
+
+  const addr = document.getElementById('addr').value.trim();
+  const rssi = document.getElementById('rssi').value.trim() || "-100";
+
+  let url = '/api/provision/scan';
+
+  const params = [];
+
+  if (addr !== '') params.push('addr=' + addr);
+  else params.push('addr=0');
+  if(rssi !== '') params.push('rssi=' + rssi);
+  else params.push('rssi=0');
+  
+  url += '?' + params.join('&');
+
+  try {
+    const r = await fetch(url);
+    const j = await r.json();
+
+    if (j.provisioning) {
+      startStatusPolling();
+    }
+
+  } catch(e) {
+    console.error("Provision start error", e);
+  }
+}
+
+async function stopProvision() {
+
+  try {
+    await fetch('/api/provision/stop', { method: 'POST' });
+
+    if (statusTimer) {
+      clearInterval(statusTimer);
+      statusTimer = null;
+    }
+
+    renderStatus({
+      active: false,
+      remaining: 0,
+      progress: 0
+    });
+
+  } catch(e) {
+    console.error("Stop error", e);
+  }
+}
+
+// ===== LOAD =====
+
+// Запити — по черзі, не паралельно: кожен буферизує всю відповідь у heap
+// контролера, три одночасні під час провізії з'їдали пам'ять до ~6 КБ і разом
+// із TLS хмари клали контролер (WDT, BUG-20 у docs/KNOWN-BUGS.md).
+// Типи пристроїв не змінюються — читаємо один раз.
+let loadBusy = false;
+let loadAgain = false;   // попросили оновити, поки йшов попередній запит
+
+async function loadAll(withDevices = true) {
+
+  if (loadBusy) {
+    if (withDevices) loadAgain = true;
+    return;
+  }
+  loadBusy = true;
+
+  try {
+    const cand = await fetch('/api/provision/list').then(r=>r.json());
+    candidates = cand.candidates || [];
+
+    if (!deviceTypes.length) {
+      const types = await fetch('/api/device-types').then(r=>r.json());
+      deviceTypes = types.device_types || [];
+    }
+
+    if (withDevices) {
+      const devs = await fetch('/api/devices/list').then(r=>r.json());
+      applyDevices(devs);
+      await loadBattValues();
+    }
+  } catch (e) {
+    console.error('Load error', e);
+  } finally {
+    loadBusy = false;
+  }
+
+  renderCandidates();
+  renderDevices();
+  wizOnCandidates();
+
+  if (loadAgain) {
+    loadAgain = false;
+    loadAll();
+  }
+}
+
+function applyDevices(devs) {
+
+  // ===== LMK CHANGE DETECTION =====
+  changedLmk = {};
+
+  (devs.devices || []).forEach(d => {
+
+    if (d.interface === 'ESP') {
+
+      const prev = prevLmkMap[d.id];
+
+      if (prev && d.lmk && prev !== d.lmk) {
+        changedLmk[d.id] = Date.now();
+        console.log("LMK changed for", d.id);
+      }
+
+      // оновлюємо кеш
+      prevLmkMap[d.id] = d.lmk;
+    }
+  });
+
+  devices = devs.devices || [];
+}
+
+// ===== STATUS =====
+function renderStatus(s) {
+
+  const bar = document.getElementById('bar');
+  const text = document.getElementById('status');
+
+  const startBtn = document.getElementById('provStart');
+  const stopBtn = document.getElementById('provStop');
+
+  bar.style.width = (s.progress || 0) + "%";
+
+  text.innerHTML = s.active
+    ? `Активний (${s.remaining} мс)`
+    : "Завершено";
+
+  // 🔒 toggle кнопок
+  if (s.active) {
+    startBtn.disabled = true;
+    stopBtn.disabled = false;
+  } else {
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+  }
+
+  if (!s.active && statusTimer) {
+    clearInterval(statusTimer);
+    statusTimer = null;
+  }
+}
+
+// ===== ICON =====
+function icon(type) {
+  return {
+    ESP:'🛜',
+    DS:'🌡',
+    RS485:'⚡',
+	BLE:'ᚼᛒ',
+    REST:'🌐'
+  }[type] || '❓';
+}
+
+// ===== FORMAT ADDR =====
+function formatAddr(d) {
+
+  if (d.interface === 'ESP') {
+    return `ID:${d.nodeId} | ${d.addr}`;
+  }
+
+  if (d.interface === 'DS') {
+    return d.addr;
+  }
+
+  if (d.interface === 'BLE') {
+    return `BLE #${d.addr}`;
+  }
+
+  if (d.interface === 'REST') {
+    return `POST /api/data?addr=${d.addr}`;
+  }
+
+
+  return '';
+}
+
+// ===== CANDIDATES =====
+function renderCandidates() {
+
+  const el = document.getElementById('candidates');
+  el.innerHTML = '';
+
+  // Поки йде майстер — лише пристрої обраного типу: під час пошуку вузла ESP-NOW контролер бачить і всі
+  // Bluetooth-пристрої поблизу, вони плутали (2026-12-06). «Розширений пошук» і майстер у спокої — усі
+  const typed = ['prep', 'scan', 'found', 'timeout', 'rs', 'rsscan'].includes(wz.step) ? WZ_IFACE[wz.kind] : '';
+  const shown = typed ? candidates.filter(c => c.interface === typed) : candidates;
+  if (typed && shown.length < candidates.length) {
+    const hint = document.createElement('div');
+    hint.className = 'muted';
+    hint.style.cssText = 'font-size:12px;color:#888;margin:0 10px 8px';
+    hint.textContent = `Інших типів знайдено: ${candidates.length - shown.length} — показуються в «Розширеному пошуку»`;
+    el.appendChild(hint);
+  }
+
+  shown.forEach(d => {
+
+    const name = d.name ||  '';
+    const addr = formatAddr(d);
+
+    // слоти кешу значень: тип пристрою займає по одному на параметр
+    const need = (deviceTypes.find(t => t.id == d.devicetype)?.params || []).length;
+    const freeSlots = memStatus ? memFreeSlots(memStatus) : Infinity;
+    const noSlots = need > freeSlots;
+    const addTitle = noSlots
+      ? `Немає вільних слотів: потрібно ${need}, вільно ${freeSlots}. Видаліть непотрібний пристрій`
+      : (need ? `Займе слотів: ${need}` : '');
+
+    const card = document.createElement('div');
+    card.className = 'card candidate';
+
+    card.innerHTML = `
+      <div class="title">
+        ${icon(d.interface)} ${name || d.interface}
+      </div>
+
+      <div class="addr">${addr}</div>
+
+      <div class="meta">
+        ${d.rssi ?? ''} dBm • seen ${d.seenCount || 1}
+      </div>
+
+      <div class="row">
+        <button class="btn btn-add" onclick="addDevice('${d.id}')"
+                ${noSlots ? 'disabled' : ''} title="${addTitle}">
+          Додати
+        </button>
+
+        <button class="btn btn-danger" onclick="deleteCandidate('${d.id}')">
+          Видалити
+        </button>
+      </div>
+    `;
+
+    el.appendChild(card);
+  });
+}
+
+// ===== DEVICES =====
+function renderDevices() {
+
+  const el = document.getElementById('devices');
+  el.innerHTML = '';
+
+  devices.forEach(d => {
+
+    const type = getType(d.id);
+    const lmkChanged = changedLmk[d.id] && (Date.now() - changedLmk[d.id] < 20000);
+	const isSystem = d.system === true;
+	
+    const card = document.createElement('div');
+    card.className = 'card added ' + (lmkChanged ? 'lmk-changed' : '');
+
+    card.innerHTML = `
+      <b>${icon(type)} ${type}</b>
+
+      <div style="font-size:12px;color:#666">
+        ${formatDeviceAddr(d)}
+      </div>
+
+      ${(d.interface === 'ESP' || d.interface === 'BLE') ? `
+        <div class="link" data-addr="${escAttr(String(d.addr || '').toUpperCase())}"
+             data-via="${d.viaId || 0}"></div>
+      ` : ''}
+
+      <label>Тип пристрою</label>
+      <div class="type-label">
+        ${getDeviceTypeName(d.devicetype)}
+      </div>
+
+      <label>Ім'я</label>
+      <input class="name" value="${d.name || ''}">
+
+      <label>Інтервал опитування</label>
+      <input class="poll" type="number" value="${d.pollInterval || 0}">
+
+      ${type === 'ESP' ? `
+        <label>Через ноду (viaId)</label>
+        <input class="via" type="number" value="${d.viaId || 0}">
+      ` : ''}
+
+      ${d.devicetype == 103 ? `
+        <label>Час відсутності, хв</label>
+        <input class="absent" type="number" min="0" value="${d.absentMin || 0}">
+        <div style="font-size:12px;color:#666">
+          Скільки хвилин мітку не чути, перш ніж вважати її відсутньою. 0 — одразу (~30–45 с)
+        </div>
+      ` : ''}
+
+      ${d.interface === 'REST' ? `
+        <label>Токен пристрою (X-Token)</label>
+        <input class="token" maxlength="32" autocomplete="off" value="${escAttr(d.token || '')}">
+        ${d.token ? `
+          <div style="font-size:12px;color:#666">
+            Пакети без цього токена відхиляються
+          </div>
+        ` : `
+          <div style="color:#e53935;font-size:12px;margin-top:6px">
+            ⚠️ Токен не задано — вразливо: будь-хто в локальній мережі може надсилати дані
+          </div>
+        `}
+        <button class="btn" style="width:100%"
+                onclick="location.href='rest.html?dev=' + encodeURIComponent('${d.id}')">
+          Параметри пакета
+        </button>
+      ` : ''}
+
+      ${d.interface === 'ESP' ? battHtml(d) : ''}
+
+      ${lmkChanged ? `
+        <div style="color:#e53935;font-size:12px;margin-top:6px">
+          🔑 Ключ безпеки оновлено
+        </div>
+      ` : ''}
+
+      <div class="row">
+        <button class="btn" onclick="saveDevice('${d.id}', this)">Зберегти</button>
+		 ${!isSystem ? `
+    <button class="btn btn-danger" onclick="deleteDevice('${d.id}')">
+      Видалити
+    </button>
+  ` : ''}
+       
+      </div>
+    `;
+
+    el.appendChild(card);
+  });
+
+  renderLinkInfo();
+}
+
+// ===== ЯКІСТЬ ЗВ'ЯЗКУ =====
+// Дані — з ОЗП контролера (після рестарту накопичуються заново). Оновлюємо лише
+// рядки зв'язку, а не картки: повний перерендер стер би незбережені правки в полях.
+function fmtAgo(s) {
+  if (s < 60) return s + ' с тому';
+  if (s < 3600) return Math.round(s / 60) + ' хв тому';
+  return Math.round(s / 3600) + ' год тому';
+}
+
+function linkHtml(l, via) {
+  if (!l)
+    return "📶 Зв'язок: ще немає даних після рестарту контролера";
+
+  const parts = [];
+
+  if (l.rssi !== undefined) {
+    const cls = l.avg >= -67 ? 'good' : l.avg >= -80 ? 'mid' : 'bad';
+    parts.push(`<span class="${cls}">${l.rssi} дБм</span> <span>(сер. ${l.avg}, мін. ${l.min})</span>`);
+  } else if (via > 0) {
+    parts.push(`<span>рівень — у ретранслятора (вузол ${via})</span>`);
+  }
+
+  const ago = [l.seen, l.answered].filter(x => x !== null && x !== undefined);
+  if (ago.length) parts.push('<span>чути ' + fmtAgo(Math.min(...ago)) + '</span>');
+
+  if (l.polls) parts.push(`<span>без відповіді ${l.miss} з ${l.polls} опитувань</span>`);
+
+  return '📶 ' + parts.join(' · ');
+}
+
+function renderLinkInfo() {
+  document.querySelectorAll('.link[data-addr]').forEach(el => {
+    el.innerHTML = linkHtml(linkStats[el.dataset.addr], parseInt(el.dataset.via || 0));
+  });
+}
+
+async function loadLinkStats() {
+  try {
+    const r = await fetch('/api/link/stats');
+    if (!r.ok) return;
+    const j = await r.json();
+    linkStats = {};
+    (j.links || []).forEach(l => { linkStats[l.addr] = l; });
+    renderLinkInfo();
+  } catch (e) {
+    // контролер зайнятий — наступна спроба за таймером
+  }
+}
+
+setInterval(loadLinkStats, 15000);
+
+function getDeviceTypeName(typeId) {
+  const t = deviceTypes.find(x => x.id == typeId);
+  return t ? t.type : 'Невідомо';
+}
+
+
+
+async function saveDevice(id, btn) {
+
+  const card = btn.closest('.card');
+
+  const payload = {
+    id,
+    name: card.querySelector('.name').value,
+     pollInterval: parseInt(card.querySelector('.poll').value || 0)
+  };
+
+  const via = card.querySelector('.via');
+  if (via) {
+    payload.viaId = parseInt(via.value || 0);
+  }
+
+  const absent = card.querySelector('.absent');
+  if (absent) {
+    payload.absentMin = Math.max(0, parseInt(absent.value || 0) || 0);
+  }
+
+  const token = card.querySelector('.token');
+  if (token) {
+    payload.token = token.value.trim();
+  }
+
+  const chem = card.querySelector('.batt-chem');
+  if (chem) {
+    const thr = battThrFrom(chem.value, card.querySelector('.batt-thr'));
+    payload.battChem = chem.value === 'none' ? '' : chem.value;
+    payload.battThr = chem.value === 'none' ? 0 : thr;
+  }
+
+  const res = await fetch('/api/device/save', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload)
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(err.error || ('Помилка збереження: ' + res.status));
+  }
+
+  loadAll();
+}
+
+function escAttr(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+// ===== TYPE =====
+function getType(id) {
+  if (id.startsWith('esp')) return 'ESP';
+  if (id.startsWith('ds')) return 'DS';
+  if (id.startsWith('kws')) return 'RS485';
+  if (id.startsWith('ble')) return 'BLE';
+  if (id.startsWith('BMS')) return 'BLE';
+  if (id.startsWith('REST') || id.startsWith('rest')) return 'REST';
+  
+  return 'UNK';
+}
+
+// ===== FORMAT DEVICE =====
+function formatDeviceAddr(d) {
+
+  if (d.id.startsWith('esp')) {
+    return `ID:${d.nodeid} | ${d.addr}`;
+  }
+
+  if (d.id.startsWith('ds')) {
+    return d.addr;
+  }
+
+  if (d.id.startsWith('kws')) {
+    return `RS485 #${d.addr}`;
+  }
+
+  if (d.interface === 'REST') {
+    return `REST, addr ${d.addr}`;
+  }
+
+  return '';
+}
+
+// ===== ADD DEVICE =====
+async function addDevice(id) {
+
+  const res = await fetch('/api/provision/add', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ id })
+  });
+
+  if (!res.ok) {
+    // кандидата не видаляємо — додати можна буде після звільнення слотів
+    const err = await res.json().catch(() => ({}));
+    alert(err.error || ('Помилка додавання: ' + res.status));
+    await loadMemStatus('memBadge', 'memBanner');
+    renderCandidates();
+    return;
+  }
+
+  await loadMemStatus('memBadge', 'memBanner');
+
+  // 🔥 видаляємо кандидата
+  await fetch('/api/provision/delete', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ id })
+  });
+
+  loadAll();
+}
+async function deleteCandidate(id) {
+  await fetch('/api/provision/delete', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ id })
+  });
+
+  loadAll();
+}
+
+async function deleteDevice(id) {
+  // Підтвердження: кнопка «Видалити» на картці — пристрій зникав одразу, а повернути вузол можна лише провізією
+  const d = devices.find(x => x.id === id);
+  const msg = 'Видалити пристрій «' + (d && d.name ? d.name : id) + '»? Застосунки, що на нього посилаються, ' +
+    'перестануть працювати. Повернути можна лише новою провізією.';
+  if (!await uiConfirm(msg, 'Видалити', 'Видалити пристрій?')) return;
+
+  await fetch('/api/devices/delete', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ id })
+  });
+
+  await loadMemStatus('memBadge', 'memBanner');
+  loadAll();
+}
+
+
+
+// ===== AUTO REFRESH =====
+// Поки provisioning активний: кандидати раз на 3 с, пристрої (зміна LMK) — раз на 12 с
+let refreshTick = 0;
+
+setInterval(() => {
+  if (statusTimer) {
+    loadAll(refreshTick++ % 4 === 0);
+  }
+}, 3000);
+
+// ===== БАТАРЕЇ ДАТЧИКІВ (1.1.98) =====
+// Напругу датчик шле параметром val1. Поріг заміни — у налаштуваннях пристрою (battThr, battChem):
+// нижче порогу контролер раз на добу пише в Telegram і показує червону батарейку на головній
+const BATT_CHEM = {
+  alk3:  { name: 'Лужні AAA × 3', thr: 3.80 },
+  li3:   { name: 'Літієві AAA × 3', thr: 4.00 },
+  nimh3: { name: 'Акумулятори NiMH × 3', thr: 3.45 }
+};
+let battVals = {};   // id пристрою → напруга, В
+
+async function loadBattValues() {
+  try {
+    const j = await fetch('/api/values/list').then(r => r.json());
+    battVals = {};
+    (j.values || []).forEach(v => {
+      if (v.param === 'val1' && v.valid && v.value > 0.5) battVals[v.deviceId] = v.value;
+    });
+  } catch (e) {
+    // контролер зайнятий — покажемо без напруги
+  }
+}
+
+function fmtV(v) { return v.toFixed(2).replace('.', ','); }
+
+function battThrFrom(chem, thrInput) {
+  if (BATT_CHEM[chem]) return BATT_CHEM[chem].thr;
+  return parseFloat(String(thrInput ? thrInput.value : '').replace(',', '.')) || 0;
+}
+
+function battOptions(sel) {
+  const opts = [['none', 'Без батареї — не стежити']]
+    .concat(Object.keys(BATT_CHEM).map(k => [k, BATT_CHEM[k].name + ' — ' + fmtV(BATT_CHEM[k].thr) + ' В']))
+    .concat([['custom', 'Свій поріг']]);
+  return opts.map(o => `<option value="${o[0]}"${o[0] === sel ? ' selected' : ''}>${o[1]}</option>`).join('');
+}
+
+function battHtml(d) {
+  const thr = d.battThr || 0;
+  const chem = thr ? (d.battChem || 'custom') : 'none';
+  const v = battVals[d.id];
+  let line = '';
+  if (thr && v) {
+    const pct = Math.max(0, Math.min(100, Math.round((v - (thr - 0.2)) / (4.6 - (thr - 0.2)) * 100)));
+    const low = v < thr, warn = !low && v < thr + 0.1;
+    const color = low ? '#d84315' : warn ? '#ef6c00' : '#2e7d32';
+    line = `<div class="batt-row">
+        <div class="batt-bar"><div style="width:${Math.max(pct, 3)}%;background:${color}"></div></div>
+        <span class="batt-val" style="color:${color}">${fmtV(v)} В · ${pct} %${low ? ' · замінити' : ''}</span>
+      </div>`;
+  } else if (thr) {
+    line = '<div style="color:#757575">Напруга — після першого пакета від датчика</div>';
+  }
+  return `<div class="batt">
+      ${line}
+      <label>Батареї й поріг заміни</label>
+      <select class="batt-chem" onchange="this.parentNode.querySelector('.batt-custom').style.display = this.value === 'custom' ? '' : 'none'">
+        ${battOptions(chem)}
+      </select>
+      <div class="batt-custom" style="${chem === 'custom' ? '' : 'display:none'}">
+        <label>Поріг, В</label>
+        <input class="batt-thr" type="number" step="0.05" min="2" max="6" value="${thr || ''}">
+      </div>
+    </div>`;
+}
+
+// ===== МАЙСТЕР «ДОДАТИ ПРИСТРІЙ» (1.1.98, прототип погоджено 05.12) =====
+// Кроки: тип пристрою → зона пошуку (RSSI: захист від чужих) або адреса RS-485 → вікно провізії
+// з відліком → знайдений пристрій з назвою (і батареєю для датчика) → готово / що перевірити.
+// Пошук — ті самі /api/provision/scan і status, що й «Розширений пошук» нижче
+const WZ_RANGES = [
+  { label: 'до 1 м', db: -50, name: 'до 1 м' },
+  { label: 'у кімнаті', db: -70, name: 'у кімнаті' },
+  { label: 'будь-де', db: -100, name: 'будь-де' }
+];
+const WZ_IFACE = { node: 'ESP', ble: 'BLE', rs: 'RS485' };
+let wz = { step: 'idle', kind: 'node', range: 0, rsMode: 'know', rsAddr: 1, left: 180, seenBefore: {},
+  found: null, rsChecked: 0, rsFound: 0, rsActive: false, addedName: '' };
+
+function wzSet(patch) {
+  const prev = wz.step + wz.kind;
+  Object.assign(wz, patch);
+  wizRender();
+  if (prev !== wz.step + wz.kind) renderCandidates();   // фільтр списку кандидатів залежить від кроку й типу
+}
+
+function wzTime(sec) {
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return m + ':' + (s < 10 ? '0' : '') + s;
+}
+
+async function wzStartScan() {
+  // кандидати, що вже були до пошуку, «новими» не вважаємо
+  wz.seenBefore = {};
+  candidates.forEach(c => { wz.seenBefore[c.id] = true; });
+  const p = ['addr=0', 'rssi=' + WZ_RANGES[wz.range].db];
+  wzSet({ step: 'scan', left: 180, found: null, scanStart: Date.now(), rekeyed: null });
+  try {
+    const j = await fetch('/api/provision/scan?' + p.join('&')).then(r => r.json());
+    if (j.provisioning) startStatusPolling();
+  } catch (e) {
+    wzSet({ step: 'prep' });
+    alert('Контролер не відповів — спробуйте ще раз');
+  }
+}
+
+async function wzStartRs() {
+  wz.seenBefore = {};
+  candidates.forEach(c => { wz.seenBefore[c.id] = true; });
+  const p = wz.rsMode === 'all' ? ['addr=0', 'rsall=1'] : ['addr=' + (parseInt(wz.rsAddr) || 1)];
+  wzSet({ step: 'rsscan', rsChecked: 0, rsFound: 0, rsActive: wz.rsMode === 'all' });
+  try {
+    const j = await fetch('/api/provision/scan?' + p.join('&')).then(r => r.json());
+    if (j.provisioning) startStatusPolling();
+    if (wz.rsMode !== 'all') { wz.rsChecked = 1; wz.rsFound = j.kwsfound ? 1 : 0; }
+    loadAll(false);
+  } catch (e) {
+    wzSet({ step: 'rs' });
+  }
+}
+
+async function wzStop() {
+  await stopProvision();
+  wzSet({ step: 'idle' });
+}
+
+// Стан вікна провізії (checkStatus щосекунди)
+function wizOnStatus(s) {
+  if (wz.step === 'scan') {
+    // вузол уже доданий — кандидата не буде: контролер оновив його ключ (ротація) і надіслав підтвердження
+    if (wz.kind === 'node' && s.rekeyNode && s.rekeyAgo < Date.now() - wz.scanStart) {
+      const d = devices.find(x => x.interface === 'ESP' && Number(x.nodeid) === Number(s.rekeyNode));
+      wzSet({ step: 'rekeyed', rekeyed: d ? (d.name || formatAddr(d)) : ('вузол ' + s.rekeyNode) });
+      return;
+    }
+    wz.left = Math.ceil((s.remaining || 0) / 1000);
+    if (!s.active && !wz.found) { wzSet({ step: 'timeout' }); return; }
+    const el = document.getElementById('wzLeft');
+    if (el) el.textContent = wzTime(wz.left);
+  }
+  if (wz.step === 'rsscan' && wz.rsMode === 'all') {
+    wz.rsChecked = s.rsChecked || 0;
+    wz.rsFound = s.rsFound || 0;
+    wz.rsActive = !!s.rsAll;
+    wizRender();
+  }
+}
+
+// Новий кандидат потрібного типу — показати його
+function wizOnCandidates() {
+  if (wz.step === 'scan' && !wz.found) {
+    const iface = WZ_IFACE[wz.kind];
+    const c = candidates.find(x => x.interface === iface && !wz.seenBefore[x.id]);
+    if (c) wzSet({ step: 'found', found: c });
+  } else if (wz.step === 'rsscan') {
+    wizRender();
+  }
+}
+
+async function wzAdd(id, name, chem) {
+  const res = await fetch('/api/provision/add', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id })
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(err.error || ('Помилка додавання: ' + res.status));
+    return false;
+  }
+  await fetch('/api/provision/delete', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id })
+  });
+  // назва й батарея — одразу в налаштування пристрою
+  const payload = { id };
+  if (name) payload.name = name;
+  if (chem && BATT_CHEM[chem]) { payload.battChem = chem; payload.battThr = BATT_CHEM[chem].thr; }
+  if (payload.name || payload.battThr) {
+    await fetch('/api/device/save', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+    });
+  }
+  await loadMemStatus('memBadge', 'memBanner');
+  loadAll();
+  return true;
+}
+
+async function wzAddFound() {
+  const name = (document.getElementById('wzName') || {}).value || '';
+  const chemEl = document.getElementById('wzChem');
+  const ok = await wzAdd(wz.found.id, name.trim(), chemEl ? chemEl.value : '');
+  if (ok) {
+    await stopProvision();
+    wzSet({ step: 'done', addedName: name.trim() });
+  }
+}
+
+async function wzAddRs(id) {
+  if (await wzAdd(id, '', '')) wizRender();
+}
+
+function wizRender() {
+  const el = document.getElementById('wizard');
+  if (!el) return;
+  const k = wz.kind;
+  const step = n => `<div class="wz-step">КРОК ${n} З 3</div>`;
+  let h = '';
+
+  if (wz.step === 'idle') {
+    h = `<h2>Додати пристрій</h2>
+      <p>Бездротовий вузол, лічильник RS-485 чи Bluetooth-датчик. Майстер проведе за три кроки й підкаже, якщо щось не вийде.</p>
+      <button type="button" class="wz-btn" style="width:100%" onclick="wzSet({step:'kind'})">Додати пристрій</button>`;
+  }
+
+  else if (wz.step === 'kind') {
+    h = `${step(1)}<h2>Що додаємо?</h2>
+      <button type="button" class="wz-kind" onclick="wzSet({kind:'node', step:'prep'})">
+        <b>Бездротовий вузол (ESP-NOW)</b><span>Датчик кота та дверей, реле, термостат</span></button>
+      <button type="button" class="wz-kind" onclick="wzSet({kind:'rs', step:'rs'})">
+        <b>Лічильник RS-485 (Modbus)</b><span>KWS-303L та інші на шині RS-485</span></button>
+      <button type="button" class="wz-kind" onclick="wzSet({kind:'ble', step:'prep'})">
+        <b>Bluetooth-датчик</b><span>Термометр LYWSD03, мітка присутності, BMS інвертора</span></button>
+      <div class="wz-row"><button type="button" class="wz-btn sec" onclick="wzSet({step:'idle'})">Скасувати</button></div>`;
+  }
+
+  else if (wz.step === 'prep') {
+    const tips = k === 'ble'
+      ? `<li>Вставте батарейку в датчик або ввімкніть інвертор.</li><li>Піднесіть датчик до контролера.</li>`
+      : `<li>Вставте батарейки в датчик або ввімкніть реле в розетку.</li><li>Піднесіть його до контролера.</li>
+         <li>Знайдіть кнопку провізії: на датчику — Provision біля роз'єму (або магніт до геркона), на реле — кнопка або магніт до позначки на корпусі. Її треба буде затиснути й тримати.</li>`;
+    h = `${step(2)}<h2>${k === 'ble' ? 'Підготуйте датчик' : 'Підготуйте вузол'}</h2>
+      <ol>${tips}</ol>
+      <b style="font-size:14px">Шукати лише поруч із контролером</b>
+      <div class="wz-seg">${WZ_RANGES.map((r, i) =>
+        `<button type="button" class="${wz.range === i ? 'on' : ''}" onclick="wzSet({range:${i}})">${r.label}<small>${r.db} дБм</small></button>`).join('')}</div>
+      <p style="font-size:12px;color:#666">Захист від чужих: пристрої зі слабшим сигналом контролер не бачить, тож сусідський випадково чи навмисно не додасться. Ширше — лише якщо пристрій не з'являється.</p>
+      <div class="wz-row">
+        <button type="button" class="wz-btn sec" onclick="wzSet({step:'kind'})">Назад</button>
+        <button type="button" class="wz-btn main" onclick="wzStartScan()">Почати пошук</button>
+      </div>`;
+  }
+
+  else if (wz.step === 'scan') {
+    h = `${step(3)}<h2>${k === 'ble' ? 'Чекаю на датчик' : 'Затисніть кнопку провізії на вузлі'}</h2>
+      <div class="wz-timer"><div class="wz-ring" id="wzLeft">${wzTime(wz.left)}</div>
+        <p>Контролер слухає пристрої «${WZ_RANGES[wz.range].name}». ${k === 'ble'
+          ? 'Датчик з\'явиться тут, щойно надішле сигнал.'
+          : 'Затисніть і тримайте кнопку провізії (або магніт біля геркона). Датчик після цього розбудіть, не відпускаючи кнопки: Wake або перезапуск живлення. За 2 с вузол почне надсилати запит — тримайте, доки він не з\'явиться тут, а після «Додати» — ще 2–3 с.'}</p></div>
+      <div class="wz-row"><button type="button" class="wz-btn sec" onclick="wzStop()">Зупинити пошук</button></div>`;
+  }
+
+  else if (wz.step === 'found') {
+    const c = wz.found;
+    const sensor = c.interface === 'ESP' && Number(c.devicetype) === 0;   // датчик подій на батареях
+    h = `${step(3)}<h2>Знайдено новий пристрій</h2>
+      <div class="wz-found"><span><b>${escAttr(getDeviceTypeName(c.devicetype))}</b> · ${escAttr(formatAddr(c))}
+        ${c.rssi !== undefined && c.rssi !== null ? `<br><span style="color:#555">Сигнал: ${c.rssi} дБм</span>` : ''}</span></div>
+      <label for="wzName">Назва</label>
+      <input id="wzName" maxlength="31" placeholder="Наприклад, Вхідні двері">
+      ${sensor ? `<label for="wzChem">Батареї</label>
+        <select id="wzChem">${Object.keys(BATT_CHEM).map(x =>
+          `<option value="${x}">${BATT_CHEM[x].name} — заміна від ${fmtV(BATT_CHEM[x].thr)} В</option>`).join('')}</select>` : ''}
+      <div class="wz-row">
+        <button type="button" class="wz-btn sec" onclick="wzStop()">Не додавати</button>
+        <button type="button" class="wz-btn main" onclick="wzAddFound()">Додати</button>
+      </div>`;
+  }
+
+  else if (wz.step === 'done') {
+    h = `<h2 style="color:#2e7d32">Пристрій додано${wz.addedName ? ': «' + escAttr(wz.addedName) + '»' : ''}</h2>
+      <p>Він з'явився в списку нижче. Далі — застосунок, який на нього реагуватиме: «Детектор подій» для датчика, «Термостат» чи «Керування пристроєм» для реле, «Енергоменеджер» для лічильника.</p>
+      <div class="wz-row">
+        <button type="button" class="wz-btn sec" onclick="wzSet({step:'kind'})">Ще один</button>
+        <button type="button" class="wz-btn main" onclick="location.href='application.html'">Створити застосунок</button>
+      </div>`;
+  }
+
+  else if (wz.step === 'rekeyed') {
+    h = `<h2 style="color:#2e7d32">Ключ оновлено</h2>
+      <p>«${escAttr(wz.rekeyed)}» уже доданий до контролера — йому видано новий ключ шифрування.
+      Потримайте кнопку провізії ще 2–3 с і відпустіть. Перевірка: спрацюйте датчиком — подія має з'явитися.</p>
+      <div class="wz-row">
+        <button type="button" class="wz-btn main" onclick="wzStop()">Готово</button>
+      </div>`;
+  }
+
+  else if (wz.step === 'timeout') {
+    h = `<h2 style="color:#c62828">Пристрій не з'явився за 3 хвилини</h2>
+      <p>Перевірте по черзі:</p>
+      <ul>
+        <li><b>Живлення.</b> Свіжі батарейки, правильною стороною; реле — у розетці.</li>
+        <li><b>Відстань.</b> Піднесіть пристрій ближче або виберіть ширшу зону пошуку («у кімнаті», «будь-де»).</li>
+        <li><b>Вже доданий деінде.</b> Вузол з ключем іншого контролера мовчить — перепрошийте його з сайту, на питання про стирання — «Так».</li>
+        <li><b>Не та прошивка.</b> Для датчика — «Датчик кота та дверей», для реле — «Реле».</li>
+        <li><b>Кнопка.</b> Затисніть і тримайте, датчик розбудіть, не відпускаючи (Wake або перезапуск живлення) — під час відліку, не перед ним.</li>
+      </ul>
+      <div class="wz-row">
+        <button type="button" class="wz-btn sec" onclick="wzSet({step:'prep'})">Змінити зону</button>
+        <button type="button" class="wz-btn main" onclick="wzStartScan()">Ще раз</button>
+      </div>`;
+  }
+
+  else if (wz.step === 'rs') {
+    h = `${step(2)}<h2>Лічильник на шині RS-485</h2>
+      <p>Підключіть A і B до роз'єму RS-485 контролера. Адреса лічильника — у його меню (у KWS типово 1).</p>
+      <div class="wz-seg two">
+        <button type="button" class="${wz.rsMode === 'know' ? 'on' : ''}" onclick="wzSet({rsMode:'know'})">Знаю адресу</button>
+        <button type="button" class="${wz.rsMode === 'all' ? 'on' : ''}" onclick="wzSet({rsMode:'all'})">Шукати 1–247</button>
+      </div>
+      ${wz.rsMode === 'know'
+        ? `<label for="wzAddr">Адреса Modbus</label>
+           <input id="wzAddr" type="number" min="1" max="246" value="${wz.rsAddr}" oninput="wz.rsAddr=this.value">
+           <p style="font-size:12px;color:#666">Швидко: контролер питає лише цю адресу.</p>`
+        : `<p style="font-size:12px;color:#666">Контролер по черзі питає адреси 1–247 — менше хвилини. Знайдені лічильники з'являться нижче.</p>`}
+      <div class="wz-row">
+        <button type="button" class="wz-btn sec" onclick="wzSet({step:'kind'})">Назад</button>
+        <button type="button" class="wz-btn main" onclick="wzStartRs()">Шукати</button>
+      </div>`;
+  }
+
+  else if (wz.step === 'rsscan') {
+    const all = wz.rsMode === 'all';
+    const found = candidates.filter(c => c.interface === 'RS485' && !wz.seenBefore[c.id]);
+    const pct = all ? Math.round(wz.rsChecked / 247 * 100) : 100;
+    const busy = all && wz.rsActive;
+    h = `${step(3)}<h2>${busy ? 'Шукаю лічильники…' : 'Пошук завершено'}</h2>
+      ${all ? `<div class="wz-progress"><div style="width:${pct}%"></div></div>
+        <p>Перевірено адрес: <b>${wz.rsChecked}</b> з 247 · знайдено: <b>${wz.rsFound}</b></p>` : ''}
+      ${found.map(c => `<div class="wz-found"><span><b>${escAttr(getDeviceTypeName(c.devicetype))}</b> · адреса ${escAttr(c.addr)}</span>
+        <button type="button" class="wz-btn" style="min-height:40px" onclick="wzAddRs('${escAttr(c.id)}')">Додати</button></div>`).join('')}
+      ${!busy && !found.length ? '<p>Лічильників не знайдено. Перевірте живлення лічильника, дроти A/B і адресу в його меню.</p>' : ''}
+      <div class="wz-row">
+        <button type="button" class="wz-btn sec" onclick="wzStop()">${busy ? 'Зупинити' : 'Готово'}</button>
+        ${!busy ? `<button type="button" class="wz-btn main" onclick="wzSet({step:'rs'})">Ще раз</button>` : ''}
+      </div>`;
+  }
+
+  el.innerHTML = h;
+}
+
+// ===== INIT =====
+wizRender();
+loadMemStatus('memBadge', 'memBanner').then(loadAll).then(loadLinkStats);
+
+</script>
+</body>
+</html>

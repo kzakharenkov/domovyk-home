@@ -1,5 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 """Записати еталонний WAV у розділ testpcm пристрою (для консольної команди selftest).
 
     python tools/write_testpcm.py <запис.wav> -p COM6

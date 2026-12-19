@@ -22,14 +22,20 @@
       ],
       "preset": [
         {
-          "name": "hlimit",
-          "label": "Верхня межа",
+          "name": "dOn",
+          "label": "Затримка тривоги, с",
           "value": 0
         },
         {
-          "name": "llimit",
-          "label": "Нижня межа",
-          "value": -1
+          "name": "dOff",
+          "label": "Затримка норми, с",
+          "value": 0
+        },
+        {
+          "name": "noData",
+          "label": "Сповіщати «немає даних», якщо вхід умови мовчить 5 хв",
+          "type": "bool",
+          "value": 0
         },
         {
           "name": "invert",
@@ -187,28 +193,7 @@
           "label": "Котел"
         }
       ],
-      "preset": [
-        {
-          "name": "dhlimit",
-          "label": "Денна верхня межа",
-          "value": 24.5
-        },
-        {
-          "name": "dllimit",
-          "label": "Денна нижня межа",
-          "value": 20
-        },
-        {
-          "name": "nhlimit",
-          "label": "Нічна верхня межа",
-          "value": 80
-        },
-        {
-          "name": "nllimit",
-          "label": "Нічна нижня межа",
-          "value": 0
-        }
-      ],
+      "preset": [],
       "alert": {
         "id": "",
         "alertText": "",

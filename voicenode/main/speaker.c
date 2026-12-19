@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #include "speaker.h"
 
 #include <math.h>
@@ -17,7 +17,10 @@
 
 static const char *TAG = "spk";
 
-#define STREAM_BYTES   (SPK_RATE_HZ * 2 * 2)   // 2 с звуку в PSRAM
+// 40 с звуку в PSRAM (~1,9 МБ). Без «міркувань» Gemini шле звук швидше, ніж він грає: з буфером на 2 с обробник
+// WebSocket блокувався в spkWrite, а дані з мережі накопичувались у буферах Wi-Fi/lwIP у внутрішній пам'яті
+// (мінімум вільної падав до 2 КБ на брифі новин)
+#define STREAM_BYTES   (SPK_RATE_HZ * 2 * 40)
 #define CHUNK          480                      // відліків за один запис у I2S (20 мс)
 
 static i2s_chan_handle_t gTx;
@@ -27,6 +30,9 @@ static volatile bool gOpen;              // Begin..End
 static volatile bool gPlaying;           // підсилювач увімкнено
 static volatile int64_t gLastUs;         // коли востаннє грав
 static volatile int gGain = 218;         // гучність у 1/256 (85 %)
+#define LEAD_SHORT     (SPK_RATE_HZ * 2 * 2)   // звичайний потік: у черзі не більше 2 с (будильник міняє гучність
+                                                // між шматками й зупиняється одразу — йому потрібне гальмування)
+static volatile size_t gLead = LEAD_SHORT;
 
 static void renderChimes(void);
 
@@ -95,8 +101,8 @@ static void silence(int ms) {
 static void spkTask(void *arg) {
     int16_t pcm[CHUNK];
     for (;;) {
-        // Перед стартом — накопичити ~150 мс, щоб мережеві паузи не рвали звук
-        if (!gPlaying && gOpen && xStreamBufferBytesAvailable(gStream) < SPK_RATE_HZ * 2 * 150 / 1000) {
+        // Перед стартом — накопичити ~300 мс, щоб мережеві паузи не рвали звук (150 мс бракувало)
+        if (!gPlaying && gOpen && xStreamBufferBytesAvailable(gStream) < SPK_RATE_HZ * 2 * 300 / 1000) {
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
@@ -155,8 +161,14 @@ esp_err_t spkInit(void) {
 
 void spkBegin(void) {
     xSemaphoreTake(gLock, portMAX_DELAY);
+    gLead = LEAD_SHORT;
     gOpen = true;
     gLastUs = esp_timer_get_time();
+}
+
+void spkBeginLong(void) {
+    spkBegin();
+    gLead = STREAM_BYTES;
 }
 
 bool spkWrite(const int16_t *pcm, size_t samples) {
@@ -164,7 +176,13 @@ bool spkWrite(const int16_t *pcm, size_t samples) {
     const uint8_t *p = (const uint8_t *)pcm;
     size_t left = samples * sizeof(int16_t);
     while (left) {
-        size_t sent = xStreamBufferSend(gStream, p, left, pdMS_TO_TICKS(2000));
+        size_t part = left;
+        if (gLead < STREAM_BYTES) {
+            // Короткий запас: чекати, поки в черзі стане менше gLead, і писати шматками до 100 мс
+            for (int w = 0; w < 300 && xStreamBufferBytesAvailable(gStream) > gLead; w++) vTaskDelay(pdMS_TO_TICKS(10));
+            if (part > SPK_RATE_HZ * 2 / 10) part = SPK_RATE_HZ * 2 / 10;
+        }
+        size_t sent = xStreamBufferSend(gStream, p, part, pdMS_TO_TICKS(2000));
         if (!sent) return false;
         p += sent;
         left -= sent;
@@ -175,8 +193,9 @@ bool spkWrite(const int16_t *pcm, size_t samples) {
 
 void spkEnd(void) {
     gOpen = false;
-    // дочекатися, поки задача дограє й вимкне підсилювач
-    for (int i = 0; i < 300 && (xStreamBufferBytesAvailable(gStream) || gPlaying); i++) vTaskDelay(pdMS_TO_TICKS(20));
+    // дочекатися, поки задача дограє й вимкне підсилювач (до 60 с: у буфері буває 30+ с брифу, а 6 с
+    // відпускали динамік раніше, ніж дограв звук)
+    for (int i = 0; i < 3000 && (xStreamBufferBytesAvailable(gStream) || gPlaying); i++) vTaskDelay(pdMS_TO_TICKS(20));
     gLastUs = esp_timer_get_time();
     xSemaphoreGive(gLock);
 }
@@ -248,6 +267,7 @@ void spkBeep(SpkBeep b) {
     // Не чекаємо, поки дограє: звук іде в потік, далі його грає spkTask. Якщо зараз звучить
     // мова — сигнал пропускаємо
     if (xSemaphoreTake(gLock, 0) != pdTRUE) return;
+    gLead = LEAD_SHORT;
     gOpen = true;
     spkWrite(gChime[b], gChimeLen[b]);
     gOpen = false;

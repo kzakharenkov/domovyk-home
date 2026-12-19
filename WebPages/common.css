@@ -344,6 +344,11 @@ select:focus {
   white-space: nowrap;
 }
 
+/* телефон: значок пам'яті й перемикач мови не вміщаються в один рядок шапки — переносимо, а не вилазимо праворуч */
+@media (max-width: 480px) {
+  header { flex-wrap: wrap; row-gap: 6px; }
+}
+
 .mem-banner {
   margin: 10px;
   padding: 10px 12px;
@@ -356,3 +361,25 @@ select:focus {
 .mem-banner.mem-l2 { background: #ffebee; border-left: 5px solid #e53935; color: #b71c1c; }
 
 .btn[disabled] { opacity: .45; cursor: not-allowed; }
+
+/* ===== ВИБІР КОНТРОЛЕРА В ШАПЦІ (ctlswitch.js) ===== */
+
+.ctl-switch {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(40vw, 200px);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 3px 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(255,255,255,.55);
+  background: rgba(255,255,255,.15);
+  color: #fff;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.ctl-switch option {
+  color: #222;
+  background: #fff;
+}

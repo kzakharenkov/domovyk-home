@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 // Інструкція для людей, незнайомих із системою. Помічник віддає її моделі на питання «як…»
 // (інструмент get_guide). Писати простою мовою, без технічних термінів.
 

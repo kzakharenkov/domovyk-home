@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 """Генерує hardware/mains_detector/mains_detector.kicad_sch (KiCad 8) — детектор 230 В на оптопарі, 2 канали.
 
 Запуск:  python hardware/gen_mains_detector_sch.py

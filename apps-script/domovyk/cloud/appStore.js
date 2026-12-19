@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 // ============================================================
 // Магазин застосунків: реєстр типів (каталог) + інстанси
 // налаштувань на контролер.
@@ -344,7 +344,11 @@ function getStoreControllerData(controllerId) {
 // Перше відкриття сторінки: контролери, каталог, папка й дані контролера
 function getStoreBundle(controllerId) {
 
-  const controllers = getControllers();
+  // лише контролери на зв'язку: застосунок керує тим, що реально є на контролері, а до того, що
+  // мовчить, налаштування не дійдуть. Мовчать усі — показуємо всіх
+  const all = getControllers();
+  const live = all.filter(c => c.ageMin == null || c.ageMin <= 10);
+  const controllers = live.length ? live : all;
 
   const selected =
     controllers.some(c => c.id === controllerId)

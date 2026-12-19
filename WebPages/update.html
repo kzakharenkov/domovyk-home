@@ -6,8 +6,7 @@
 <title>Оновлення прошивки</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-<link rel="stylesheet"
-  href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<link rel="stylesheet" href="fa.css">
 <link rel="stylesheet" href="common.css">
 
 <style>
@@ -62,6 +61,14 @@ button:disabled { background: #aaa; }
   line-height: 1.5;
 }
 
+.node-hint {
+  font-size: .85em;
+  color: #ef6c00;
+  margin-top: 4px;
+  line-height: 1.45;
+}
+.node-hint:empty { display: none; }
+
 .node-status { font-size: .85em; font-weight: 600; }
 .node-status.ok   { color: #2e7d32; }
 .node-status.err  { color: #e53935; }
@@ -85,6 +92,11 @@ button:disabled { background: #aaa; }
 
 .hint { font-size: .85em; color: #666; margin-top: 8px; }
 </style>
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="app.webmanifest">
+  <meta name="theme-color" content="#24594A">
 </head>
 
 <body>
@@ -137,6 +149,22 @@ button:disabled { background: #aaa; }
   </div>
 </div>
 
+<div class="panel">
+  <h3><i class="fas fa-microphone"></i> Клавдія (голосовий помічник)</h3>
+  <div class="hint">Найпростіше — на сторінці самої Клавдії: вкладка «Система» → «Прошивка» → файл voicenode.bin (потрібен PIN Клавдії).</div>
+  <button id="voicePageBtn" onclick="openVoicePage()">Оновити на сторінці Клавдії</button>
+  <div class="hint">Або через контролер (на контролері ESP32-S3 образ Клавдії у флеш не вміщається — лише сторінкою Клавдії).</div>
+  <div id="voiceInfo" class="hint">Увійдіть, щоб побачити стан Клавдії.</div>
+  <input type="file" id="voiceFw" accept=".bin" disabled>
+  <button id="voiceUploadBtn" onclick="uploadVoiceFw()" disabled>Завантажити прошивку</button>
+  <button id="voiceGoBtn" onclick="voiceGo()" disabled>Оновити Клавдію</button>
+  <button id="voiceCancelBtn" class="btn-secondary" onclick="voiceCancel()" disabled>Скасувати</button>
+  <div class="hint">
+    Файл — voicenode.bin зі збірки voicenode. Клавдія раз на хвилину питає контролер, тож оновлення
+    почнеться протягом хвилини після натискання. Якщо новий образ не запуститься, вона сама повернеться до старого.
+  </div>
+</div>
+
 <div id="toast" class="toast"></div>
 </div>
 
@@ -148,6 +176,11 @@ let statusTimer = null;
 let lastStatus = '';
 let lastDevicesTs = 0;
 const DEVICES_REFRESH = 30000;   // devices.json читаємо рідко: обробник тримає SdLock
+// Рівень сигналу вузлів (/api/link/stats): зі слабким сигналом пакети вузла ще доходять до контролера,
+// а команди контролера (ACK, оновлення, опитування) — губляться: завдання висить у «очікує вузол» (2026-12-07)
+let linkStats = {};   // MAC (верхній регістр) → { rssi, avg, … }
+let lastLinkTs = 0;
+const WEAK_RSSI = -85;   // дБм: середнє слабше — попередження на картці
 
 /* ===== TOAST ===== */
 function showToast(msg, error=false) {
@@ -204,8 +237,10 @@ function startSession(token) {
   document.getElementById('uploadBtn').disabled = false;
   document.getElementById('cancelBtn').disabled = false;
 
+  setVoiceEnabled(true);
   refreshNodes(true);
-  if (!statusTimer) statusTimer = setInterval(refreshNodes, 4000);
+  refreshVoice();
+  if (!statusTimer) statusTimer = setInterval(() => { refreshNodes(); refreshVoice(); }, 4000);
 }
 
 // Контролер тримає один токен UI на всіх: вхід з іншої сторінки робить наш недійсним
@@ -217,6 +252,7 @@ function endSession() {
   document.getElementById('firmware').disabled = true;
   document.getElementById('uploadBtn').disabled = true;
   document.getElementById('cancelBtn').disabled = true;
+  setVoiceEnabled(false);
   document.getElementById('nodes').className = 'hint';
   document.getElementById('nodes').dataset.ids = '';
   document.getElementById('nodes').textContent =
@@ -255,17 +291,28 @@ async function startOTA() {
     return;
   }
 
+  // Дозвіл: 401 — невірний PIN; 503 BUSY — контролер саме обмінюється з хмарою (повторюємо самі);
+  // 503 LOW_MEMORY — замало пам'яті, показуємо пояснення контролера (перезапустити й повторити)
   let otaToken;
   try {
-    const r = await fetch("/api/auth/ota", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({ pin })
-    });
-    if (!r.ok) throw new Error();
-    otaToken = await r.text();
+    for (let i = 0; ; i++) {
+      const r = await fetch("/api/auth/ota", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ pin })
+      });
+      const t = await r.text();
+      if (r.ok) { otaToken = t; break; }
+      if (r.status === 503 && t.startsWith("BUSY") && i < 10) {
+        showToast("Контролер зайнятий обміном із хмарою — чекаю…");
+        await new Promise(res => setTimeout(res, 3000));
+        continue;
+      }
+      showToast(r.status === 401 ? "Невірний PIN" : (t || "Помилка дозволу OTA"), true);
+      return;
+    }
   } catch {
-    showToast("Невірний PIN", true);
+    showToast("Контролер не відповідає", true);
     return;
   }
 
@@ -280,8 +327,11 @@ async function startOTA() {
   };
 
   xhr.onload = () => {
-    if (xhr.status === 200) {
+    if (xhr.status === 200 && xhr.responseText === "OK") {
       showToast("Оновлення завершено. Перезавантаження...");
+    } else if (xhr.status === 200) {
+      // FAIL — прошивку не записано, контролер перезапускається зі старою (напр. образ для іншого чипа)
+      showToast(xhr.responseText.startsWith("FAIL:") ? xhr.responseText.slice(5).trim() : "Помилка OTA", true);
     } else {
       showToast("Помилка OTA", true);
     }
@@ -342,6 +392,7 @@ function renderNodes(devices) {
           <span class="node-status" id="st_${d.nodeid}"></span>
         </div>
         <div class="node-meta" id="meta_${d.nodeid}"></div>
+        <div class="node-hint" id="hint_${d.nodeid}"></div>
         <div class="node-actions">
           <button class="btn-secondary" id="q_${d.nodeid}" onclick="queryNode(${d.nodeid})">Опитати</button>
           <input type="file" accept=".bin" id="fw_${d.nodeid}">
@@ -361,9 +412,26 @@ function renderNodes(devices) {
     stEl.className = 'node-status ' + st.cls;
     stEl.textContent = st.text;
 
+    const link = linkStats[String(d.addr || '').toUpperCase()];
+    const rssi = link ? (link.avg ?? link.rssi) : null;
+    const weak = rssi !== null && rssi < WEAK_RSSI;
     document.getElementById('meta_' + id).innerHTML = (fw.variant
       ? `${esc(fw.variant)} · v${esc(fw.ver)} · flash ${fw.flash} КБ · вільно ${fw.free} КБ<br>опитано: ${seen}`
-      : 'ще не опитано') + relay;
+      : 'ще не опитано') + relay + (rssi !== null ? `<br>сигнал ${rssi} дБм` : '');
+
+    // Пояснення: чому вузол не бере команду
+    const waiting = st.cls === 'wait' && st.text.startsWith('очікує');
+    const hints = [];
+    if (waiting)
+      hints.push('Датчик на батареях бере команду лише тоді, коли прокидається: спрацюйте ним (або натисніть Wake).');
+    if (weak)
+      hints.push(`Слабкий сигнал (${rssi} дБм): пакети вузла до контролера доходять, а команди контролера — оновлення, опитування, підтвердження подій — губляться. На час оновлення піднесіть вузол ближче до контролера; постійно — поставте ближче або через ретранслятор.`);
+    else if (waiting)
+      hints.push('Чекає довго — найчастіше слабкий сигнал: піднесіть вузол ближче до контролера й розбудіть ще раз.');
+    // кожна підказка — окремим елементом: i18n перекладає текст елемента цілком
+    const hintEl = document.getElementById('hint_' + id);
+    const hintHtml = hints.map(h => `<div>${esc(h)}</div>`).join('');
+    if (hintEl.dataset.src !== hintHtml) { hintEl.dataset.src = hintHtml; hintEl.innerHTML = hintHtml; }
 
     const canUpdate = !d.viaId && !!fw.variant;
     document.getElementById('q_' + id).disabled = !!d.viaId;
@@ -392,6 +460,15 @@ async function refreshNodes(force = false) {
       if (dev.ok) {
         devicesCache = (await dev.json()).devices || [];
         lastDevicesTs = Date.now();
+      }
+    }
+    // рівень сигналу — раз на 15 с (без токена, той самий ендпойнт, що на «Пристроях»)
+    if (force || Date.now() - lastLinkTs > 15000) {
+      lastLinkTs = Date.now();
+      const ls = await fetch('/api/link/stats').then(r => r.ok ? r.json() : null).catch(() => null);
+      if (ls) {
+        linkStats = {};
+        (ls.links || []).forEach(l => { linkStats[String(l.addr).toUpperCase()] = l; });
       }
     }
     lastStatus = status;
@@ -436,6 +513,80 @@ async function updateNode(id) {
     input.value = '';
     showToast('Прошивку прийнято, чекаємо вузол');
     refreshNodes(true);
+  }
+}
+
+/* ===== OTA Клавдії ===== */
+const VOICE_BTNS = ['voiceFw', 'voiceUploadBtn', 'voiceGoBtn', 'voiceCancelBtn'];
+const VOICE_STATE = { idle: 'чекає', dl: 'завантажує', ok: 'образ записано, перезапуск', err: 'помилка' };
+
+function setVoiceEnabled(on) {
+  VOICE_BTNS.forEach(id => document.getElementById(id).disabled = !on);
+}
+
+// Сторінка Клавдії — одразу на вкладці «Система»; адреса — з останнього звернення Клавдії до контролера
+let voiceIp = '';
+function openVoicePage() {
+  window.open(`http://${voiceIp || 'voicenode.local'}/#sys`, '_blank');
+}
+async function refreshVoice() {
+  if (!uiToken) return;
+  try {
+    const r = await fetch(`/api/voice/fw/status?token=${encodeURIComponent(uiToken)}`);
+    if (r.status === 401 || r.status === 403) { endSession(); return; }
+    if (!r.ok) return;
+    const d = await r.json();
+    const lines = [];
+    lines.push(d.file
+      ? `На контролері: версія <b>${esc(d.file.version)}</b>, ${Math.round(d.file.size / 1024)} КБ`
+      : 'На контролері прошивки Клавдії ще немає.');
+    if (!d.node) lines.push('Клавдія ще не зверталась до контролера (з моменту його старту).');
+    else {
+      const n = d.node;
+      if (/^[\d.]+$/.test(n.ip || '')) voiceIp = n.ip;
+      const ago = n.ago < 120 ? `${n.ago} с тому` : `${Math.round(n.ago / 60)} хв тому`;
+      let st = VOICE_STATE[n.state] || esc(n.state);
+      if (n.state === 'dl' && n.p >= 0) st += ` ${n.p}%`;
+      if (n.state === 'err' && n.err) st += `: ${esc(n.err)}`;
+      lines.push(`Клавдія (${esc(n.ip)}): версія <b>${esc(n.version)}</b>, ${st}, на зв'язку ${ago}`);
+      if (d.file && n.version === d.file.version && !d.go) lines.push('✓ Клавдія на версії з контролера.');
+    }
+    if (d.go) lines.push('⏳ Оновлення запитано — Клавдія забере його протягом хвилини.');
+    const box = document.getElementById('voiceInfo');
+    box.className = '';
+    box.innerHTML = lines.join('<br>');
+    document.getElementById('voiceGoBtn').disabled = !d.file || d.go;
+    document.getElementById('voiceCancelBtn').disabled = !d.go;
+  } catch { /* наступне оновлення за таймером */ }
+}
+
+async function uploadVoiceFw() {
+  const input = document.getElementById('voiceFw');
+  const file = input.files[0];
+  if (!file) { showToast("Оберіть файл прошивки", true); return; }
+  const formData = new FormData();
+  formData.append("firmware", file);
+  const t = encodeURIComponent(uiToken);
+  if (await nodeRequest(`/api/voice/fw/upload?token=${t}`, { method: 'POST', body: formData })) {
+    input.value = '';
+    showToast('Прошивку Клавдії збережено на контролері');
+    refreshVoice();
+  }
+}
+
+async function voiceGo() {
+  const t = encodeURIComponent(uiToken);
+  if (await nodeRequest(`/api/voice/fw/start?token=${t}`, { method: 'POST' })) {
+    showToast('Оновлення запитано');
+    refreshVoice();
+  }
+}
+
+async function voiceCancel() {
+  const t = encodeURIComponent(uiToken);
+  if (await nodeRequest(`/api/voice/fw/cancel?token=${t}`, { method: 'POST' })) {
+    showToast('Запит скасовано');
+    refreshVoice();
   }
 }
 

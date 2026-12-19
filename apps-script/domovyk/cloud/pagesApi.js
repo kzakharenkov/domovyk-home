@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 function serverGetWeatherConfig() {
   
   return getWeatherConfig();
@@ -32,6 +32,11 @@ function serverGetSchedulerData(id){
 function serverqueueSaveScheduler(id,schedules){
  
  return queueSaveScheduler(id,schedules);
+}
+
+function serverForgetController(id){
+
+ return forgetController(id);
 }
 
 function serverGetSettingsData(id){
@@ -242,4 +247,22 @@ function serverAssistantRevokeKey(id) {
 
 function serverAssistantGetLog() {
   return assistantGetLog();
+}
+
+// ================== Читання значень ззовні (readApi.js) ==================
+
+function serverReadAccessGet() {
+  return readAccessGet();
+}
+
+function serverReadAccessSaveAllow(allow) {
+  return readAccessSaveAllow(allow);
+}
+
+function serverReadAccessNewKey() {
+  return readAccessNewKey();
+}
+
+function serverReadAccessDisable() {
+  return readAccessDisable();
 }

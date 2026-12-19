@@ -4,12 +4,15 @@
   <meta charset="UTF-8">
 <script src="i18n.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SD Manager</title>
-  <link rel="icon" type="image/png" sizes="32x32"
-        href="https://cdn-icons-png.flaticon.com/512/1946/1946488.png">
-  <link rel="stylesheet"
-        href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+  <title>Файли</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="app.webmanifest">
+  <meta name="theme-color" content="#24594A">
+  <link rel="stylesheet" href="fa.css">
   <link rel="stylesheet" href="common.css">
+<script src="ctlswitch.js" defer></script>
   <style>
   .toolbar {
     display: flex;
@@ -140,8 +143,8 @@
   <button class="header-back" onclick="history.back()">
     <i class="fas fa-arrow-left"></i>
   </button>
-  <i class="fas fa-sd-card"></i>
-  SD Manager
+  <i class="fas fa-folder-open"></i>
+  Файли
 </header>
 
 <div class="container">
@@ -160,7 +163,12 @@
       <button class="btn btn-primary" onclick="upload()">
         <i class="fas fa-upload"></i> Завантажити
       </button>
+
+      <button class="btn btn-secondary" id="sdCheckBtn" onclick="sdCheck()">
+        <i class="fas fa-shield-halved"></i> Перевірити файли
+      </button>
     </div>
+    <div id="sdCheckStatus" class="file-summary"></div>
 
     <div id="crumbs" class="crumbs"></div>
 
@@ -314,7 +322,7 @@ function renderCrumbs() {
     box.appendChild(b);
   };
 
-  add('SD', '/', parts.length === 0);
+  add('Файли', '/', parts.length === 0);
 
   let path = '';
   parts.forEach((part, i) => {
@@ -487,6 +495,51 @@ async function upload() {
 
   input.value = '';
   loadFiles();
+}
+
+// Перевірка файлів контролера за підписаним маніфестом (/api/sdfill): сторінки, звуки, шаблони.
+// Бракує файлу або він пошкоджений — контролер завантажить його з релізу й звірить хеш.
+// Ваші налаштування (*.json) і звуки, які вже є, не перезаписуються.
+let sdCheckTimer = null;
+
+async function sdCheck() {
+  const ok = await uiConfirm('Контролер звірить сторінки, звуки й шаблони на контролері з підписаним списком файлів поточної версії. ' +
+    'Відсутні або пошкоджені файли завантажить з релізу. Ваші налаштування не змінюються. Перевірка триває кілька хвилин.',
+    'Перевірити файли');
+  if (!ok) return;
+
+  const res = await fetch(`/api/sdfill/start?full=1&token=${urlToken}`, { method: 'POST' });
+  if (!res.ok) { await uiAlert('Не вдалося запустити перевірку (HTTP ' + res.status + ')', 'Помилка'); return; }
+
+  document.getElementById('sdCheckBtn').disabled = true;
+  clearInterval(sdCheckTimer);
+  sdCheckTimer = setInterval(sdCheckPoll, 1500);
+  sdCheckPoll();
+}
+
+async function sdCheckPoll() {
+  const box = document.getElementById('sdCheckStatus');
+  let j;
+  try { j = await (await fetch('/api/sdfill/status')).json(); } catch (e) { return; }
+
+  if (j.state === 'manifest') { box.textContent = 'Завантаження списку файлів…'; return; }
+  if (j.state === 'files') {
+    box.textContent = 'Перевірено ' + j.idx + ' з ' + (j.total || '…') + (j.fetched ? ', завантажено ' + j.fetched : '') +
+      (j.file ? ' — ' + j.file : '');
+    return;
+  }
+
+  clearInterval(sdCheckTimer);
+  document.getElementById('sdCheckBtn').disabled = false;
+
+  if (j.state === 'done') {
+    box.textContent = j.failed
+      ? 'Перевірку завершено: завантажено ' + j.fetched + ', не вдалося ' + j.failed
+      : (j.fetched ? 'Перевірку завершено: відновлено файлів — ' + j.fetched : 'Перевірку завершено: усі файли на місці');
+    loadFiles();
+  } else if (j.state === 'error') {
+    box.textContent = 'Помилка: ' + (j.error || 'невідома') + ' — контролер повторить сам за хвилину';
+  }
 }
 
 loadFiles();

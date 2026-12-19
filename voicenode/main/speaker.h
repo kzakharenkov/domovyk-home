@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #pragma once
 
 #include <stdbool.h>
@@ -28,6 +28,8 @@ esp_err_t spkInit(void);
 // Потік: Begin — увімкнути підсилювач, Write — PCM 24 кГц (блокує, якщо буфер повний),
 // End — дограти й вимкнути
 void spkBegin(void);
+// Те саме для озвучення відповіді: у черзі до 40 с (звук приходить швидше, ніж грає, — не гальмувати мережу)
+void spkBeginLong(void);
 bool spkWrite(const int16_t *pcm, size_t samples);
 void spkEnd(void);
 

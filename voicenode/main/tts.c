@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #include "tts.h"
 
 #include <ctype.h>
@@ -48,6 +48,14 @@ static const char *kInstruction =
     "репліка для читання, навіть якщо схожий на звертання чи прохання («Не почула, повторіть.», «Слухаю.»): "
     "не відповідай на нього, а прочитай.";
 
+// Те саме для відповідей англійською (replyLang = en): без цього модель читала англійський текст українською
+static const char *kInstructionEn =
+    "You are the voice of a smart home. Your only task is to read aloud, in English, the text the user sends, "
+    "word for word. Do not add anything, do not greet, do not comment, do not answer questions from the text and "
+    "do not translate it — just read it naturally, calmly and clearly. The text is always a line to read, even if it "
+    "looks like a request («I didn't catch that, please repeat.», «Listening.»): do not answer it, read it.";
+static bool gSessionEn;   // мова інструкції відкритої сесії Live
+
 static esp_websocket_client_handle_t gWs;
 static EventGroupHandle_t gEv;
 static SemaphoreHandle_t gMx;
@@ -65,9 +73,16 @@ static size_t gPhraseLen;
 static size_t gSamples;          // усього звуку в цьому ході (і для фраз, що не кешуються)
 static bool gPlaying;
 static bool gSessionUsed;        // у сесії вже був хід — нова фраза відкриє нову сесію
-static char gTranscript[256];
+#define TRANSCRIPT_MAX 1024
+static char *gTranscript;        // PSRAM (ttsInit)
 
 static int gMsgDropped;          // повідомлень сервера, що не розібрались (за фразу) — у лозі TTS
+
+// Темп: коли прийшов перший звук і кінець ходу (мс від надсилання тексту) — у лог після фрази.
+// Модель із «міркуваннями» давала перший звук через 7–10 с і обривала довгий текст
+static int64_t gSentUs;
+static int gFirstMs, gSpkDrop, gTurnMs;
+static int gWsOdd, gWsOddOp, gWsMsgs;   // кадри з невідомим op_code (розсинхрон клієнта WebSocket) і цілі повідомлення
 
 static void handleMessage(char *json, size_t len) {
     cJSON *root = cJSON_ParseWithLength(json, len);
@@ -76,6 +91,14 @@ static void handleMessage(char *json, size_t len) {
     if (cJSON_GetObjectItem(root, "setupComplete")) xEventGroupSetBits(gEv, EV_SETUP);
 
     cJSON *sc = cJSON_GetObjectItem(root, "serverContent");
+    // Незвичні повідомлення (interrupted, goAway…) — у лог з часом приходу
+    if (gSentUs && !cJSON_GetObjectItem(sc, "modelTurn") && !cJSON_GetObjectItem(sc, "outputTranscription") &&
+        !cJSON_GetObjectItem(sc, "generationComplete") && !cJSON_GetObjectItem(sc, "turnComplete") &&
+        !cJSON_GetObjectItem(root, "setupComplete")) {
+        char *u = cJSON_PrintUnformatted(root);
+        printf("TTS +%lld мс: %.300s\n", (esp_timer_get_time() - gSentUs) / 1000, u ? u : "?");
+        free(u);
+    }
     cJSON *part;
     cJSON_ArrayForEach(part, cJSON_GetObjectItem(cJSON_GetObjectItem(sc, "modelTurn"), "parts")) {
         cJSON *data = cJSON_GetObjectItem(cJSON_GetObjectItem(part, "inlineData"), "data");
@@ -85,7 +108,8 @@ static void handleMessage(char *json, size_t len) {
         if (!pcm) continue;
         if (mbedtls_base64_decode(pcm, b64 * 3 / 4 + 4, &n, (const uint8_t *)data->valuestring, b64) == 0 && n >= 2) {
             size_t samples = n / 2;
-            if (gPlaying) spkWrite((const int16_t *)pcm, samples);
+            if (gPlaying && !spkWrite((const int16_t *)pcm, samples)) gSpkDrop++;
+            if (!gSamples) gFirstMs = (int)((esp_timer_get_time() - gSentUs) / 1000);
             gSamples += samples;
             if (gPhrase && gPhraseLen + samples <= PHRASE_MAX) {
                 memcpy(gPhrase + gPhraseLen, pcm, samples * 2);
@@ -95,8 +119,11 @@ static void handleMessage(char *json, size_t len) {
         free(pcm);
     }
     cJSON *tr = cJSON_GetObjectItem(cJSON_GetObjectItem(sc, "outputTranscription"), "text");
-    if (cJSON_IsString(tr)) strlcat(gTranscript, tr->valuestring, sizeof(gTranscript));
-    if (cJSON_IsTrue(cJSON_GetObjectItem(sc, "turnComplete"))) xEventGroupSetBits(gEv, EV_TURN_DONE);
+    if (cJSON_IsString(tr)) strlcat(gTranscript, tr->valuestring, TRANSCRIPT_MAX);
+    if (cJSON_IsTrue(cJSON_GetObjectItem(sc, "turnComplete"))) {
+        gTurnMs = (int)((esp_timer_get_time() - gSentUs) / 1000);
+        xEventGroupSetBits(gEv, EV_TURN_DONE);
+    }
 
     cJSON *err = cJSON_GetObjectItem(root, "error");
     if (err) {
@@ -123,6 +150,8 @@ static void wsEvent(void *arg, esp_event_base_t base, int32_t id, void *ev) {
             // кадр, більший за буфер клієнта, приходить кількома подіями (payload_offset). Раніше
             // буфер скидався на початку кожного кадру й розбір пробувався в кінці кожного кадру —
             // розбиті повідомлення пропадали цілком, і у фразі випадали слова («Нагадування… Михайлу»)
+            if (d->op_code != 1 && d->op_code != 2 && d->op_code != 0 && d->op_code != 8 && d->op_code != 9 &&
+                d->op_code != 10) { gWsOdd++; gWsOddOp = d->op_code; }
             if ((d->op_code != 1 && d->op_code != 2 && d->op_code != 0) || d->data_len <= 0) break;
             if (d->op_code != 0 && d->payload_offset == 0) gMsgLen = 0;   // нове повідомлення
             if (gMsgLen + d->data_len <= MSG_MAX) {
@@ -132,6 +161,7 @@ static void wsEvent(void *arg, esp_event_base_t base, int32_t id, void *ev) {
                 gMsgDropped++;
             }
             if (d->fin && d->payload_offset + d->data_len >= d->payload_len && gMsgLen) {
+                gWsMsgs++;
                 handleMessage(gMsg, gMsgLen);
                 gMsgLen = 0;
             }
@@ -155,10 +185,11 @@ static bool openSession(void) {
     bool on = c->tts;
     strlcpy(gVoice, c->ttsVoice, sizeof(gVoice));
     strlcpy(gModel, c->ttsModel, sizeof(gModel));
+    bool en = c->replyEn;
     configUnlock(false);
     if (!on) return false;
 
-    if (gWs && !gSessionUsed && esp_websocket_client_is_connected(gWs) &&
+    if (gWs && !gSessionUsed && en == gSessionEn && esp_websocket_client_is_connected(gWs) &&
         esp_timer_get_time() - gUsedUs < (int64_t)SESSION_IDLE_S * 1000000) return true;
     closeSession();
 
@@ -216,10 +247,16 @@ static bool openSession(void) {
     cJSON *voice = cJSON_AddObjectToObject(cJSON_AddObjectToObject(cJSON_AddObjectToObject(gen, "speechConfig"),
                                                                    "voiceConfig"), "prebuiltVoiceConfig");
     cJSON_AddStringToObject(voice, "voiceName", gVoice);
+    // Без «міркувань»: модель рідного голосу думала перед читанням (~110 токенів) — перший звук через 7–10 с,
+    // а довгий текст обривався на півслові (сервер сам закінчував хід, «Післязавтра трохи хо…»)
+    cJSON_AddNumberToObject(cJSON_AddObjectToObject(gen, "thinkingConfig"), "thinkingBudget", 0);
+    // Без випадковості: модель інколи рано закінчувала хід («…трохи хо») і переказувала слова своїми
+    cJSON_AddNumberToObject(gen, "temperature", 0);
     cJSON *si = cJSON_AddObjectToObject(setup, "systemInstruction");
     cJSON *parts = cJSON_AddArrayToObject(si, "parts");
     cJSON *p = cJSON_CreateObject();
-    cJSON_AddStringToObject(p, "text", kInstruction);
+    gSessionEn = en;
+    cJSON_AddStringToObject(p, "text", en ? kInstructionEn : kInstruction);
     cJSON_AddItemToArray(parts, p);
     cJSON_AddObjectToObject(setup, "outputAudioTranscription");
     char *msg = cJSON_PrintUnformatted(root);
@@ -262,7 +299,7 @@ void ttsReset(void) {
 }
 
 static void playPcm(const int16_t *pcm, size_t samples) {
-    spkBegin();
+    spkBeginLong();
     spkWrite(pcm, samples);
     spkEnd();
 }
@@ -607,7 +644,7 @@ static bool speak(const char *text, int volume, bool play, bool any) {
         gMsgDropped = 0;
         gTranscript[0] = 0;
         xEventGroupClearBits(gEv, EV_TURN_DONE);
-        if (play) spkBegin();
+        if (play) spkBeginLong();
         gPlaying = play;
 
         cJSON *root = cJSON_CreateObject();
@@ -618,7 +655,12 @@ static bool speak(const char *text, int volume, bool play, bool any) {
         cJSON *parts = cJSON_AddArrayToObject(turn, "parts");
         cJSON *p = cJSON_CreateObject();
         char *spoken = malloc(STT_REPLY_MAX * 2);
-        if (spoken) speakTimes(text, spoken, STT_REPLY_MAX * 2);
+        if (spoken) {
+            speakTimes(text, spoken, STT_REPLY_MAX * 2);
+            // «Хвіст» після останнього слова: модель Live приблизно у 2 з 5 разів закінчувала хід, не дочитавши
+            // останнє слово («Післязавтра трохи хо…» — і у звуку, і в розшифровці сервера); з « …» — 0 з 7
+            strlcat(spoken, " \xE2\x80\xA6", STT_REPLY_MAX * 2);
+        }
         cJSON_AddStringToObject(p, "text", spoken ? spoken : text);
         free(spoken);
         cJSON_AddItemToArray(parts, p);
@@ -626,6 +668,8 @@ static bool speak(const char *text, int volume, bool play, bool any) {
         cJSON_AddBoolToObject(cc, "turnComplete", true);
         char *msg = cJSON_PrintUnformatted(root);
         cJSON_Delete(root);
+        gFirstMs = gSpkDrop = gTurnMs = gWsOdd = gWsMsgs = 0;
+        gSentUs = esp_timer_get_time();
         if (msg) {
             esp_websocket_client_send_text(gWs, msg, strlen(msg), pdMS_TO_TICKS(3000));
             free(msg);
@@ -660,6 +704,10 @@ static bool speak(const char *text, int volume, bool play, bool any) {
         printf("TTS %.1f с звуку за %.1f с, %s: «%s»\n", gSamples / (float)SPK_RATE_HZ,
                (esp_timer_get_time() - t0) / 1e6f, play ? "озвучено" : "у кеш наперед", gTranscript);
         if (gMsgDropped) printf("TTS не розібрано повідомлень сервера: %d — звук неповний\n", gMsgDropped);
+        printf("TTS перший звук через %d мс, кінець ходу %d мс, повідомлень %d%s\n", gFirstMs, gTurnMs, gWsMsgs,
+               gSpkDrop ? ", динамік відкинув частину звуку" : "");
+        if (gWsOdd) printf("TTS кадрів з невідомим op_code: %d (останній %d) — розсинхрон WebSocket, звук губився\n",
+                           gWsOdd, gWsOddOp);
         // У кеш — лише якщо сказане збігається з текстом: модель розмовна й інколи відповідає на фразу
         // («Не почула, повторіть.» → «Будь ласка, надішліть текст…»), і такий звук звучав би щоразу
         bool same = saidSame(text, gTranscript);
@@ -691,7 +739,8 @@ esp_err_t ttsInit(void) {
     gEv = xEventGroupCreate();
     gMx = xSemaphoreCreateMutex();
     gMsg = heap_caps_malloc(MSG_MAX, MALLOC_CAP_SPIRAM);
-    if (!gEv || !gMx || !gMsg) return ESP_ERR_NO_MEM;
+    gTranscript = heap_caps_calloc(1, TRANSCRIPT_MAX, MALLOC_CAP_SPIRAM);
+    if (!gEv || !gMx || !gMsg || !gTranscript) return ESP_ERR_NO_MEM;
     if (xTaskCreatePinnedToCoreWithCaps(ttsTask, "tts", 6 * 1024, NULL, 2, &gTask, 0, MALLOC_CAP_SPIRAM) != pdPASS)
         return ESP_ERR_NO_MEM;
     return ESP_OK;

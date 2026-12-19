@@ -2,7 +2,7 @@
 <html lang="uk" class="gas-app">
 <head>
   <meta charset="UTF-8">
-  <title>Статус системи</title>
+  <title>Домовик</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <base target="_top">
   <link rel="stylesheet"
@@ -32,6 +32,9 @@
       text-align: center;
       color: inherit;
     }
+    /* заголовок і перемикач мови в одному рядку: перемикач не накриває дату */
+    .title-row { display: flex; align-items: center; gap: 8px; padding-right: 8px; }
+    .title-row h1 { flex: 1; min-width: 0; }
 
     /* ===== STATUS BAR ===== */
 .status-bar {
@@ -49,6 +52,19 @@
 }
 
 /* sensor item */
+.stale-notes {
+  margin: 0 0 8px;
+}
+
+.stale-note {
+  font-size: .9em;
+  color: #8a6d00;
+  background: #fff8e1;
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin-bottom: 6px;
+}
+
 .status-sensor {
   display: flex;
   align-items: center;
@@ -136,6 +152,23 @@
 }
 
 
+
+.weather-ico {
+  font-size: 1.5em;
+  line-height: 1.2;
+}
+
+.weather-sun {
+  min-height: 1.2em;
+  color: #c77700;
+  font-weight: 600;
+}
+
+.weather-sun-note {
+  font-size: 0.75em;
+  color: #c77700;
+  margin-top: 2px;
+}
 
 .weather-hour img {
   width: 28px;
@@ -644,7 +677,7 @@ html body #appsGrid.apps-grid .app-card {
 
 <body>
 
-<h1 id="pageTitle">Поточний стан</h1>
+<div class="title-row"><h1 id="pageTitle">Поточний стан</h1><span data-i18n-slot></span></div>
 <div class="status-bar" id="statusBar"></div>
 <div id="tooltip" class="tooltip hidden"></div>	
 <!-- ===== WEATHER PANEL ===== -->
@@ -653,6 +686,7 @@ html body #appsGrid.apps-grid .app-card {
   <div class="weather-hours" id="weatherHours"></div>
 </div>
 <div class="info-panel" id="infoPanel"></div>
+<div class="stale-notes" id="staleNotes"></div>
 <section class="apps-section">
   <h2>Застосунки</h2>
   <div class="apps-grid" id="appsGrid"></div>
@@ -722,12 +756,6 @@ html body #appsGrid.apps-grid .app-card {
 	<i class="fas fa-comments"></i>
 	</button>
 
-  <div class="footer-controller">
-    <label for="controllerSelect">Оберіть контролер:</label>
-    <select id="controllerSelect">
-      <option value="">Завантаження списку...</option>
-    </select>
-  </div>
 	
   </div>
 </footer>
@@ -946,51 +974,80 @@ function updateTitle() {
     `Поточний стан на ${localTimeInfo.iso}`;
 }
 
-let WEATHER_API_KEY = "";
 let LAT = 0;
 let LON = 0;
+let SOLAR = {};   // { "РРРР-ММ-ДД ГГ": кВт·год } — прогноз сонця енергоменеджера
 
+// Код погоди WMO (Open-Meteo) → значок
+// значки — HTML-сутностями: HtmlService ламає сторінку на 4-байтних символах (емодзі) у скрипті
+function weatherIcon(code, isDay) {
+  if (code === 0) return isDay ? '&#x2600;&#xFE0F;' : '&#x1F319;';
+  if (code <= 2) return isDay ? '&#x1F324;&#xFE0F;' : '&#x2601;&#xFE0F;';
+  if (code === 3) return '&#x2601;&#xFE0F;';
+  if (code <= 48) return '&#x1F32B;&#xFE0F;';
+  if (code <= 57) return '&#x1F326;&#xFE0F;';
+  if (code <= 67) return '&#x1F327;&#xFE0F;';
+  if (code <= 77) return '&#x1F328;&#xFE0F;';
+  if (code <= 82) return '&#x1F327;&#xFE0F;';
+  if (code <= 86) return '&#x1F328;&#xFE0F;';
+  return '&#x26C8;&#xFE0F;';
+}
+
+// Прогноз — з Open-Meteo без ключа. Запит іде з браузера (IP глядача), а не з Google,
+// тож спільний ліміт IP Google його не стосується
 async function loadWeather() {
   try {
-    const url = 'https://api.weatherapi.com/v1/forecast.json' +
-            '?key=' + WEATHER_API_KEY +
-            '&q=' + LAT + ',' + LON +
-            '&days=2' +
-            '&aqi=no&alerts=no';
+    if (!LAT && !LON) return;
+    const url =
+      'https:' + '/' + '/' + 'api.open-meteo.com/v1/forecast?latitude=' + LAT + '&longitude=' + LON +
+      '&hourly=temperature_2m,weather_code,is_day&forecast_days=2&timezone=auto';
 
     const res = await fetch(url);
     const data = await res.json();
 
-    const now = new Date();
-    const allHours = [
-      ...data.forecast.forecastday[0].hour,
-      ...data.forecast.forecastday[1].hour
-    ];
-
-    // 24 години від поточної
-    const next24h = allHours
-      .filter(h => new Date(h.time) >= now)
+    const h = data.hourly;
+    const next24h = h.time
+      .map((t, i) => ({ time: t.replace('T', ' '), temp_c: h.temperature_2m[i], code: h.weather_code[i], day: h.is_day[i] }))
+      .filter(x => new Date(x.time.replace(' ', 'T')).getTime() >= Date.now() - 3600000)
       .slice(0, 24);
 
     const container = document.getElementById('weatherHours');
     container.innerHTML = '';
+
+    // рядок сонця — лише коли енергоменеджер дав прогноз
+    const hasSun = Object.keys(SOLAR).length > 0;
 
     next24h.forEach(h => {
       const hour = document.createElement('div');
       hour.className = 'weather-hour';
 
       const time = h.time.split(' ')[1];
+      const sun = SOLAR[h.time.slice(0, 13)];
 
-      hour.title = `${time} — ${h.temp_c}°C`;
+      // без вкладених шаблонних рядків — HtmlService їх не розуміє
+      hour.title = time + ' — ' + h.temp_c + '°C' +
+        (sun ? '; сонце ≈ ' + sun.toFixed(1) + ' кВт·год за годину' : '');
 
-      hour.innerHTML = `
-        <div>${time}</div>
-        <img src="https:${h.condition.icon}" alt="">
-        <div>${Math.round(h.temp_c)}°</div>
-      `;
+      hour.innerHTML =
+        '<div>' + time + '</div>' +
+        '<div class="weather-ico">' + weatherIcon(h.code, h.day) + '</div>' +
+        '<div>' + Math.round(h.temp_c) + '°</div>' +
+        (hasSun ? '<div class="weather-sun">' + (sun ? sun.toFixed(1) : '') + '</div>' : '');
 
       container.appendChild(hour);
     });
+
+    if (hasSun) {
+      const note = document.createElement('div');
+      note.className = 'weather-sun-note';
+      // сума погодинного прогнозу енергоменеджера за показані години
+      const total = next24h.reduce((s, x) => s + (SOLAR[x.time.slice(0, 13)] || 0), 0);
+      note.textContent = '☀ Генерація: ' + total.toFixed(1) + ' кВт·год';
+      note.title = 'Прогноз сонячної генерації енергоменеджера за показані години; під кожною годиною — кВт·год за цю годину';
+      container.after(note);
+      const old = container.parentNode.querySelectorAll('.weather-sun-note');
+      for (let i = 0; i < old.length - 1; i++) old[i].remove();
+    }
 
   } catch (e) {
     console.error('Weather load error', e);
@@ -1266,7 +1323,7 @@ document.getElementById('appModal')
       closeAppModal();
   });
 
-const APP_URL = <?!= JSON.stringify(APP_URL) ?>;
+const APP_URL = <?!= JSON.stringify(APP_URL).split('/').join('\\/') ?>;   // адреса з \/ замість / — HtmlService вирізає подвійний слеш
 
 // Apps Script рендерить сторінку у вкладеному iframe
 // (userCodeAppPanel) — window.location.href навігує лише цей
@@ -1280,48 +1337,16 @@ function navigateTop(url) {
   }
 }
 
-function goToScheduler() {
- const controllerId =
-    document.getElementById(
-      'controllerSelect'
-    ).value;
-
-  if (!controllerId)
-  {
-    showTooltip('Оберіть контролер');
-    return;
-  }
-
-  navigateTop(
-    APP_URL + '?page=scheduler' +
-    '&controllerId=' +
-    encodeURIComponent(
-      controllerId
-    )
-  );
+function goToScheduler()
+{
+  // контролер вибирається на самій сторінці
+  navigateTop(APP_URL + '?page=scheduler');
 }
 
 function goToSettings()
 {
-  const controllerId =
-    document.getElementById(
-      'controllerSelect'
-    ).value;
-
-  if (!controllerId)
-  {
-    showTooltip('Оберіть контролер');
-    return;
-  }
-
-  navigateTop(
-    APP_URL +
-    '?page=settings' +
-    '&controllerId=' +
-    encodeURIComponent(
-      controllerId
-    )
-  );
+  // контролер вибирається на самій сторінці
+  navigateTop(APP_URL + '?page=settings');
 }
 
 function goToAssistant()
@@ -1331,25 +1356,8 @@ function goToAssistant()
 
 function goToStore()
 {
-  const controllerId =
-    document.getElementById(
-      'controllerSelect'
-    ).value;
-
-  if (!controllerId)
-  {
-    showTooltip('Оберіть контролер');
-    return;
-  }
-
-  navigateTop(
-    APP_URL +
-    '?page=store' +
-    '&controllerId=' +
-    encodeURIComponent(
-      controllerId
-    )
-  );
+  // контролер вибирається на самій сторінці
+  navigateTop(APP_URL + '?page=store');
 }
 
 
@@ -1364,7 +1372,14 @@ async function loadStatusBar()
 
     stastus_bar = [];
 
+    // Контролер мовчить понад 10 хв (як у watchdog) — його значення застарілі: рядок над застосунками
+    // у потоці сторінки (нічого не накриває) і сірі елементи на своїх місцях
+    const staleList = controllers.filter(c =>
+      c.controllerId !== 'cloud' && c.ageMin != null && c.ageMin > STALE_MIN);
+    renderStaleNotes(staleList);
+
     controllers.forEach(controller => {
+      const stale = staleList.includes(controller);
            if (
         !localTimeInfo &&
         controller.localtime
@@ -1383,6 +1398,9 @@ async function loadStatusBar()
         item.fwVersion =
           controller.fwVersion;
 
+        if (stale)
+          item.online = false;
+
         stastus_bar.push(item);
       });
 
@@ -1398,6 +1416,31 @@ async function loadStatusBar()
   }
 }
 
+const STALE_MIN = 10;
+
+function staleAgo(min) {
+  if (min < 60) return min + ' хв';
+  if (min < 48 * 60) return Math.round(min / 60) + ' год';
+  return Math.round(min / 1440) + ' дн';
+}
+
+function renderStaleNotes(list) {
+  const box = document.getElementById('staleNotes');
+  box.innerHTML = '';
+  list.forEach(c => {
+    const row = document.createElement('div');
+    row.className = 'stale-note';
+    row.innerHTML = '<i class="fas fa-plug-circle-xmark"></i> ';
+    const name = document.createElement('b');
+    name.setAttribute('data-i18n-skip', '');
+    name.textContent = c.name || c.controllerId;
+    const text = document.createElement('span');
+    text.textContent = 'немає зв\'язку ' + staleAgo(c.ageMin);
+    row.append('Контролер ', name, ' — ', text);
+    box.appendChild(row);
+  });
+}
+
 async function GetWeatherConfig()
 {
   return new Promise((resolve, reject) => {
@@ -1409,53 +1452,22 @@ async function GetWeatherConfig()
 
   });
 }
-// Функція для завантаження контролерів з сервера та заповнення списку <select>
-function loadControllers() {
-  google.script.run
-    .withSuccessHandler(controllers => {
-      const select = document.getElementById('controllerSelect');
-      select.innerHTML = ''; // Очищаємо початковий текст
-
-      if (controllers.length === 0) {
-        select.innerHTML = '<option value="">Немає доступних контролерів</option>';
-        return;
-      }
-
-      controllers.forEach(c => {
-        const option = document.createElement('option');
-        option.value = c.id;
-        option.textContent = `${c.name} (v${c.fwVersion})`;
-        select.appendChild(option);
-      });
-    })
-    .withFailureHandler(err => {
-      console.error("Помилка завантаження контролерів:", err);
-      document.getElementById('controllerSelect').innerHTML = '<option value="">Помилка завантаження</option>';
-    })
-    .serverGetControllers(); 
-   
-}
-
-// Викликаємо завантаження списку відразу після завантаження сторінки
-document.addEventListener('DOMContentLoaded', loadControllers);
 
 async function init()
 {  
-const cfg =  await GetWeatherConfig();
-
-if (cfg.error)
-{
-  console.error(cfg.error);
-  return;
-}
-
-LAT =  cfg.lat;
-
-LON =  cfg.lon;
-
-WEATHER_API_KEY = cfg.weatherToken;
-
-  await loadWeather();
+  // Погода — з Open-Meteo за координатами контролера; без них решта сторінки однаково працює
+  // (раніше тут був return — і без ключа погоди сторінка лишалася порожньою)
+  try {
+    const cfg = await GetWeatherConfig();
+    if (cfg && !cfg.error) {
+      LAT = cfg.lat;
+      LON = cfg.lon;
+      SOLAR = cfg.solar || {};
+      await loadWeather();
+    }
+  } catch (e) {
+    console.error(e);
+  }
 
   await loadStatusBar();
 

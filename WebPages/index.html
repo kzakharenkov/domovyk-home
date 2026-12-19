@@ -2,16 +2,42 @@
 <html lang="uk">
 <head>
   <meta charset="UTF-8">
+<script>
+// Черга запитів до контролерів (2026-11-29): сторінка одночасно тягнула статику, статус, налаштування,
+// погоду — ESP32 на кожне з'єднання бере буфери, heap дробився, і контролер «глух». Тепер до кожного
+// контролера (адреса в локальній мережі або сама сторінка) — не більше одного запиту за раз: наступний
+// стартує, коли попередній отримано повністю (разом із тілом). CDN і зовнішні сервіси — без черги.
+(function () {
+  const origFetch = window.fetch.bind(window);
+  const chains = {};
+  const isController = h =>
+    h === location.host || /\.local(:\d+)?$/.test(h) ||
+    /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(h);
+  window.fetch = function (input, init) {
+    let url;
+    try { url = new URL(typeof input === 'string' ? input : input.url, location.href); }
+    catch (e) { return origFetch(input, init); }
+    if (!isController(url.host)) return origFetch(input, init);
+    const key = url.host;
+    const run = () => (init && init.signal && init.signal.aborted)
+      ? Promise.reject(new DOMException('Aborted', 'AbortError'))
+      : origFetch(input, init);
+    const p = (chains[key] || Promise.resolve()).then(run, run);
+    // черга рухається, коли відповідь дочитано (або запит не вдався)
+    chains[key] = p.then(r => r.clone().arrayBuffer()).catch(() => {});
+    return p;
+  };
+})();
+</script>
 <script src="i18n.js"></script>
-  <title>Статус системи</title>
+  <title>Домовик</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <link
-    rel="stylesheet"
-    href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"
-	
-  />
-	<link rel="icon" type="image/png" sizes="32x32"
-      href="https://cdn-icons-png.flaticon.com/512/1946/1946488.png">
+  <link rel="stylesheet" href="fa.css">
+	<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="app.webmanifest">
+  <meta name="theme-color" content="#24594A">
   <link rel="stylesheet" href="common.css">
   <style>
     body {
@@ -24,6 +50,9 @@
       text-align: center;
       color: inherit;
     }
+    /* заголовок і перемикач мови в одному рядку: перемикач не накриває дату */
+    .title-row { display: flex; align-items: center; gap: 8px; padding-right: 8px; }
+    .title-row h1 { flex: 1; min-width: 0; }
 
     /* ===== STATUS BAR ===== */
 .status-bar {
@@ -318,6 +347,11 @@
 }
 
 .footer-update-btn .lbl, .danger-btn .lbl { display: none; margin-left: 6px; font-size: 13px; }
+/* червона батарейка на «Пристроях»: у скількох датчиків батарея нижче порогу (/api/info → battLow) */
+#provBtn { position: relative; }
+.batt-badge { position: absolute; top: -8px; right: -10px; display: none; align-items: center; gap: 2px;
+  background: #d32f2f; color: #fff; border: 2px solid #fff; border-radius: 10px; padding: 1px 5px 1px 4px;
+  font-size: 11px; font-weight: 700; line-height: 1.2; }
 @media (min-width: 1000px) { .footer-update-btn .lbl, .danger-btn .lbl { display: inline; } }
 .footer-update-btn i {
   font-size: 0.9em;
@@ -622,13 +656,14 @@
     text-align: right;
 }
   </style>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns"></script>
+  <!-- графіки — з контролера, не з CDN: без інтернету скрипт із CDN у <head> не давав показати сторінку -->
+  <script src="chart.min.js" defer></script>
+  <script src="chart-adapter.min.js" defer></script>
 </head>
 
 <body>
 
-<h1 id="pageTitle">Поточний стан</h1>
+<div class="title-row"><h1 id="pageTitle">Поточний стан</h1><span data-i18n-slot></span></div>
 <div class="status-bar" id="statusBar"></div>
 <div id="tooltip" class="tooltip hidden"></div>	
 <!-- ===== WEATHER PANEL ===== -->
@@ -666,6 +701,25 @@
     <h3 id="appModalTitle"></h3>
 
     <div id="appModalUserDefined"></div>
+
+    <!-- термостат: задана вдень / вночі (поле base є лише в статусі термостата на прошивці з 2.0.1) -->
+    <div id="appModalThermo" style="display:none">
+      <div class="ud-setting">
+        <label>Задана вдень, °C</label>
+        <input type="number" min="5" max="30" step="0.5" id="appModalBase">
+      </div>
+      <div class="ud-setting">
+        <label>Задана вночі, °C</label>
+        <input type="number" min="5" max="30" step="0.5" id="appModalNbase">
+      </div>
+      <div style="font-size:.8em; opacity:.7; text-align:left">5 °C — не гріти. Межі — задана ∓ гістерезис (у налаштуваннях застосунку).</div>
+      <div class="modal-actions" style="margin-top:8px">
+        <button class="btn-settings" id="appModalThermoSave">
+          <i class="fas fa-floppy-disk"></i>
+          Зберегти задану
+        </button>
+      </div>
+    </div>
 
     <div style="height:14px"></div>
 
@@ -740,9 +794,9 @@
 	<!-- ===== Планувальник ===== -->
 	</button>
   
-    <button class="footer-update-btn" id="sdBtn" onclick="goToSD()" title="Файли на SD-картці">
-      <i class="fas fa-sd-card"></i><span class="lbl">Файли</span>
-     <!-- =====  SD картка===== -->
+    <button class="footer-update-btn" id="sdBtn" onclick="goToSD()" title="Файли контролера">
+      <i class="fas fa-folder-open"></i><span class="lbl">Файли</span>
+     <!-- ===== Файли ===== -->
     </button>
 
     <button class="footer-update-btn" id="updateBtn" onclick="goToUpdate()" title="Оновлення прошивки контролера й вузлів">
@@ -760,7 +814,7 @@
 	</button>
 	
 	<button class="footer-update-btn" id="provBtn" onclick="goToProvision()" title="Пристрої: додавання й стан зв'язку">
-	<i class="fas fa-sitemap"></i><span class="lbl">Пристрої</span>	
+	<i class="fas fa-sitemap"></i><span class="lbl">Пристрої</span><span class="batt-badge" id="battBadge"><i class="fas fa-battery-quarter"></i><span id="battBadgeN"></span></span>	
 	<!-- =====<i class="fas fa-wifi"></i>	===== -->
 	<!-- =====Пристрої ===== -->
 	</button>
@@ -803,6 +857,7 @@
 <div class="modal-backdrop" id="setupPinModal">
   <div class="modal">
     <h3>
+      <span data-i18n-switch></span>
       <i class="fas fa-lock"></i>
       Створіть PIN
     </h3>
@@ -823,6 +878,38 @@
     <div id="setupPinError" style="color:#f44336;font-size:.85em;display:none"></div>
     <div class="modal-actions" style="margin-top:12px">
       <button class="btn-yes" onclick="submitSetupPin()">Зберегти PIN</button>
+    </div>
+  </div>
+</div>
+<!-- ===== МАЙСТЕР ПЕРШОГО ВХОДУ: ДЕ СТОЇТЬ КОНТРОЛЕР ===== -->
+<div class="modal-backdrop" id="setupLocModal">
+  <div class="modal">
+    <h3>
+      <span data-i18n-switch></span>
+      <i class="fas fa-map-marker-alt"></i>
+      Де стоїть контролер
+    </h3>
+    <p style="font-size:.9em;margin:0 0 10px">
+      Часовий пояс потрібен для розкладів і нічного режиму, координати — для погоди й прогнозу сонця.
+      Досить назви міста: координати округлюються приблизно до кілометра.
+    </p>
+    <div style="display:flex;gap:6px">
+      <input id="locCity" placeholder="Місто" style="flex:1" autocomplete="off"/>
+      <button class="btn-yes" style="margin:0" onclick="searchLocCity()">Знайти</button>
+    </div>
+    <div id="locResults" style="margin:6px 0"></div>
+    <div style="font-size:.85em;margin-top:6px">Широта і довгота</div>
+    <div style="display:flex;gap:6px">
+      <input id="locLat" inputmode="decimal" placeholder="Широта" style="flex:1"/>
+      <input id="locLon" inputmode="decimal" placeholder="Довгота" style="flex:1"/>
+    </div>
+    <div style="font-size:.85em;margin-top:8px">Часовий пояс</div>
+    <input id="locTz" readonly data-i18n-skip style="width:100%"/>
+    <div id="locTime" style="font-size:.8em;opacity:.75;margin-top:2px"></div>
+    <div id="locError" style="color:#f44336;font-size:.85em;display:none"></div>
+    <div class="modal-actions" style="margin-top:12px">
+      <button class="btn-no" onclick="closeLocWizard()">Пізніше</button>
+      <button class="btn-yes" onclick="saveLocWizard()">Зберегти</button>
     </div>
   </div>
 </div>
@@ -898,6 +985,16 @@ const localControllerIp =
 	
 	
 
+
+// Контролер, з якого відкрито сторінку, стоїть у списку під IP або під ім'ям (host → host.local):
+// відкрили через domovyk.local — його запис з IP теж «свій», інакше сторінка опитувала б його двічі
+// і входила б на нього вдруге, анулюючи власний токен (2026-11-29: основний вичерпав пам'ять)
+function isSelfController(ctrl)
+{
+    const h = location.hostname.toLowerCase();
+    return ctrl.ip === h ||
+           (!!ctrl.host && (ctrl.host + '.local').toLowerCase() === h);
+}
 
 async function loadControllers()
 {
@@ -1041,7 +1138,7 @@ const metaHtml = (item.meta || []).map(m => {
   return `
     <div class="app-meta-item ${clickable ? 'clickable' : ''}"
          ${clickable
-           ? `onclick="event.stopPropagation(); openChart(${m.key}, '${m.name}')"`
+           ? `onclick="event.stopPropagation(); openChart(${m.key}, '${m.name}', '${item.controllerIp || ''}')"`
            : ''}>
 
       <div class="app-meta-name" title="${m.name}">
@@ -1049,7 +1146,7 @@ const metaHtml = (item.meta || []).map(m => {
       </div>
 
       <div class="app-meta-value">
-        ${m.val} ${m.units || ''}
+        ${m.val} <span>${m.units || ''}</span>
       </div>
 
     </div>
@@ -1137,7 +1234,7 @@ const metaHtml = (item.meta || []).map(m => {
         <i class="fas ${item.icon}"></i>
         <span>
           ${item.value ?? '-'}
-          ${item.unit || ''}
+          <span>${item.unit || ''}</span>
         </span>
       `;
 
@@ -1157,10 +1254,12 @@ const metaHtml = (item.meta || []).map(m => {
     bar.appendChild(el);
   });
 }
-function openChart(key, label) {
+function openChart(key, label, ip) {
   const params = new URLSearchParams();
 
   params.set('key', key);
+  // застосунок іншого контролера — історія там (chart.html питає http://<ip>/api/apps/history)
+  if (ip && ip !== localControllerIp) params.set('host', ip);
   params.set('label', label);
   params.set('date', 'today'); // 👈 завжди так для старту
 
@@ -1263,7 +1362,7 @@ function updateOutdoorSensor() {
           <i class="fas ${item.icon || 'fa-circle'}"></i>
           <span>
             ${Number(item.value).toFixed(1) ?? '--'}
-            ${item.unit || ''}
+            <span>${item.unit || ''}</span>
           </span>
         </span>
       `;
@@ -1346,6 +1445,14 @@ function openAppModal(app) {
 
     container.appendChild(row);
   });
+
+  // ===== ТЕРМОСТАТ: ЗАДАНА =====
+  const thermoBox = document.getElementById('appModalThermo');
+  thermoBox.style.display = app.base !== undefined ? 'block' : 'none';
+  if (app.base !== undefined) {
+    document.getElementById('appModalBase').value = Number(app.base).toFixed(1);
+    document.getElementById('appModalNbase').value = Number(app.nbase).toFixed(1);
+  }
 
   // ===== ПРОВІТРЮВАННЯ =====
   // поле airing (секунд до кінця) віддає лише термостат
@@ -1642,6 +1749,49 @@ await fetch(
     showTooltip('Помилка');
   }
 };
+document.getElementById('appModalThermoSave').onclick =
+async () => {
+
+  if (!pendingApp)
+    return;
+
+  const base = parseFloat(document.getElementById('appModalBase').value);
+  const nbase = parseFloat(document.getElementById('appModalNbase').value);
+
+  if (isNaN(base) || isNaN(nbase) || base < 5 || base > 30 || nbase < 5 || nbase > 30) {
+    showTooltip('Задана — від 5 до 30 °C');
+    return;
+  }
+
+  const baseUrl =
+    pendingApp.controllerIp &&
+    pendingApp.controllerIp !== localControllerIp
+      ? `http://${pendingApp.controllerIp}`
+      : '';
+
+  try {
+
+    const res = await fetch(`${baseUrl}/api/settings/set`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: pendingApp.id, base, nbase })
+    });
+
+    showTooltip(res.ok ? 'Задану збережено' : 'Не збережено (' + res.status + ')');
+
+    if (res.ok) {
+      closeAppModal();
+      loadStatusBar();
+    }
+
+  } catch(e) {
+
+    console.error(e);
+
+    showTooltip('Помилка');
+  }
+};
+
 document.getElementById('appModalOff').onclick =
 async () => {
 
@@ -1805,7 +1955,7 @@ await Promise.allSettled(
     {
         if (
             !ctrl.ip ||
-            ctrl.ip === localControllerIp
+            isSelfController(ctrl)
         )
             return;
 
@@ -1863,6 +2013,8 @@ await Promise.allSettled(
 	afterPinAction = null;
 	await fn();
 	}
+
+	maybeOpenLocWizard();
 
 
   } catch (e) {
@@ -2071,6 +2223,11 @@ let lastRenderSig = '';
 
 async function loadStatusBar()
 {
+    // вкладка прихована (згорнута, інша вкладка, телефон заблоковано) — контролер не опитуємо;
+    // повернулись — оновлюємо одразу (visibilitychange нижче)
+    if (document.hidden)
+        return;
+
     // попереднє опитування ще триває — друге не накладаємо,
     // інакше обидва допишуть свої результати й іконки подвояться
     if (statusLoading)
@@ -2099,7 +2256,7 @@ async function loadStatusBar()
         {
             if (
                 !ctrl.ip ||
-                ctrl.ip === localControllerIp
+                isSelfController(ctrl)
             )
                 return;
 
@@ -2144,7 +2301,7 @@ async function loadStatusBar()
                 );
 
             // порожній список при наявних застосунках — контролер не прочитав
-            // apps.json (SD зайнята; стара прошивка віддавала так 200), а не «застосунків немає»
+            // apps.json (файли зайняті; стара прошивка віддавала так 200), а не «застосунків немає»
             if (
                 !(data.status || []).length &&
                 prev.length
@@ -2262,10 +2419,177 @@ async function submitSetupPin()
     uiToken = token;
     controllerTokens[localControllerIp] = token;
     document.getElementById('setupPinModal').classList.remove('show');
+    openLocWizard();
   } catch (e) {
     fail('Контролер не відповідає, спробуйте ще раз');
   }
 }
+
+// ---------- Майстер: де стоїть контролер (часовий пояс + координати) ----------
+let locTzName = '';
+
+// Зсув зони від UTC у хвилинах на мить d
+function tzOffsetMin(zone, d)
+{
+  const p = {};
+  new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric',
+    day: 'numeric', hour: 'numeric', minute: 'numeric' }).formatToParts(d).forEach(x => p[x.type] = x.value);
+  const asUtc = Date.UTC(+p.year, p.month - 1, +p.day, +p.hour % 24, +p.minute);
+  return Math.round((asUtc - Math.floor(d.getTime() / 60000) * 60000) / 60000);
+}
+
+// Зона IANA (Europe/Kyiv) → рядок POSIX TZ для ESP32 (STD-2DST,M3.5.0/3,M10.5.0/4).
+// Правила переходу вираховуються з браузера на поточний рік
+function posixTz(zone)
+{
+  const fmtOff = m => {               // POSIX: знак навпаки (UTC+2 → -2)
+    const s = m > 0 ? '-' : '';
+    const a = Math.abs(m);
+    return s + Math.floor(a / 60) + (a % 60 ? ':' + String(a % 60).padStart(2, '0') : '');
+  };
+  const year = new Date().getUTCFullYear();
+  const t0 = Date.UTC(year, 0, 1);
+  const changes = [];
+  let prev = tzOffsetMin(zone, new Date(t0));
+  for (let day = 1; day <= 366; day++) {
+    const t = t0 + day * 86400000;
+    const off = tzOffsetMin(zone, new Date(t));
+    if (off === prev) continue;
+    let lo = t - 86400000, hi = t;   // точна мить переходу — пошуком по хвилинах
+    while (hi - lo > 60000) {
+      const mid = lo + Math.floor((hi - lo) / 120000) * 60000;
+      if (tzOffsetMin(zone, new Date(mid)) === prev) lo = mid; else hi = mid;
+    }
+    changes.push({ at: hi, from: prev, to: off });
+    prev = off;
+  }
+  if (changes.length !== 2) return 'STD' + fmtOff(prev);   // без переходу на літній час
+  const std = Math.min(changes[0].from, changes[0].to);
+  const dst = Math.max(changes[0].from, changes[0].to);
+  const rule = c => {
+    const local = new Date(c.at + c.from * 60000);         // місцевий час до переходу
+    const d = local.getUTCDate();
+    const dim = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth() + 1, 0)).getUTCDate();
+    const week = d + 7 > dim ? 5 : Math.ceil(d / 7);
+    const mins = local.getUTCHours() * 60 + local.getUTCMinutes();
+    return 'M' + (local.getUTCMonth() + 1) + '.' + week + '.' + local.getUTCDay() + '/' +
+      Math.floor(mins / 60) + (mins % 60 ? ':' + String(mins % 60).padStart(2, '0') : '');
+  };
+  const toDst = changes.find(c => c.to === dst);
+  const toStd = changes.find(c => c.to === std);
+  return 'STD' + fmtOff(std) + 'DST' + (dst - std === 60 ? '' : fmtOff(dst)) + ',' + rule(toDst) + ',' + rule(toStd);
+}
+
+function setLocTz(zone)
+{
+  try { new Intl.DateTimeFormat('en-US', { timeZone: zone }); } catch (e) { return; }
+  locTzName = zone;
+  document.getElementById('locTz').value = zone;
+  const now = new Date().toLocaleTimeString([], { timeZone: zone, hour: '2-digit', minute: '2-digit' });
+  document.getElementById('locTime').textContent = 'Місцевий час: ' + now;
+}
+
+function openLocWizard()
+{
+  setLocTz(Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Kyiv');
+  document.getElementById('locError').style.display = 'none';
+  document.getElementById('locResults').innerHTML = '';
+  document.getElementById('setupLocModal').classList.add('show');
+  setTimeout(() => document.getElementById('locCity').focus(), 50);
+}
+
+function closeLocWizard(later = true)
+{
+  document.getElementById('setupLocModal').classList.remove('show');
+  if (later) try { localStorage.setItem('domovyk-loc-later', '1'); } catch (e) {}
+}
+
+// Часовий пояс ще не задавали (немає id 7) — запропонувати майстер (при відкритті сторінки й після входу).
+// Поки PIN не створено, майстер відкриє вікно створення PIN після себе
+async function maybeOpenLocWizard()
+{
+  if (document.getElementById('setupPinModal').classList.contains('show')) return;
+  if (document.getElementById('setupLocModal').classList.contains('show')) return;
+  try { if (localStorage.getItem('domovyk-loc-later')) return; } catch (e) {}
+  try {
+    const s = await fetch('/api/settings').then(r => r.json());
+    if ((s.settings || []).some(x => x.id === 7)) return;
+  } catch (e) {
+    return;
+  }
+  openLocWizard();
+}
+
+// Пошук міста — геокодер Open-Meteo (без ключа); дає координати й часовий пояс
+async function searchLocCity()
+{
+  const q = document.getElementById('locCity').value.trim();
+  const box = document.getElementById('locResults');
+  if (q.length < 2) return;
+  box.textContent = 'Шукаю…';
+  try {
+    const lang = (document.documentElement.lang || 'uk').slice(0, 2);
+    const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=5&language=' + lang +
+                          '&name=' + encodeURIComponent(q));
+    const j = await r.json();
+    box.innerHTML = '';
+    if (!j.results || !j.results.length) { box.textContent = 'Нічого не знайдено — введіть координати вручну'; return; }
+    j.results.forEach(c => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn-no';
+      b.style.cssText = 'display:block;width:100%;text-align:left;margin:3px 0';
+      b.setAttribute('data-i18n-skip', '');
+      b.textContent = [c.name, c.admin1, c.country].filter(Boolean).join(', ');
+      b.onclick = () => {
+        document.getElementById('locLat').value = c.latitude.toFixed(2);
+        document.getElementById('locLon').value = c.longitude.toFixed(2);
+        if (c.timezone) setLocTz(c.timezone);
+        box.innerHTML = '';
+      };
+      box.appendChild(b);
+    });
+  } catch (e) {
+    box.textContent = 'Пошук недоступний (немає інтернету?) — введіть координати вручну';
+  }
+}
+
+async function saveLocWizard()
+{
+  const err = document.getElementById('locError');
+  const fail = msg => { err.textContent = msg; err.style.display = 'block'; };
+  const lat = parseFloat(document.getElementById('locLat').value.replace(',', '.'));
+  const lon = parseFloat(document.getElementById('locLon').value.replace(',', '.'));
+  if (!(lat >= -90 && lat <= 90) || !(lon >= -180 && lon <= 180)) return fail('Вкажіть місто або координати');
+
+  let tz;
+  try { tz = posixTz(locTzName); } catch (e) { return fail('Не вдалося визначити часовий пояс'); }
+
+  // Збереження — під PIN: спершу вхід, потім те саме збереження з уже введеними даними
+  if (!uiToken) {
+    document.getElementById('setupLocModal').classList.remove('show');
+    afterPinAction = async () => {
+      document.getElementById('setupLocModal').classList.add('show');
+      await saveLocWizard();
+    };
+    openPinModal(null);
+    return;
+  }
+  try {
+    const res = await fetch('/api/setup/location?token=' + encodeURIComponent(uiToken), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tz, lat: Math.round(lat * 100) / 100, lon: Math.round(lon * 100) / 100 })
+    });
+    if (!res.ok) return fail('Не вдалося зберегти, спробуйте ще раз');
+    closeLocWizard(false);
+  } catch (e) {
+    fail('Контролер не відповідає, спробуйте ще раз');
+  }
+}
+
+document.getElementById('locCity')
+  .addEventListener('keydown', e => { if (e.key === 'Enter') searchLocCity(); });
 
 document.getElementById('setupPin2')
   .addEventListener('keydown', e => { if (e.key === 'Enter') submitSetupPin(); });
@@ -2280,15 +2604,31 @@ document.querySelectorAll('#setupPinModal .pin-toggle').forEach(t => t.addEventL
   inp.focus();
 }));
 
+// Червона батарейка на кнопці «Пристрої»: датчики з батареєю нижче порогу (1.1.98)
+function showBattBadge(n)
+{
+  const b = document.getElementById('battBadge');
+  if (!b) return;
+  n = n || 0;
+  b.style.display = n ? 'inline-flex' : 'none';
+  document.getElementById('battBadgeN').textContent = n;
+  document.getElementById('provBtn').title = n
+    ? 'Пристрої: сідає батарея — ' + n
+    : "Пристрої: додавання й стан зв'язку";
+}
+
 async function init()
 {
 
 await checkFirstRun();
+maybeOpenLocWizard();   // часовий пояс і координати ще не задавали — майстер (PIN — під час збереження)
 
 const d = await fetch('/api/info').then(r => r.json());
 
 document.getElementById('deviceIp').textContent = d.ip;
 document.getElementById('fwVersion').textContent = d.version + " " + d.build;
+showBattBadge(d.battLow);
+setInterval(() => fetch('/api/info').then(r => r.json()).then(j => showBattBadge(j.battLow)).catch(() => {}), 60000);
 LAT = d.lat;
 LON = d.lon;
 
@@ -2297,6 +2637,7 @@ await loadStatusBar();
 await loadWeather();
 
 setInterval(loadStatusBar, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadStatusBar(); });
  
 }
 

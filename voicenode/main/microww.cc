@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 // Власне слово активації на microWakeWord: сирий звук → microfrontend (40 смуг кожні 10 мс) →
 // потокова модель TFLite Micro (3 кадри за виклик) → ковзне середнє ймовірності → поріг.
 // Параметри обробника — як у pymicro-features / ESPHome micro_wake_word, інакше ознаки не

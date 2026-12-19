@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Завантажує в tools/pcb/bin портативну Java (Temurin 25 JRE, Windows x64) і Freerouting 2.5.0.
 # Тека bin/ не в git (~250 МБ). Запускати один раз на новій машині.
 set -e

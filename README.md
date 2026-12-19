@@ -2,8 +2,8 @@
 
 **[Українською нижче](#domovyk--розумний-дім-без-хмари)**
 
-Domovyk is an open smart-home and energy controller for a private house, built on an ESP32. All the logic,
-settings and the web interface live on the controller's SD card, so the house keeps working when the
+Domovyk is an open smart-home and energy controller for a private house, built on an ESP32-S3. All the logic,
+settings and the web interface live in the controller's own flash memory, so the house keeps working when the
 internet goes down, and there is no subscription. A Google account and a Telegram bot add remote access and
 alerts, and they are optional.
 
@@ -27,22 +27,22 @@ cat. Every app in it exists because that house needed it.
 
 | Folder | Contents |
 |---|---|
-| `main/` | Controller firmware (ESP32, Arduino core 3.0.7) |
-| `WebPages/` | Controller web interface (goes to `web/` on the SD card) |
-| `sd-template/` | Clean configs for a new SD card |
+| `controller_s3/` | Controller firmware 2.x (ESP32-S3-DevKitC-1 N16R8, Arduino core 3.0.7) |
+| `WebPages/` | Controller web interface (goes to `web/` in the controller's flash) |
+| `sd-template/` | Clean configs and sounds for a new controller (the folder name is historical) |
 | `esp8266nowretransmit/` | ESP-NOW wireless node firmware (ESP8266 / ESP-01): thermostat, door, relay, event sensor |
 | `voicenode/` | Klavdia voice node (ESP-IDF 5.5, ESP32-S3) |
 | `hardware/` | KiCad 8 schematics and boards, Gerbers |
 | `apps-script/domovyk/` | Optional cloud: Google Apps Script (shell for your spreadsheet + signed code bundle) |
-| `docs/` | Architecture, data model, HTTP API, ESP-NOW protocol, build and flashing, known bugs |
+| `docs/` | Architecture, data model, HTTP API, ESP-NOW protocol, build and flashing, known bugs (Ukrainian copies — `docs/uk/`, and `README.uk.md` in the folders) |
 | `tools/` | Board routing and node flashing helpers |
 
 ## Getting started
 
 1. Build the controller (boards in `hardware/`, or wait for kits).
 2. Flash it from the browser on the controller page of the site, or build it yourself — see
-   `docs/BUILD-FLASH.md`.
-3. Put an empty FAT32 SD card in; the controller downloads its web pages and sounds.
+   `controller_s3/README.md`.
+3. Connect it to Wi-Fi right on the flashing page; the controller downloads its web pages and sounds itself.
 4. Open `http://domovyk.local`, set a PIN, add sensors and create apps.
 
 ## Licence
@@ -51,14 +51,17 @@ Code GPL-3.0-or-later, cloud scripts AGPL-3.0-or-later, hardware CERN-OHL-S-2.0,
 CC BY-SA 4.0 — see [LICENSE](LICENSE). A commercial licence is available on request. The name and logo:
 [TRADEMARK.md](TRADEMARK.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Developed by [Spilno studio](https://spilno.pro). © 2026 Kirill Zakharenkov.
+**Use at your own risk.** Some boards work with 230 V mains; Domovyk is not a certified safety or alarm system and
+comes without any warranty. Read the [terms and liability](https://domovyk.spilno.pro/en/legal/) before building it.
+
+Developed by [Spilno studio](https://spilno.pro). © 2026 Kirill Zakharenkov, Mykhailo Virych.
 
 ---
 
 # Domovyk — розумний дім без хмари
 
-Domovyk — відкритий контролер розумного будинку й енергоменеджменту приватного дому на ESP32. Уся логіка,
-налаштування й веб-інтерфейс живуть на SD-карті контролера: зник інтернет — дім працює далі, абонплати
+Domovyk — відкритий контролер розумного будинку й енергоменеджменту приватного дому на ESP32-S3. Уся логіка,
+налаштування й веб-інтерфейс живуть у флеш-пам'яті самого контролера: зник інтернет — дім працює далі, абонплати
 немає. Google-акаунт і Telegram-бот додають доступ здалеку й сповіщення — за бажанням.
 
 Проєкт виріс зі справжнього будинку: відключення світла, інвертор із батареєю, п'ять зон опалення, город і
@@ -68,9 +71,14 @@ Domovyk — відкритий контролер розумного будин�
 **Сайт і відео:** https://domovyk.spilno.pro · YouTube [@domovykhome](https://www.youtube.com/@domovykhome)
 
 **Почати:** зберіть контролер (плати — у `hardware/`) → прошийте з браузера на сторінці контролера на сайті
-(або самостійно, `docs/BUILD-FLASH.md`) → вставте порожню SD-карту FAT32 — контролер завантажить сторінки й
-звуки сам → відкрийте `http://domovyk.local`, задайте PIN, додайте датчики й створіть застосунки.
+(або самостійно, `controller_s3/README.uk.md`) → підключіть до Wi-Fi там же, на сторінці прошивки — контролер
+завантажить сторінки й звуки сам → відкрийте `http://domovyk.local`, задайте PIN, додайте датчики й створіть застосунки.
+
+**Документація** — англійською в `docs/`, українською — у `docs/uk/` і `README.uk.md` у теках.
 
 **Ліцензії:** код — GPL-3.0-or-later, хмарні скрипти — AGPL-3.0-or-later, плати — CERN-OHL-S-2.0,
 документація й медіа — CC BY-SA 4.0 ([LICENSE](LICENSE)); комерційна ліцензія — за запитом. Назва й логотип —
 [TRADEMARK.md](TRADEMARK.md). Як долучитися — [CONTRIBUTING.md](CONTRIBUTING.md).
+
+**На власний ризик.** Частина плат працює з мережею 230 В; Domovyk не є сертифікованою системою безпеки чи
+сигналізації й надається без гарантій. Перед збиранням прочитайте [умови й відповідальність](https://domovyk.spilno.pro/legal/).

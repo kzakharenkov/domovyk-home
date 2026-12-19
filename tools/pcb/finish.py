@@ -1,5 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 # Імпорт SES, заливки GND, заповнення зон.
 # python.exe finish.py <in.kicad_pcb> <route.ses | -> <out.kicad_pcb>
 # Профіль — PCB_PROFILE (pcb_profile.py):
@@ -25,6 +25,10 @@ tomm = pcbnew.ToMM
 b = pcbnew.LoadBoard(SRC)
 if SES != '-':
     print('SES', pcbnew.ImportSpecctraSES(b, SES))
+if os.environ.get('PCB_RESTORE_HV_FROM'):        # доріжки 230 В — як у вхідній платі (restore_hv.py)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import restore_hv
+    _hv_src = restore_hv.restore(os.environ['PCB_RESTORE_HV_FROM'], b)
 F, B = pcbnew.F_Cu, pcbnew.B_Cu
 
 
@@ -95,18 +99,28 @@ def make_jumpers():
             ref.SetLayer(pcbnew.F_Fab)
             ref.SetPosition(fp.GetPosition())
             fp.Value().SetVisible(False)
+    # Delete, а не Remove: після Remove обгортки pcbnew ламаються — b.Footprints(), z.Outline() повертають
+    # голий SwigPyObject (2026-12-06, перехідник adapter-s3, 15 перемичок)
     for t in tracks + vias:
-        b.Remove(t)
+        b.Delete(t)
     print('дротяних перемичок:', n)
 
 
 # ---------------------------------------------------------------- контур плати — з Edge.Cuts
 segs = [d for d in b.GetDrawings() if d.GetLayer() == pcbnew.Edge_Cuts]
-pts = [segs[0].GetStart()]
-left = segs[:]
-cur = segs[0]
-left.remove(cur)
-pt = cur.GetEnd()
+rects = [d for d in segs if d.GetShape() == pcbnew.SHAPE_T_RECT]
+segs = [d for d in segs if d.GetShape() != pcbnew.SHAPE_T_RECT]
+if rects and not segs:   # край — один прямокутник (вузол-реле): кути, а не ланцюжок відрізків (інакше заливка з
+    # однієї точки); коли контур — відрізки, прямокутники — це внутрішні прорізи (плата 230 В, controller-s3)
+    s0, e0 = rects[0].GetStart(), rects[0].GetEnd()
+    pts = [pcbnew.VECTOR2I(s0.x, s0.y), pcbnew.VECTOR2I(e0.x, s0.y), pcbnew.VECTOR2I(e0.x, e0.y),
+           pcbnew.VECTOR2I(s0.x, e0.y)]
+    segs = []
+else:
+    pts = [segs[0].GetStart()]
+left = segs[1:] if segs else []
+cur = segs[0] if segs else None
+pt = cur.GetEnd() if cur else None
 while left:
     nxt = next(s for s in left if s.GetStart() == pt or s.GetEnd() == pt)
     left.remove(nxt)
@@ -168,6 +182,8 @@ for fp in b.GetFootprints():
     for p in fp.Pads():
         if p.GetNetname() == 'GND':
             p.SetZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
+if os.environ.get('PCB_RESTORE_HV_FROM'):        # заливки GND — далі зазору HV від міді 230 В (restore_hv.py)
+    restore_hv.cut_gnd(os.environ['PCB_RESTORE_HV_FROM'], b, list(zones.values()))
 filler = pcbnew.ZONE_FILLER(b)
 filler.Fill(b.Zones())
 

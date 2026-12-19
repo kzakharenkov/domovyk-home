@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #include "config.h"
 
 #include <stdio.h>
@@ -67,6 +67,12 @@ static void setDefaults(VoiceConfig *c) {
     c->brightNight = 0;
     memset(c->alarms, 0, sizeof(c->alarms));
     c->alarmVolume = 80;
+    c->alarmBrief = true;
+    c->unsureBeep = false;
+    strcpy(c->newsUrls, "https://www.pravda.com.ua/rss/view_news/");
+    c->newsMin = 60;
+    strcpy(c->newsTopics, NEWS_TOPICS_DEF);
+    c->newsBrief = true;
 }
 
 static float clampf(float v, float lo, float hi) {
@@ -119,6 +125,14 @@ static bool parseJson(const char *text, VoiceConfig *c) {
     if ((it = cJSON_GetObjectItem(root, "brightDay")) && cJSON_IsNumber(it)) c->brightDay = (int)clampf(it->valuedouble, 0, 100);
     if ((it = cJSON_GetObjectItem(root, "brightNight")) && cJSON_IsNumber(it)) c->brightNight = (int)clampf(it->valuedouble, 0, 100);
     if ((it = cJSON_GetObjectItem(root, "alarmVolume")) && cJSON_IsNumber(it)) c->alarmVolume = (int)clampf(it->valuedouble, 5, 100);
+    if ((it = cJSON_GetObjectItem(root, "alarmBrief")) && cJSON_IsBool(it)) c->alarmBrief = cJSON_IsTrue(it);
+    if ((it = cJSON_GetObjectItem(root, "unsureBeep")) && cJSON_IsBool(it)) c->unsureBeep = cJSON_IsTrue(it);
+    if ((it = cJSON_GetObjectItem(root, "newsUrls")) && cJSON_IsString(it) && strlen(it->valuestring) < sizeof(c->newsUrls))
+        strcpy(c->newsUrls, it->valuestring);
+    if ((it = cJSON_GetObjectItem(root, "newsMin")) && cJSON_IsNumber(it)) c->newsMin = (int)clampf(it->valuedouble, 15, 1440);
+    if ((it = cJSON_GetObjectItem(root, "newsTopics")) && cJSON_IsString(it) && it->valuestring[0])
+        strlcpy(c->newsTopics, it->valuestring, sizeof(c->newsTopics));
+    if ((it = cJSON_GetObjectItem(root, "newsBrief")) && cJSON_IsBool(it)) c->newsBrief = cJSON_IsTrue(it);
     if ((it = cJSON_GetObjectItem(root, "alarms")) && cJSON_IsArray(it)) {
         // {"t":"07:30","d":[1,2,3,4,5],"last":…}; d порожній — разовий
         memset(c->alarms, 0, sizeof(c->alarms));
@@ -138,6 +152,7 @@ static bool parseJson(const char *text, VoiceConfig *c) {
                 if (cJSON_IsNumber(dd) && dd->valueint >= 0 && dd->valueint <= 6) al->days |= 1 << dd->valueint;
             cJSON *last = cJSON_GetObjectItem(a, "last");
             if (cJSON_IsNumber(last)) al->last = (int64_t)last->valuedouble;
+            al->off = cJSON_IsTrue(cJSON_GetObjectItem(a, "off"));
         }
     }
 
@@ -199,23 +214,26 @@ esp_err_t configInit(void) {
     // Першого разу — стартовий файл, поверх нього налаштування зі старого commands.json
     loadDefaults(gCfg);
     char *old = gFsOk ? readFile(CFG_OLD) : NULL;
-    if (old) {
-        VoiceConfig tmp;
-        if (parseJson(old, &tmp)) {
+    // Тимчасова копія — у PSRAM: на стеку головної задачі (3,5 КБ) VoiceConfig (~2 КБ з новинами) переповнював
+    // стек і затирав купу — 1.2.8 падала на старті в intr_alloc
+    VoiceConfig *tmp = old ? heap_caps_malloc(sizeof(VoiceConfig), MALLOC_CAP_SPIRAM) : NULL;
+    if (old && tmp) {
+        if (parseJson(old, tmp)) {
             // зі старого файлу — лише те, що вже було; нове (llm*, ctrl*) — стартове
-            gCfg->wakeEngine = tmp.wakeEngine;
-            gCfg->wakeThr = tmp.wakeThr;
-            gCfg->microThr = tmp.microThr;
-            gCfg->wakeMode = tmp.wakeMode;
-            gCfg->micShift = tmp.micShift;
-            gCfg->ledPin = tmp.ledPin;
-            gCfg->stt = tmp.stt;
-            strcpy(gCfg->sttUrl, tmp.sttUrl);
-            strcpy(gCfg->sttModel, tmp.sttModel);
+            gCfg->wakeEngine = tmp->wakeEngine;
+            gCfg->wakeThr = tmp->wakeThr;
+            gCfg->microThr = tmp->microThr;
+            gCfg->wakeMode = tmp->wakeMode;
+            gCfg->micShift = tmp->micShift;
+            gCfg->ledPin = tmp->ledPin;
+            gCfg->stt = tmp->stt;
+            strcpy(gCfg->sttUrl, tmp->sttUrl);
+            strcpy(gCfg->sttModel, tmp->sttModel);
             ESP_LOGI(TAG, "налаштування перенесено з %s", CFG_OLD);
         }
-        free(old);
     }
+    free(tmp);
+    free(old);
     return gFsOk ? configSave() : ESP_OK;
 }
 
@@ -259,6 +277,12 @@ char *configToJson(void) {
     cJSON_AddNumberToObject(root, "brightDay", c->brightDay);
     cJSON_AddNumberToObject(root, "brightNight", c->brightNight);
     cJSON_AddNumberToObject(root, "alarmVolume", c->alarmVolume);
+    cJSON_AddBoolToObject(root, "alarmBrief", c->alarmBrief);
+    cJSON_AddBoolToObject(root, "unsureBeep", c->unsureBeep);
+    cJSON_AddStringToObject(root, "newsUrls", c->newsUrls);
+    cJSON_AddNumberToObject(root, "newsMin", c->newsMin);
+    cJSON_AddStringToObject(root, "newsTopics", c->newsTopics);
+    cJSON_AddBoolToObject(root, "newsBrief", c->newsBrief);
     cJSON *alarms = cJSON_AddArrayToObject(root, "alarms");
     for (int i = 0; i < ALARM_MAX; i++) {
         const AlarmCfg *al = &c->alarms[i];
@@ -270,6 +294,7 @@ char *configToJson(void) {
         cJSON *dd = cJSON_AddArrayToObject(a, "d");
         for (int w = 0; w < 7; w++) if (al->days & (1 << w)) cJSON_AddItemToArray(dd, cJSON_CreateNumber(w));
         if (al->last) cJSON_AddNumberToObject(a, "last", (double)al->last);
+        if (al->off) cJSON_AddBoolToObject(a, "off", true);
         cJSON_AddItemToArray(alarms, a);
     }
 
@@ -349,18 +374,19 @@ esp_err_t configReload(void) {
     char *txt = readFile(CFG_FILE);
     if (!txt) return ESP_ERR_NOT_FOUND;
 
-    VoiceConfig tmp;
-    bool ok = parseJson(txt, &tmp);
+    VoiceConfig *tmp = heap_caps_malloc(sizeof(VoiceConfig), MALLOC_CAP_SPIRAM);   // не на стек (див. configInit)
+    bool ok = tmp && parseJson(txt, tmp);
     free(txt);
 
     configLock();
-    if (ok) memcpy(gCfg, &tmp, sizeof(*gCfg));
+    if (ok) memcpy(gCfg, tmp, sizeof(*gCfg));
     else {
         // Зіпсований файл не чіпаємо — його можна переписати з консолі (cfg reset / save)
         ESP_LOGE(TAG, "%s зіпсований — працюю на стартовій конфігурації", CFG_FILE);
         loadDefaults(gCfg);
     }
     configUnlock(true);
+    free(tmp);
     return ok ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
 }
 

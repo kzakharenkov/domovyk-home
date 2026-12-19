@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 // ============================================================
 // SmartESS (DESS Monitor) — читання даних інверторів для
 // енергоменеджера: генерація PV і споживання будинку.
@@ -432,6 +432,7 @@ function smartEssEnergy(from, to, nightStart, nightEnd) {
     nightHours: 0,
     dayHours: 0,
     pvHourly: new Array(24).fill(0),
+    loadHourly: new Array(24).fill(0),
     pvCover: new Array(24).fill(devices.length ? 1 : 0),
     complete: devices.length > 0,
     gaps: []
@@ -448,6 +449,7 @@ function smartEssEnergy(from, to, nightStart, nightEnd) {
 
     for (let h = 0; h < 24; h++) {
       total.pvHourly[h] += pv.hourKWh[h];
+      total.loadHourly[h] += load.hourKWh[h];
       total.pvCover[h] = Math.min(total.pvCover[h], pv.hourCover[h]);
     }
 
@@ -508,3 +510,21 @@ function testSmartEssConnection() {
   }
 }
 
+// З мережі за [from, to): вдень і вночі (за нічним вікном) і погодинно, кВт·год — для ранкового звіту
+// й позначки «сонце зрізане» енергоменеджера. Параметр мережі — Script Property energy_analysis_grid_param
+// (як у хмарі будинку), інакше GRID_ACTIVE_POWER; «-» — інвертор мережу не віддає, повертаємо null
+function smartEssGridEnergy_(from, to, nightStart, nightEnd) {
+  const param = PropertiesService.getScriptProperties().getProperty("energy_analysis_grid_param") || "GRID_ACTIVE_POWER";
+  if (param === "-") return null;
+
+  let day = 0, night = 0;
+  const hourKWh = new Array(24).fill(0);
+  smartEssDevicesCached_().forEach(d => {
+    const g = integratePoints_(smartEssPoints_(d, param, from, to).map(x => ({ t: x.t, kw: Math.max(0, x.kw) })),
+      from, to, nightStart, nightEnd);
+    day += g.dayKWh;
+    night += g.nightKWh;
+    for (let h = 0; h < 24; h++) hourKWh[h] += g.hourKWh[h];
+  });
+  return { dayKWh: day, nightKWh: night, hourKWh: hourKWh };
+}

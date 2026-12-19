@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+message: "If you use or refer to Domovyk, please cite it as below."
+title: "Domovyk — a cloudless smart home"
+type: software
+authors:
+  - given-names: Kirill
+    family-names: Zakharenkov
+  - given-names: Mykhailo
+    family-names: Virych
+repository-code: "https://github.com/kzakharenkov/domovyk-home"
+url: "https://domovyk.spilno.pro"
+abstract: >-
+  An open smart-home and energy controller for a private house on an ESP32-S3: all logic, settings and the
+  web interface live on the controller itself, so the house keeps working without the internet. Wireless
+  ESP-NOW sensors and relays, energy meters over RS-485, apps (thermostat, EV charger, solar, alarms),
+  scheduler, voice notifications and an optional Google Apps Script cloud with Telegram.
+keywords:
+  - smart home
+  - home automation
+  - energy management
+  - ESP32-S3
+  - ESP-NOW
+  - offline-first
+license:
+  - GPL-3.0-or-later
+  - AGPL-3.0-or-later
+  - CERN-OHL-S-2.0
+  - CC-BY-SA-4.0

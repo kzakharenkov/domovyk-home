@@ -1,29 +1,50 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #include "web.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#include "esp_app_desc.h"
+#include "esp_heap_caps.h"
+#include "esp_ota_ops.h"
+#include "cJSON.h"
 
+#include "alarm.h"
+#include "assistant.h"
 #include "config.h"
 #include "ctrl.h"
-#include "esp_heap_caps.h"
-#include "see.h"
+#include "display.h"
+#include "fwupdate.h"
+#include "led.h"
 #include "net.h"
+#include "notes.h"
+#include "remind.h"
+#include "see.h"
 #include "speaker.h"
+#include "stt.h"
+#include "talk.h"
 #include "tts.h"
+#include "wakelog.h"
+#include "news.h"
 
 static const char *TAG = "web";
 
 #define SESSION_S   (30 * 60)   // сесія після входу
 #define BODY_MAX    512
+#define JSON_MAX    8192        // тіло /api/save (перелік «що бачить» — до ~100 елементів)
+
+// Сторінка — одна (www/index.html, вшита у прошивку): вкладки, тексти українською й англійською;
+// дані — JSON з /api/state, зміни — /api/save, /api/quick, /api/notes, /api/sys
+extern const char kIndexStart[] asm("_binary_index_html_start");
+extern const char kIndexEnd[]   asm("_binary_index_html_end");
 
 // Одна сесія — пристрій налаштовує одна людина
 static char gSid[33];
@@ -71,19 +92,6 @@ static esp_err_t readBody(httpd_req_t *req, char *buf, size_t size) {
     return ESP_OK;
 }
 
-static void sendEscaped(httpd_req_t *req, const char *s) {
-    char buf[8];
-    for (; *s; s++) {
-        switch (*s) {
-            case '<': httpd_resp_sendstr_chunk(req, "&lt;"); break;
-            case '>': httpd_resp_sendstr_chunk(req, "&gt;"); break;
-            case '&': httpd_resp_sendstr_chunk(req, "&amp;"); break;
-            case '"': httpd_resp_sendstr_chunk(req, "&quot;"); break;
-            default:  buf[0] = *s; buf[1] = 0; httpd_resp_sendstr_chunk(req, buf);
-        }
-    }
-}
-
 static bool sessionValid(httpd_req_t *req) {
     if (!gSid[0] || esp_timer_get_time() > gSidUntil) return false;
 
@@ -106,306 +114,464 @@ static esp_err_t redirect(httpd_req_t *req, const char *to) {
     return httpd_resp_send(req, NULL, 0);
 }
 
-// ---------------------------------------------------------------- сторінки
-
-static const char *kHead =
-    "<!doctype html><html lang=uk><head><meta charset=utf-8>"
-    "<meta name=viewport content='width=device-width,initial-scale=1'>"
-    "<title>voicenode</title><style>"
-    "body{font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:16px;"
-    "background:#f4f5f7;color:#1d2330}"
-    "@media(prefers-color-scheme:dark){body{background:#15181e;color:#e6e8ec}"
-    "fieldset{background:#1e222a!important;border-color:#2c313b!important}"
-    "input{background:#15181e;color:#e6e8ec;border-color:#3a404c!important}}"
-    "h1{font-size:1.4em}fieldset{background:#fff;border:1px solid #dde0e5;border-radius:10px;"
-    "margin:0 0 16px;padding:12px 16px}legend{font-weight:600;padding:0 4px}"
-    "label{display:block;margin:10px 0 4px;font-size:.9em}"
-    "input{width:100%;box-sizing:border-box;padding:9px;border:1px solid #c9cdd4;"
-    "border-radius:6px;font-size:1em}button{margin-top:12px;padding:9px 18px;border:0;"
-    "border-radius:6px;background:#2f6fde;color:#fff;font-size:1em}"
-    ".msg{padding:10px;border-radius:6px;background:#e3f0e3;color:#1f5d24;margin-bottom:16px}"
-    ".err{background:#f6e0e0;color:#8a1f1f}.muted{color:#7a818c;font-size:.85em}"
-    "</style></head><body><h1>voicenode</h1>";
-
-static void sendMessage(httpd_req_t *req) {
-    char q[64], m[16];
-    if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK) return;
-    if (httpd_query_key_value(q, "m", m, sizeof(m)) != ESP_OK) return;
-
-    const char *text = NULL;
-    bool err = false;
-    if (!strcmp(m, "wifi"))        text = "Wi-Fi збережено — пристрій підключається до мережі.";
-    else if (!strcmp(m, "key"))    text = "API-ключ збережено.";
-    else if (!strcmp(m, "pin"))    text = "PIN змінено.";
-    else if (!strcmp(m, "voice"))  text = "Налаштування голосового керування збережено.";
-    else if (!strcmp(m, "see"))    text = "Збережено: що бачить Клавдія.";
-    else if (!strcmp(m, "voicebad")) { text = "Не збережено: адреси мають починатися з http, модель — не порожня."; err = true; }
-    else if (!strcmp(m, "pinbad")) { text = "PIN не змінено: 4–12 цифр, обидва поля однакові."; err = true; }
-    else if (!strcmp(m, "bad"))    { text = "Неправильний PIN."; err = true; }
-    else if (!strcmp(m, "locked")) { text = "Забагато спроб — спробуйте за хвилину."; err = true; }
-    else if (!strcmp(m, "err"))    { text = "Не вдалося зберегти."; err = true; }
-    if (!text) return;
-
-    httpd_resp_sendstr_chunk(req, err ? "<div class='msg err'>" : "<div class=msg>");
-    httpd_resp_sendstr_chunk(req, text);
-    httpd_resp_sendstr_chunk(req, "</div>");
+// Відповіді API — короткі коди англійською; тексти людині сторінка бере зі свого словника (uk/en)
+static esp_err_t reply(httpd_req_t *req, const char *status, const char *code) {
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    return httpd_resp_sendstr(req, code);
 }
 
-static esp_err_t sendLogin(httpd_req_t *req) {
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_sendstr_chunk(req, kHead);
-    sendMessage(req);
-    httpd_resp_sendstr_chunk(req,
-        "<form method=post action=/login><fieldset><legend>Вхід</legend>"
-        "<label for=pin>PIN</label><input id=pin name=pin type=password inputmode=numeric "
-        "autocomplete=current-password autofocus required>"
-        "<button>Увійти</button></fieldset></form>"
-        "<p class=muted>PIN друкується в консоль USB під час першого старту; новий — "
-        "команда «pin reset» у консолі.</p></body></html>");
-    return httpd_resp_sendstr_chunk(req, NULL);
+static esp_err_t denied(httpd_req_t *req) {
+    return reply(req, "401 Unauthorized", "login");
 }
 
-static esp_err_t sendSettings(httpd_req_t *req) {
-    NetStatus st;
-    netGetStatus(&st);
-    char ssid[NET_SSID_MAX], key[NET_KEY_MAX], buf[320];
-    netGetSsid(ssid, sizeof(ssid));
-    bool haveKey = netGetApiKey(key, sizeof(key));
-
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    httpd_resp_sendstr_chunk(req, kHead);
-    sendMessage(req);
-
-    // Стан
-    httpd_resp_sendstr_chunk(req, "<fieldset><legend>Стан</legend><p>");
-    if (st.staConnected) {
-        httpd_resp_sendstr_chunk(req, "Wi-Fi: «");
-        sendEscaped(req, ssid);
-        snprintf(buf, sizeof(buf), "», IP %s, сигнал %d dBm", st.ip, st.rssi);
-        httpd_resp_sendstr_chunk(req, buf);
-    } else {
-        httpd_resp_sendstr_chunk(req, ssid[0] ? "Wi-Fi: не підключено" : "Wi-Fi: не налаштовано");
-    }
-    if (st.apActive) {
-        httpd_resp_sendstr_chunk(req, "<br>Точка доступу: «");
-        sendEscaped(req, st.apSsid);
-        httpd_resp_sendstr_chunk(req, "»");
-    }
-    httpd_resp_sendstr_chunk(req, "<br>API-ключ: ");
-    if (haveKey) {
-        size_t n = strlen(key);
-        snprintf(buf, sizeof(buf), "задано (…%s)", n > 4 ? key + n - 4 : "");
-        httpd_resp_sendstr_chunk(req, buf);
-    } else httpd_resp_sendstr_chunk(req, "не задано");
-    memset(key, 0, sizeof(key));
-    httpd_resp_sendstr_chunk(req, "</p></fieldset>");
-
-    // Wi-Fi
-    httpd_resp_sendstr_chunk(req,
-        "<form method=post action=/wifi><fieldset><legend>Wi-Fi</legend>"
-        "<label for=ssid>Мережа (SSID)</label><input id=ssid name=ssid maxlength=32 value=\"");
-    sendEscaped(req, ssid);
-    httpd_resp_sendstr_chunk(req, "\"><label for=pass>Пароль</label>"
-        "<input id=pass name=pass type=password maxlength=64 autocomplete=new-password placeholder=\"");
-    httpd_resp_sendstr_chunk(req, netHasPassword() ? "задано — порожнє не змінює" : "не задано");
-    httpd_resp_sendstr_chunk(req, "\"><button>Зберегти Wi-Fi</button></fieldset></form>");
-
-    // API-ключ
-    httpd_resp_sendstr_chunk(req,
-        "<form method=post action=/key><fieldset><legend>API-ключ Groq</legend>"
-        "<label for=key>Ключ</label><input id=key name=key type=password maxlength=127 "
-        "autocomplete=off placeholder=\"");
-    httpd_resp_sendstr_chunk(req, haveKey ? "задано — порожнє не змінює" : "gsk_…");
-    httpd_resp_sendstr_chunk(req, "\"><button>Зберегти ключ</button></fieldset></form>");
-
-    // Ключ Google AI Studio — озвучення відповідей (Gemini Live)
-    bool haveGKey = netGetGoogleKey(key, sizeof(key));
-    memset(key, 0, sizeof(key));
-    httpd_resp_sendstr_chunk(req,
-        "<form method=post action=/gkey><fieldset><legend>API-ключ Google AI Studio (голос)</legend>"
-        "<label for=gkey>Ключ</label><input id=gkey name=key type=password maxlength=127 "
-        "autocomplete=off placeholder=\"");
-    httpd_resp_sendstr_chunk(req, haveGKey ? "задано — порожнє не змінює" : "AIza…");
-    httpd_resp_sendstr_chunk(req, "\"><button>Зберегти ключ</button></fieldset></form>");
-
-    // Голосове керування: контролер і ШІ
-    char ctrlUrl[CFG_URL_MAX], llmUrl[CFG_URL_MAX], llmModel[CFG_MODEL_MAX];
-    VoiceConfig *c = configLock();
-    strlcpy(ctrlUrl, c->ctrlUrl, sizeof(ctrlUrl));
-    strlcpy(llmUrl, c->llmUrl, sizeof(llmUrl));
-    strlcpy(llmModel, c->llmModel, sizeof(llmModel));
-    bool actions = c->ctrlActions;
-    bool replyEn = c->replyEn;
-    bool tts = c->tts;
-    char voice[24];
-    strlcpy(voice, c->ttsVoice, sizeof(voice));
-    int volume = c->volume;
-    int bDay = c->brightDay, bNight = c->brightNight;
-    configUnlock(false);
-
-    httpd_resp_sendstr_chunk(req,
-        "<form method=post action=/voice><fieldset><legend>Голосове керування</legend>"
-        "<label for=ctrl>Головний контролер</label><input id=ctrl name=ctrl maxlength=127 value=\"");
-    sendEscaped(req, ctrlUrl);
-    httpd_resp_sendstr_chunk(req, "\"><label for=model>Модель ШІ</label><input id=model name=model maxlength=47 value=\"");
-    sendEscaped(req, llmModel);
-    httpd_resp_sendstr_chunk(req, "\"><label for=llm>Адреса ШІ (API, сумісний з OpenAI)</label>"
-        "<input id=llm name=llm maxlength=127 value=\"");
-    sendEscaped(req, llmUrl);
-    httpd_resp_sendstr_chunk(req, actions
-        ? "\"><label><input type=checkbox name=act value=1 checked style='width:auto'> Керувати контролером</label>"
-        : "\"><label><input type=checkbox name=act value=1 style='width:auto'> Керувати контролером</label>");
-    httpd_resp_sendstr_chunk(req,
-        "<p class=muted>Вимкнено — пристрій лише показує в консолі, що зробив би. Ключ — той самий API-ключ Groq.</p>");
-    httpd_resp_sendstr_chunk(req, tts
-        ? "<label><input type=checkbox name=tts value=1 checked style='width:auto'> Озвучувати відповіді</label>"
-        : "<label><input type=checkbox name=tts value=1 style='width:auto'> Озвучувати відповіді</label>");
-    httpd_resp_sendstr_chunk(req, replyEn
-        ? "<label><input type=checkbox name=en value=1 checked style='width:auto'> Відповідати англійською (English replies)</label>"
-        : "<label><input type=checkbox name=en value=1 style='width:auto'> Відповідати англійською (English replies)</label>");
-    httpd_resp_sendstr_chunk(req, "<label for=voice>Голос (Kore, Aoede, Leda, Zephyr…)</label>"
-        "<input id=voice name=voice maxlength=23 value=\"");
-    sendEscaped(req, voice);
-    snprintf(buf, sizeof(buf), "\"><label for=vol>Гучність, 0–100</label>"
-             "<input id=vol name=vol type=number min=0 max=100 value=%d>", volume);
-    httpd_resp_sendstr_chunk(req, buf);
-    snprintf(buf, sizeof(buf), "<label for=bday>Яскравість дисплея вдень, 0–100</label>"
-             "<input id=bday name=bday type=number min=0 max=100 value=%d>"
-             "<label for=bnight>Яскравість дисплея вночі, 0–100</label>"
-             "<input id=bnight name=bnight type=number min=0 max=100 value=%d>", bDay, bNight);
-    httpd_resp_sendstr_chunk(req, buf);
-    httpd_resp_sendstr_chunk(req, "<button>Зберегти</button></fieldset></form>");
-
-    httpd_resp_sendstr_chunk(req,
-        "<fieldset><legend>Що бачить Клавдія</legend><p class=muted>Які застосунки й розклади контролера Клавдія "
-        "знає і чим може керувати. Чого вона не бачить, того немає в запиті до ШІ — менше токенів.</p>"
-        "<a href=/see><button type=button>Налаштувати</button></a></fieldset>");
-
-    // PIN
-    httpd_resp_sendstr_chunk(req,
-        "<form method=post action=/pin><fieldset><legend>Змінити PIN</legend>"
-        "<label for=p1>Новий PIN (4–12 цифр)</label><input id=p1 name=p1 type=password "
-        "inputmode=numeric autocomplete=new-password required>"
-        "<label for=p2>Ще раз</label><input id=p2 name=p2 type=password inputmode=numeric "
-        "autocomplete=new-password required><button>Змінити PIN</button></fieldset></form>"
-        "<form method=post action=/logout><button>Вийти</button></form></body></html>");
-    return httpd_resp_sendstr_chunk(req, NULL);
-}
-
-// ---------------------------------------------------------------- що бачить Клавдія
-
-// Рядок, що росте, у PSRAM: перелік збирається під блокуванням знімка контролера, а надсилається після
-typedef struct { char *p; size_t n, cap; } WBuf;
-
-static void wput(WBuf *b, const char *s) {
-    size_t l = strlen(s);
-    if (b->n + l + 1 > b->cap) {
-        size_t cap = (b->n + l + 1) * 2 > 4096 ? (b->n + l + 1) * 2 : 4096;
-        char *np = heap_caps_realloc(b->p, cap, MALLOC_CAP_SPIRAM);
-        if (!np) return;
-        b->p = np;
-        b->cap = cap;
-    }
-    memcpy(b->p + b->n, s, l + 1);
-    b->n += l;
-}
-
-static void wputEsc(WBuf *b, const char *s) {
-    char c[2] = { 0, 0 };
-    for (; *s; s++) {
-        if (*s == '<') wput(b, "&lt;");
-        else if (*s == '>') wput(b, "&gt;");
-        else if (*s == '&') wput(b, "&amp;");
-        else if (*s == '"') wput(b, "&quot;");
-        else { c[0] = *s; wput(b, c); }
-    }
-}
-
-typedef struct { WBuf b; char ctl[48]; int n; } SeePage;
-
-static void seeRow(void *ctx, uint32_t key, const char *ctlName, const char *label, const char *kind) {
-    SeePage *pg = ctx;
-    if (strcmp(pg->ctl, ctlName)) {   // кілька контролерів — заголовок для кожного
-        strlcpy(pg->ctl, ctlName, sizeof(pg->ctl));
-        wput(&pg->b, "<p><b>");
-        wputEsc(&pg->b, ctlName);
-        wput(&pg->b, "</b></p>");
-    }
-    SeeLevel lv = seeLevel(key);
-    char h[160];
-    snprintf(h, sizeof(h), "<div class=row><span>");
-    wput(&pg->b, h);
-    wputEsc(&pg->b, label);
-    wput(&pg->b, " <span class=muted>");
-    wputEsc(&pg->b, kind);
-    snprintf(h, sizeof(h), "</span></span><select name=k%08lx>", (unsigned long)key);
-    wput(&pg->b, h);
-    static const char *kOpt[] = { "не бачить", "бачить", "керує" };
-    for (int i = 0; i < 3; i++) {
-        snprintf(h, sizeof(h), "<option value=%d%s>%s</option>", i, (int)lv == i ? " selected" : "", kOpt[i]);
-        wput(&pg->b, h);
-    }
-    wput(&pg->b, "</select></div>");
-    pg->n++;
-}
-
-static esp_err_t onSee(httpd_req_t *req) {
-    if (!sessionValid(req)) return redirect(req, "/");
-    SeePage *pg = heap_caps_calloc(1, sizeof(SeePage), MALLOC_CAP_SPIRAM);
-    if (!pg) return redirect(req, "/?m=err");
-    ctrlSeeList(seeRow, pg);
-
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_sendstr_chunk(req, kHead);
-    httpd_resp_sendstr_chunk(req,
-        "<style>.row{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 0;"
-        "border-bottom:1px solid #dde0e533}.row select{flex:none;padding:6px;border-radius:6px}</style>"
-        "<form method=post action=/see><fieldset><legend>Що бачить Клавдія</legend>"
-        "<p class=muted>«не бачить» — немає в запиті до ШІ; «бачить» — знає стан і історію, але не керує; "
-        "«керує» — може вмикати, змінювати налаштування й розклад. Нове на контролері — спершу «бачить».</p>");
-    httpd_resp_sendstr_chunk(req, seeWeather()
-        ? "<label><input type=checkbox name=wx value=1 checked style='width:auto'> Прогноз погоди</label>"
-        : "<label><input type=checkbox name=wx value=1 style='width:auto'> Прогноз погоди</label>");
-    if (pg->n == 0)
-        httpd_resp_sendstr_chunk(req, "<p class='msg err'>Контролер ще не відповів — оновіть сторінку за хвилину.</p>");
-    else if (pg->b.p) httpd_resp_sendstr_chunk(req, pg->b.p);
-    httpd_resp_sendstr_chunk(req, "<button>Зберегти</button></fieldset></form>"
-        "<a href=/>← Назад</a></body></html>");
-    free(pg->b.p);
-    free(pg);
-    return httpd_resp_sendstr_chunk(req, NULL);
-}
-
-#define SEE_BODY_MAX 8192
-
-static esp_err_t onSeeSave(httpd_req_t *req) {
-    if (!sessionValid(req)) return redirect(req, "/");
-    char *body = heap_caps_malloc(SEE_BODY_MAX, MALLOC_CAP_SPIRAM);
-    if (!body || readBody(req, body, SEE_BODY_MAX) != ESP_OK) { free(body); return redirect(req, "/?m=err"); }
-    // Поля «k<8 hex>=<0..2>» і «wx=1»
-    seeBegin(strstr(body, "wx=1") != NULL);
-    int n = 0;
-    for (const char *p = body; p && *p; ) {
-        unsigned long key;
-        int lv;
-        if (p[0] == 'k' && sscanf(p + 1, "%8lx=%d", &key, &lv) == 2 && lv >= 0 && lv <= 2) {
-            seeSet((uint32_t)key, (SeeLevel)lv);
-            n++;
-        }
-        p = strchr(p, '&');
-        if (p) p++;
-    }
+// Тіло запиту JSON (PSRAM) → cJSON; NULL — задовге або не JSON
+static cJSON *readJson(httpd_req_t *req) {
+    char *body = heap_caps_malloc(JSON_MAX, MALLOC_CAP_SPIRAM);
+    cJSON *j = NULL;
+    if (body && readBody(req, body, JSON_MAX) == ESP_OK) j = cJSON_Parse(body);
     free(body);
-    ESP_LOGI(TAG, "що бачить Клавдія: %d елементів", n);
-    return redirect(req, n && seeCommit() == ESP_OK ? "/?m=see" : "/?m=err");
+    return j;
 }
 
-// ---------------------------------------------------------------- обробники
+static const char *jStr(const cJSON *o, const char *name) {
+    return cJSON_GetStringValue(cJSON_GetObjectItem(o, name));
+}
+
+// Ціле в межах; false — поля немає або воно не число
+static bool jInt(const cJSON *o, const char *name, int lo, int hi, int *out) {
+    const cJSON *it = cJSON_GetObjectItem(o, name);
+    if (!cJSON_IsNumber(it)) return false;
+    int v = it->valueint;
+    *out = v < lo ? lo : v > hi ? hi : v;
+    return true;
+}
+
+// Ключ без зайвих пробілів з буфера обміну
+static char *trimKey(char *k) {
+    while (*k == ' ') k++;
+    for (char *e = k + strlen(k); e > k && (e[-1] == ' ' || e[-1] == '\r' || e[-1] == '\n'); ) *--e = 0;
+    return k;
+}
+
+// ---------------------------------------------------------------- сторінка
 
 static esp_err_t onRoot(httpd_req_t *req) {
-    return sessionValid(req) ? sendSettings(req) : sendLogin(req);
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, kIndexStart, kIndexEnd - kIndexStart - 1);   // без нуля EMBED_TXTFILES
 }
+
+// Старі адреси (/see, /notes) — на вкладки сторінки
+static esp_err_t onOldPage(httpd_req_t *req) {
+    return redirect(req, strstr(req->uri, "notes") ? "/#notes" : "/#see");
+}
+
+// ---------------------------------------------------------------- стан для сторінки (/api/state)
+
+static void addNote(void *ctx, uint32_t id, int64_t at, const char *text) {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "id", id);
+    cJSON_AddNumberToObject(o, "at", (double)at);
+    cJSON_AddStringToObject(o, "text", text);
+    cJSON_AddItemToArray(ctx, o);
+}
+
+static void addRemind(void *ctx, uint32_t id, int64_t at, bool fired, const char *text) {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "id", id);
+    cJSON_AddNumberToObject(o, "at", (double)at);
+    cJSON_AddBoolToObject(o, "fired", fired);
+    cJSON_AddStringToObject(o, "text", text);
+    cJSON_AddItemToArray(ctx, o);
+}
+
+static void addSee(void *ctx, uint32_t key, const char *ctlName, const char *label, const char *kind) {
+    char k[12];
+    snprintf(k, sizeof(k), "%08lx", (unsigned long)key);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "k", k);
+    cJSON_AddStringToObject(o, "c", ctlName);
+    cJSON_AddStringToObject(o, "l", label);
+    cJSON_AddStringToObject(o, "t", kind);
+    cJSON_AddNumberToObject(o, "v", seeLevel(key));
+    cJSON_AddItemToArray(ctx, o);
+}
+
+static void addAlert(void *ctx, const char *label) {
+    cJSON_AddItemToArray(ctx, cJSON_CreateString(label));
+}
+
+static void addTalk(void *ctx, int64_t at, const char *q, const char *a) {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "at", (double)at);
+    cJSON_AddStringToObject(o, "q", q);
+    cJSON_AddStringToObject(o, "a", a);
+    cJSON_AddItemToArray(ctx, o);
+}
+
+// Останні 4 символи ключа — щоб відрізнити, який задано; сам ключ сторінка не бачить
+static void addKeyTail(cJSON *o, const char *name, bool have, char *key) {
+    size_t n = have ? strlen(key) : 0;
+    cJSON_AddStringToObject(o, name, n > 4 ? key + n - 4 : have ? "…" : "");
+    memset(key, 0, NET_KEY_MAX);
+}
+
+static esp_err_t onState(httpd_req_t *req) {
+    if (!sessionValid(req)) return denied(req);
+    cJSON *r = cJSON_CreateObject();
+    if (!r) return reply(req, "500 Internal Server Error", "nomem");
+
+    cJSON_AddStringToObject(r, "ver", esp_app_get_description()->version);
+    cJSON_AddNumberToObject(r, "now", (double)time(NULL));
+
+    // Wi-Fi
+    NetStatus st;
+    netGetStatus(&st);
+    char ssid[NET_SSID_MAX], key[NET_KEY_MAX];
+    netGetSsid(ssid, sizeof(ssid));
+    cJSON *w = cJSON_AddObjectToObject(r, "wifi");
+    cJSON_AddStringToObject(w, "ssid", ssid);
+    cJSON_AddBoolToObject(w, "ok", st.staConnected);
+    cJSON_AddStringToObject(w, "ip", st.staConnected ? st.ip : "");
+    cJSON_AddNumberToObject(w, "rssi", st.rssi);
+    cJSON_AddStringToObject(w, "ap", st.apActive ? st.apSsid : "");
+    cJSON_AddBoolToObject(w, "pass", netHasPassword());
+
+    cJSON *k = cJSON_AddObjectToObject(r, "keys");
+    addKeyTail(k, "groq", netGetApiKey(key, sizeof(key)), key);
+    addKeyTail(k, "google", netGetGoogleKey(key, sizeof(key)), key);
+
+    cJSON_AddBoolToObject(r, "ctrlOk", ctrlOnline());
+    cJSON_AddNumberToObject(r, "fbUntil", (double)assistantFallbackUntil());
+    int64_t cu;
+    int ns = 23, ne = 8;
+    ctrlLocalTime(&cu, &ns, &ne);
+    cJSON_AddNumberToObject(r, "nightFrom", ns);
+    cJSON_AddNumberToObject(r, "nightTo", ne);
+    cJSON_AddBoolToObject(r, "night", displayIsNight());
+    cJSON_AddNumberToObject(r, "bright", displayBrightCurrent());
+    cJSON_AddBoolToObject(r, "lamp", ledNightOn());
+
+    // Налаштування
+    cJSON *c = cJSON_AddObjectToObject(r, "cfg");
+    cJSON *al = cJSON_AddArrayToObject(r, "alarms");
+    VoiceConfig *v = configLock();
+    cJSON_AddStringToObject(c, "voice", v->ttsVoice);
+    cJSON_AddBoolToObject(c, "en", v->replyEn);
+    cJSON_AddBoolToObject(c, "tts", v->tts);
+    cJSON_AddNumberToObject(c, "vol", v->volume);
+    cJSON_AddNumberToObject(c, "bday", v->brightDay);
+    cJSON_AddNumberToObject(c, "bnight", v->brightNight);
+    cJSON_AddStringToObject(c, "ctrl", v->ctrlUrl);
+    cJSON_AddBoolToObject(c, "act", v->ctrlActions);
+    cJSON_AddStringToObject(c, "model", v->llmModel);
+    cJSON_AddStringToObject(c, "fb", v->llmFallback);
+    cJSON_AddStringToObject(c, "llm", v->llmUrl);
+    cJSON_AddStringToObject(c, "stt", v->sttModel);
+    cJSON_AddNumberToObject(c, "thr", v->microThr);
+    cJSON_AddNumberToObject(c, "avol", v->alarmVolume);
+    cJSON_AddBoolToObject(c, "abrief", v->alarmBrief);
+    cJSON_AddBoolToObject(c, "ubeep", v->unsureBeep);
+    cJSON_AddStringToObject(c, "news", v->newsUrls);
+    cJSON_AddNumberToObject(c, "nmin", v->newsMin);
+    cJSON_AddStringToObject(c, "ntop", v->newsTopics);
+    cJSON_AddBoolToObject(c, "nbrief", v->newsBrief);
+    for (int i = 0; i < ALARM_MAX; i++) {
+        const AlarmCfg *a = &v->alarms[i];
+        if (!a->used) continue;
+        cJSON *o = cJSON_CreateObject();
+        char t[8];
+        snprintf(t, sizeof(t), "%02d:%02d", a->hour, a->min);
+        cJSON_AddStringToObject(o, "t", t);
+        cJSON *d = cJSON_AddArrayToObject(o, "d");
+        for (int wd = 0; wd < 7; wd++) if (a->days & (1 << wd)) cJSON_AddItemToArray(d, cJSON_CreateNumber(wd));
+        cJSON_AddBoolToObject(o, "on", !a->off);
+        cJSON_AddItemToArray(al, o);
+    }
+    configUnlock(false);
+    cJSON_AddBoolToObject(c, "wx", seeWeather());
+    cJSON_AddNumberToObject(r, "nextAlarm", (double)alarmNext());
+
+    notesList(addNote, cJSON_AddArrayToObject(r, "notes"));
+    remindList(addRemind, cJSON_AddArrayToObject(r, "rem"));
+    ctrlSeeList(addSee, cJSON_AddArrayToObject(r, "see"));
+    ctrlAlertList(addAlert, cJSON_AddArrayToObject(r, "alerts"));
+    talkList(addTalk, cJSON_AddArrayToObject(r, "talk"));
+    NewsStatus nst;
+    newsGetStatus(&nst);
+    cJSON *nw = cJSON_AddObjectToObject(r, "news");
+    cJSON_AddNumberToObject(nw, "n", nst.count);
+    cJSON_AddNumberToObject(nw, "at", (double)nst.fetched);
+    cJSON_AddStringToObject(nw, "err", nst.error);
+
+    cJSON *sys = cJSON_AddObjectToObject(r, "sys");
+    cJSON_AddNumberToObject(sys, "fw", wakelogCount());
+    cJSON_AddNumberToObject(sys, "fwMax", WAKELOG_MAX);
+    cJSON_AddNumberToObject(sys, "up", (double)(esp_timer_get_time() / 1000000));
+    cJSON_AddNumberToObject(sys, "psram", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    cJSON_AddNumberToObject(sys, "ram", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+
+    char *s = cJSON_PrintUnformatted(r);
+    cJSON_Delete(r);
+    if (!s) return reply(req, "500 Internal Server Error", "nomem");
+    httpd_resp_set_type(req, "application/json; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t e = httpd_resp_sendstr(req, s);
+    free(s);
+    return e;
+}
+
+// ---------------------------------------------------------------- збереження налаштувань (/api/save)
+
+// Лише змінені поля (сторінка шле різницю). Відповідь: ok | wifi (Wi-Fi змінено — перепідключення) | код помилки
+static esp_err_t onSave(httpd_req_t *req) {
+    if (!sessionValid(req)) return denied(req);
+    cJSON *j = readJson(req);
+    if (!j) return reply(req, "400 Bad Request", "bad");
+
+    // Перевірка адрес і моделі — до будь-яких змін
+    const char *ctrl = jStr(j, "ctrl"), *llm = jStr(j, "llm"), *model = jStr(j, "model");
+    if ((ctrl && strncmp(ctrl, "http", 4)) || (llm && strncmp(llm, "http", 4)) || (model && !model[0])) {
+        cJSON_Delete(j);
+        return reply(req, "400 Bad Request", "voicebad");
+    }
+
+    bool newVoice = false, wifi = false, fail = false;
+    int vol = -1;
+    const cJSON *it;
+    VoiceConfig *c = configLock();
+    const char *s;
+    if ((s = jStr(j, "voice")) && s[0] && strlen(s) < sizeof(c->ttsVoice)) {
+        newVoice = strcmp(s, c->ttsVoice) != 0;
+        strcpy(c->ttsVoice, s);
+    }
+    if (cJSON_IsBool(it = cJSON_GetObjectItem(j, "en"))) c->replyEn = cJSON_IsTrue(it);
+    if (cJSON_IsBool(it = cJSON_GetObjectItem(j, "tts"))) c->tts = cJSON_IsTrue(it);
+    if (cJSON_IsBool(it = cJSON_GetObjectItem(j, "act"))) c->ctrlActions = cJSON_IsTrue(it);
+    if (cJSON_IsBool(it = cJSON_GetObjectItem(j, "abrief"))) c->alarmBrief = cJSON_IsTrue(it);
+    if (cJSON_IsBool(it = cJSON_GetObjectItem(j, "ubeep"))) c->unsureBeep = cJSON_IsTrue(it);
+    if (cJSON_IsBool(it = cJSON_GetObjectItem(j, "nbrief"))) c->newsBrief = cJSON_IsTrue(it);
+    jInt(j, "nmin", 15, 1440, &c->newsMin);
+    if ((s = jStr(j, "news")) && strlen(s) < sizeof(c->newsUrls)) strcpy(c->newsUrls, s);
+    if ((s = jStr(j, "ntop")) && strlen(s) < sizeof(c->newsTopics)) strcpy(c->newsTopics, s[0] ? s : NEWS_TOPICS_DEF);
+    if (jInt(j, "vol", 0, 100, &c->volume)) vol = c->volume;
+    jInt(j, "bday", 0, 100, &c->brightDay);
+    jInt(j, "bnight", 0, 100, &c->brightNight);
+    jInt(j, "avol", 5, 100, &c->alarmVolume);
+    if (cJSON_IsNumber(it = cJSON_GetObjectItem(j, "thr")) && it->valuedouble >= 0.5 && it->valuedouble <= 0.999)
+        c->microThr = (float)it->valuedouble;
+    if (ctrl && strlen(ctrl) < sizeof(c->ctrlUrl)) {
+        strcpy(c->ctrlUrl, ctrl);
+        // «/» у кінці адреси контролера заважає склеювати шляхи
+        for (size_t n = strlen(c->ctrlUrl); n > 0 && c->ctrlUrl[n - 1] == '/'; ) c->ctrlUrl[--n] = 0;
+    }
+    if (llm && strlen(llm) < sizeof(c->llmUrl)) strcpy(c->llmUrl, llm);
+    if (model && strlen(model) < sizeof(c->llmModel)) strcpy(c->llmModel, model);
+    if ((s = jStr(j, "fb")) && strlen(s) < sizeof(c->llmFallback)) strcpy(c->llmFallback, s);
+    if ((s = jStr(j, "stt")) && s[0] && strlen(s) < sizeof(c->sttModel)) strcpy(c->sttModel, s);
+
+    // Будильники — увесь перелік: [{"t":"07:30","d":[1,2,3,4,5],"on":true}]
+    if (cJSON_IsArray(it = cJSON_GetObjectItem(j, "alarms"))) {
+        time_t now = time(NULL);
+        memset(c->alarms, 0, sizeof(c->alarms));
+        int n = 0;
+        const cJSON *a;
+        cJSON_ArrayForEach(a, it) {
+            const char *t = jStr(a, "t");
+            int h, m;
+            if (n >= ALARM_MAX || !t || sscanf(t, "%d:%d", &h, &m) != 2 || h < 0 || h > 23 || m < 0 || m > 59) continue;
+            AlarmCfg *al = &c->alarms[n++];
+            al->used = true;
+            al->hour = h;
+            al->min = m;
+            al->off = cJSON_IsFalse(cJSON_GetObjectItem(a, "on"));
+            al->last = now;   // момент, що вже минув, не дзвонить одразу
+            const cJSON *d;
+            cJSON_ArrayForEach(d, cJSON_GetObjectItem(a, "d"))
+                if (cJSON_IsNumber(d) && d->valueint >= 0 && d->valueint <= 6) al->days |= 1 << d->valueint;
+        }
+    }
+    configUnlock(true);
+    if (vol >= 0) spkSetVolume(vol);
+    if (newVoice) ttsReset();
+    if (configSave() != ESP_OK) fail = true;
+
+    // Що бачить Клавдія — увесь перелік: {"wx":true,"see":{"0a1b2c3d":2,…}}
+    const cJSON *see = cJSON_GetObjectItem(j, "see");
+    it = cJSON_GetObjectItem(j, "wx");
+    if (cJSON_IsObject(see) || cJSON_IsBool(it)) {
+        seeBegin(cJSON_IsBool(it) ? cJSON_IsTrue(it) : seeWeather());
+        const cJSON *e;
+        cJSON_ArrayForEach(e, see) {
+            unsigned long key;
+            if (cJSON_IsNumber(e) && e->valueint >= 0 && e->valueint <= 2 && sscanf(e->string, "%8lx", &key) == 1)
+                seeSet((uint32_t)key, (SeeLevel)e->valueint);
+        }
+        if (seeCommit() != ESP_OK) fail = true;
+    }
+
+    // Ключі й Wi-Fi: порожнє не змінює
+    char *sec = heap_caps_calloc(1, NET_KEY_MAX + NET_PASS_MAX, MALLOC_CAP_INTERNAL);
+    if (sec) {
+        if ((s = jStr(j, "key")) && s[0]) {
+            strlcpy(sec, s, NET_KEY_MAX);
+            if (netSaveApiKey(trimKey(sec)) != ESP_OK) fail = true;
+        }
+        if ((s = jStr(j, "gkey")) && s[0]) {
+            strlcpy(sec, s, NET_KEY_MAX);
+            if (netSaveGoogleKey(trimKey(sec)) == ESP_OK) ttsReset();
+            else fail = true;
+        }
+        const char *ssid = jStr(j, "ssid"), *pass = jStr(j, "pass");
+        if ((ssid && ssid[0]) || (pass && pass[0])) {
+            if (netSaveWifi(ssid, pass) == ESP_OK) wifi = true;
+            else fail = true;
+        }
+        memset(sec, 0, NET_KEY_MAX + NET_PASS_MAX);
+        free(sec);
+    } else fail = true;
+    // секрети з тіла запиту — стерти
+    static const char *const kSecret[] = { "key", "gkey", "pass" };
+    for (size_t i = 0; i < sizeof(kSecret) / sizeof(kSecret[0]); i++) {
+        char *p = cJSON_GetStringValue(cJSON_GetObjectItem(j, kSecret[i]));
+        if (p) memset(p, 0, strlen(p));
+    }
+    cJSON_Delete(j);
+
+    ESP_LOGI(TAG, "сторінка: налаштування збережено%s", fail ? " (не все)" : "");
+    if (fail) return reply(req, "500 Internal Server Error", "err");
+    return reply(req, "200 OK", wifi ? "wifi" : "ok");
+}
+
+// ---------------------------------------------------------------- швидкі дії (/api/quick)
+
+// {"vol":60} | {"bright":40} | {"lamp":"off|white|warm|red"} | {"say":"текст"}
+static esp_err_t onQuick(httpd_req_t *req) {
+    if (!sessionValid(req)) return denied(req);
+    cJSON *j = readJson(req);
+    if (!j) return reply(req, "400 Bad Request", "bad");
+    const char *code = "ok";
+    int v;
+    const char *s;
+    if (jInt(j, "vol", 0, 100, &v)) {
+        VoiceConfig *c = configLock();
+        c->volume = v;
+        configUnlock(true);
+        spkSetVolume(v);
+        if (configSave() != ESP_OK) code = "err";
+    } else if (jInt(j, "bright", 0, 100, &v)) {
+        displayBrightNow(v);
+    } else if ((s = jStr(j, "lamp"))) {
+        static const struct { const char *name; uint8_t r, g, b; } kLamp[] = {
+            { "white", 255, 255, 255 }, { "warm", 255, 140, 40 }, { "red", 255, 0, 0 },
+        };
+        if (!strcmp(s, "off")) ledNightOff();
+        else {
+            code = "bad";
+            for (size_t i = 0; i < sizeof(kLamp) / sizeof(kLamp[0]); i++)
+                if (!strcmp(s, kLamp[i].name))
+                    code = ledNight(kLamp[i].r, kLamp[i].g, kLamp[i].b, 60, 600) ? "ok" : "noled";
+        }
+    } else if ((s = jStr(j, "say")) && s[0]) {
+        if (!sttSay(s)) code = "busy";
+    } else code = "bad";
+    cJSON_Delete(j);
+    return reply(req, strcmp(code, "ok") ? "400 Bad Request" : "200 OK", code);
+}
+
+// ---------------------------------------------------------------- система (/api/sys)
+
+// {"op":"fwclear"} | {"op":"restart"} | {"op":"pin","p1":"…","p2":"…"}
+static esp_err_t onSys(httpd_req_t *req) {
+    if (!sessionValid(req)) return denied(req);
+    cJSON *j = readJson(req);
+    if (!j) return reply(req, "400 Bad Request", "bad");
+    const char *op = jStr(j, "op"), *code = "ok";
+    if (op && !strcmp(op, "fwclear")) wakelogClear();
+    else if (op && !strcmp(op, "restart")) {
+        ESP_LOGI(TAG, "перезапуск зі сторінки");
+        fwRestartSoon();
+    } else if (op && !strcmp(op, "pin")) {
+        const char *p1 = jStr(j, "p1"), *p2 = jStr(j, "p2");
+        if (!p1 || !p2 || strcmp(p1, p2) || netSetPin(p1) != ESP_OK) code = "pinbad";
+    } else code = "bad";
+    cJSON_Delete(j);
+    return reply(req, strcmp(code, "ok") ? "400 Bad Request" : "200 OK", code);
+}
+
+// ---------------------------------------------------------------- оновлення прошивки
+
+// Тіло запиту — сам образ. Обробник іде в задачі httpd (стек у внутрішній пам'яті) — запис flash можна
+static esp_err_t onOta(httpd_req_t *req) {
+    if (!sessionValid(req)) return denied(req);
+    esp_err_t err = fwOtaBegin(req->content_len);
+    if (err != ESP_OK)
+        return reply(req, "400 Bad Request", err == ESP_ERR_INVALID_STATE ? "otabusy" :
+                                             err == ESP_ERR_NOT_FOUND ? "otanopart" : "otasize");
+
+    char *buf = heap_caps_malloc(2048, MALLOC_CAP_SPIRAM);
+    size_t left = req->content_len;
+    const char *fail = buf ? NULL : "nomem";
+    while (!fail && left > 0) {
+        int r = httpd_req_recv(req, buf, left < 2048 ? left : 2048);
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (r <= 0) { fail = "otaconn"; break; }
+        err = fwOtaWrite(buf, r);
+        if (err != ESP_OK) fail = err == ESP_ERR_OTA_VALIDATE_FAILED ? "otaforeign" : "otaflash";
+        left -= r;
+    }
+    free(buf);
+    if (fail) {
+        fwOtaAbort();
+        return reply(req, "400 Bad Request", fail);
+    }
+    if (fwOtaEnd() != ESP_OK) return reply(req, "400 Bad Request", "otabroken");
+    reply(req, "200 OK", "ok");
+    fwRestartSoon();
+    return ESP_OK;
+}
+
+// ---------------------------------------------------------------- пам'ятки й нагадування (/api/notes)
+
+#define NOTES_BODY_MAX 1536
+
+// op=add&text=… | op=edit&id=…&text=… | op=del&ids=1,2 | op=rdel&id=…
+static esp_err_t onNotesOp(httpd_req_t *req) {
+    if (!sessionValid(req)) return denied(req);
+    char *body = heap_caps_malloc(NOTES_BODY_MAX * 2, MALLOC_CAP_SPIRAM);
+    if (!body || readBody(req, body, NOTES_BODY_MAX) != ESP_OK) {
+        free(body);
+        return reply(req, "400 Bad Request", "bad");
+    }
+    char *val = body + NOTES_BODY_MAX, op[8], num[16];
+    formField(body, "op", op, sizeof(op));
+    formField(body, "id", num, sizeof(num));
+    uint32_t id = (uint32_t)strtoul(num, NULL, 10);
+    const char *fail = NULL;
+    if (!strcmp(op, "add")) {
+        formField(body, "text", val, NOTES_BODY_MAX);
+        if (!notesAdd(val, NULL)) fail = "notefull";
+    } else if (!strcmp(op, "edit")) {
+        formField(body, "text", val, NOTES_BODY_MAX);
+        if (!notesEdit(id, val)) fail = "notegone";
+    } else if (!strcmp(op, "del")) {
+        formField(body, "ids", val, NOTES_BODY_MAX);
+        uint32_t ids[NOTES_MAX];
+        int n = 0;
+        for (char *p = val; *p && n < NOTES_MAX; ) {
+            ids[n++] = (uint32_t)strtoul(p, &p, 10);
+            while (*p == ',') p++;
+        }
+        if (!n || !notesDelete(ids, n)) fail = "notenone";
+    } else if (!strcmp(op, "rdel")) {
+        if (!remindDelete(id)) fail = "remgone";
+    } else fail = "bad";
+    free(body);
+    return fail ? reply(req, "400 Bad Request", fail) : reply(req, "200 OK", "ok");
+}
+
+// ---------------------------------------------------------------- вхід
 
 static esp_err_t onLogin(httpd_req_t *req) {
     char body[BODY_MAX], pin[24];
@@ -438,114 +604,45 @@ static esp_err_t onLogout(httpd_req_t *req) {
     return redirect(req, "/");
 }
 
-static esp_err_t onWifi(httpd_req_t *req) {
-    if (!sessionValid(req)) return redirect(req, "/");
-
-    char body[BODY_MAX], ssid[NET_SSID_MAX], pass[NET_PASS_MAX];
-    if (readBody(req, body, sizeof(body)) != ESP_OK) return redirect(req, "/?m=err");
-    formField(body, "ssid", ssid, sizeof(ssid));
-    formField(body, "pass", pass, sizeof(pass));
-    memset(body, 0, sizeof(body));
-
-    esp_err_t err = netSaveWifi(ssid, pass);
-    memset(pass, 0, sizeof(pass));
-    return redirect(req, err == ESP_OK ? "/?m=wifi" : "/?m=err");
-}
-
-static esp_err_t onKey(httpd_req_t *req) {
-    if (!sessionValid(req)) return redirect(req, "/");
-
-    char body[BODY_MAX], key[NET_KEY_MAX];
-    if (readBody(req, body, sizeof(body)) != ESP_OK) return redirect(req, "/?m=err");
-    formField(body, "key", key, sizeof(key));
-    memset(body, 0, sizeof(body));
-
-    // зайві пробіли з буфера обміну
-    char *k = key;
-    while (*k == ' ') k++;
-    for (char *e = k + strlen(k); e > k && (e[-1] == ' ' || e[-1] == '\r' || e[-1] == '\n'); ) *--e = 0;
-
-    esp_err_t err = netSaveApiKey(k);
-    memset(key, 0, sizeof(key));
-    return redirect(req, err == ESP_OK ? "/?m=key" : "/?m=err");
-}
-
-static esp_err_t onGKey(httpd_req_t *req) {
-    if (!sessionValid(req)) return redirect(req, "/");
-
-    char body[BODY_MAX], key[NET_KEY_MAX];
-    if (readBody(req, body, sizeof(body)) != ESP_OK) return redirect(req, "/?m=err");
-    formField(body, "key", key, sizeof(key));
-    memset(body, 0, sizeof(body));
-
-    char *k = key;
-    while (*k == ' ') k++;
-    for (char *e = k + strlen(k); e > k && (e[-1] == ' ' || e[-1] == '\r' || e[-1] == '\n'); ) *--e = 0;
-
-    esp_err_t err = netSaveGoogleKey(k);
-    memset(key, 0, sizeof(key));
-    if (err == ESP_OK) ttsReset();
-    return redirect(req, err == ESP_OK ? "/?m=key" : "/?m=err");
-}
-
-static esp_err_t onVoice(httpd_req_t *req) {
-    if (!sessionValid(req)) return redirect(req, "/");
-
-    char body[BODY_MAX], ctrl[CFG_URL_MAX], llm[CFG_URL_MAX], model[CFG_MODEL_MAX], act[4], voice[24], vol[8];
-    if (readBody(req, body, sizeof(body)) != ESP_OK) return redirect(req, "/?m=err");
-    formField(body, "ctrl", ctrl, sizeof(ctrl));
-    formField(body, "llm", llm, sizeof(llm));
-    formField(body, "model", model, sizeof(model));
-    bool on = formField(body, "act", act, sizeof(act));
-    bool tts = formField(body, "tts", act, sizeof(act));
-    bool en = formField(body, "en", act, sizeof(act));
-    formField(body, "voice", voice, sizeof(voice));
-    formField(body, "vol", vol, sizeof(vol));
-    int volume = atoi(vol);
-    if (volume < 0 || volume > 100 || !vol[0]) volume = 60;
-
-    // «/» у кінці адреси контролера заважає склеювати шляхи
-    for (size_t n = strlen(ctrl); n > 0 && ctrl[n - 1] == '/'; ) ctrl[--n] = 0;
-    if (strncmp(ctrl, "http", 4) || strncmp(llm, "http", 4) || !model[0]) return redirect(req, "/?m=voicebad");
-
-    VoiceConfig *c = configLock();
-    strcpy(c->ctrlUrl, ctrl);
-    strcpy(c->llmUrl, llm);
-    strcpy(c->llmModel, model);
-    c->ctrlActions = on;
-    c->replyEn = en;
-    c->tts = tts;
-    bool newVoice = voice[0] && strcmp(voice, c->ttsVoice);
-    if (voice[0]) strlcpy(c->ttsVoice, voice, sizeof(c->ttsVoice));
-    c->volume = volume;
-    char lv[8];
-    if (formField(body, "bday", lv, sizeof(lv)) && lv[0] && atoi(lv) >= 0 && atoi(lv) <= 100) c->brightDay = atoi(lv);
-    if (formField(body, "bnight", lv, sizeof(lv)) && lv[0] && atoi(lv) >= 0 && atoi(lv) <= 100) c->brightNight = atoi(lv);
-    configUnlock(true);
-    spkSetVolume(volume);
-    if (newVoice) ttsReset();
-    ESP_LOGI(TAG, "голосове керування: %s, %s, дії %s", ctrl, model, on ? "увімкнено" : "вимкнено");
-    return redirect(req, configSave() == ESP_OK ? "/?m=voice" : "/?m=err");
-}
-
-static esp_err_t onPin(httpd_req_t *req) {
-    if (!sessionValid(req)) return redirect(req, "/");
-
-    char body[BODY_MAX], p1[24], p2[24];
-    if (readBody(req, body, sizeof(body)) != ESP_OK) return redirect(req, "/?m=err");
-    formField(body, "p1", p1, sizeof(p1));
-    formField(body, "p2", p2, sizeof(p2));
-    memset(body, 0, sizeof(body));
-
-    bool ok = !strcmp(p1, p2) && netSetPin(p1) == ESP_OK;
-    memset(p1, 0, sizeof(p1));
-    memset(p2, 0, sizeof(p2));
-    return redirect(req, ok ? "/?m=pin" : "/?m=pinbad");
+// Сказати текст уголос (кнопка ▶ на сторінці застосунку контролера: перевірити, як Клавдія озвучить тривогу).
+// Без PIN, як /api/* контролера в домашній мережі; текст — до 200 символів, не частіше разу на 3 с.
+#define SAY_BODY_MAX 1600
+static esp_err_t onSay(httpd_req_t *req) {
+    static int64_t last;
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    char *body = heap_caps_malloc(SAY_BODY_MAX, MALLOC_CAP_SPIRAM);
+    char *text = heap_caps_malloc(SAY_BODY_MAX, MALLOC_CAP_SPIRAM);
+    const char *st = "400 Bad Request";
+    if (body && text && readBody(req, body, SAY_BODY_MAX) == ESP_OK && formField(body, "text", text, SAY_BODY_MAX)) {
+        // емодзі на початку («⚠ Мережа…») — геть; обрізати до ~200 літер, не розриваючи UTF-8
+        const char *t = text;
+        while (*t && (unsigned char)*t >= 0x80 && !((unsigned char)*t == 0xD0 || (unsigned char)*t == 0xD1)) t++;
+        while (*t == ' ') t++;
+        size_t n = strlen(t);
+        if (n > 400) {
+            n = 400;
+            while (n && ((unsigned char)t[n] & 0xC0) == 0x80) n--;
+        }
+        memmove(text, t, n);
+        text[n] = 0;
+        int64_t now = esp_timer_get_time();
+        if (!text[0]) st = "400 Bad Request";
+        else if (now - last < 3000000LL || !sttRemind(text)) st = "503 Service Unavailable";
+        else {
+            last = now;
+            st = "200 OK";
+            ESP_LOGI(TAG, "сказати на прохання сторінки: «%s»", text);
+        }
+    }
+    free(body);
+    free(text);
+    httpd_resp_set_status(req, st);
+    return httpd_resp_sendstr(req, st);
 }
 
 esp_err_t webStart(void) {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 12;
+    cfg.max_uri_handlers = 16;
     cfg.stack_size = 6 * 1024;
     cfg.lru_purge_enable = true;
 
@@ -554,16 +651,18 @@ esp_err_t webStart(void) {
     if (err != ESP_OK) return err;
 
     const httpd_uri_t uris[] = {
-        { .uri = "/",       .method = HTTP_GET,  .handler = onRoot },
-        { .uri = "/login",  .method = HTTP_POST, .handler = onLogin },
-        { .uri = "/logout", .method = HTTP_POST, .handler = onLogout },
-        { .uri = "/wifi",   .method = HTTP_POST, .handler = onWifi },
-        { .uri = "/key",    .method = HTTP_POST, .handler = onKey },
-        { .uri = "/pin",    .method = HTTP_POST, .handler = onPin },
-        { .uri = "/voice",  .method = HTTP_POST, .handler = onVoice },
-        { .uri = "/gkey",   .method = HTTP_POST, .handler = onGKey },
-        { .uri = "/see",    .method = HTTP_GET,  .handler = onSee },
-        { .uri = "/see",    .method = HTTP_POST, .handler = onSeeSave },
+        { .uri = "/",           .method = HTTP_GET,  .handler = onRoot },
+        { .uri = "/see",        .method = HTTP_GET,  .handler = onOldPage },
+        { .uri = "/notes",      .method = HTTP_GET,  .handler = onOldPage },
+        { .uri = "/login",      .method = HTTP_POST, .handler = onLogin },
+        { .uri = "/logout",     .method = HTTP_POST, .handler = onLogout },
+        { .uri = "/ota",        .method = HTTP_POST, .handler = onOta },
+        { .uri = "/say",        .method = HTTP_POST, .handler = onSay },
+        { .uri = "/api/state",  .method = HTTP_GET,  .handler = onState },
+        { .uri = "/api/save",   .method = HTTP_POST, .handler = onSave },
+        { .uri = "/api/quick",  .method = HTTP_POST, .handler = onQuick },
+        { .uri = "/api/sys",    .method = HTTP_POST, .handler = onSys },
+        { .uri = "/api/notes",  .method = HTTP_POST, .handler = onNotesOp },
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++)
         httpd_register_uri_handler(srv, &uris[i]);

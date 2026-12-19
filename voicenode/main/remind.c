@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #include "remind.h"
 
 #include <stdint.h>
@@ -345,7 +345,10 @@ esp_err_t remindInit(void) {
 bool remindAbout(const char *t) {
     // Без першої літери — фраза часто починається з великої («Перенеси…», «Запиши…»)
     static const char *kWords[] = { "агад", "прав", "лан", "апиш", "аписа", "еренес", "идал", "рибер",
-                                    "касу", "зробит", "о в мене", "о у мене" };
+                                    "касу", "зробит", "о в мене", "о у мене",
+                                    // англійською (без першої літери — може бути велика)
+                                    "emind", "ote ", "rite down", "ostpone", "eschedul", "elete", "ancel",
+                                    "genda", "lans", "o i have", "o-do", "o do" };
     for (size_t i = 0; i < sizeof(kWords) / sizeof(kWords[0]); i++)
         if (strstr(t, kWords[i])) return true;
     return false;
@@ -448,7 +451,7 @@ bool remindAction(const cJSON *a, bool *handled, char *msg, size_t msgSize) {
     if (!*handled) return false;
     if (!gMx) { snprintf(msg, msgSize, "нагадування не запустились"); return false; }
     time_t now = time(NULL);
-    if (!timeValid(now)) { snprintf(msg, msgSize, "ще немає точного часу"); return false; }
+    if (!timeValid(now)) { snprintf(msg, msgSize, "%s", cfgReplyEn() ? "the exact time is not known yet" : "ще немає точного часу"); return false; }
 
     if (!strcmp(op, "remind_off")) {
         const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(a, "id"));
@@ -477,12 +480,12 @@ bool remindAction(const cJSON *a, bool *handled, char *msg, size_t msgSize) {
         }
         xSemaphoreGive(gMx);
         if (!removed) {
-            snprintf(msg, msgSize, "немає нагадування «%s»", id ? id : date ? date : "?");
+            snprintf(msg, msgSize, cfgReplyEn() ? "no reminder «%s»" : "немає нагадування «%s»", id ? id : date ? date : "?");
             return false;
         }
         saveLater();
-        if (removed == 1) snprintf(msg, msgSize, "нагадування «%s» прибрано", last);
-        else snprintf(msg, msgSize, "прибрано нагадувань: %d", removed);
+        if (removed == 1) snprintf(msg, msgSize, cfgReplyEn() ? "reminder «%s» removed" : "нагадування «%s» прибрано", last);
+        else snprintf(msg, msgSize, cfgReplyEn() ? "reminders removed: %d" : "прибрано нагадувань: %d", removed);
         return true;
     }
 
@@ -490,7 +493,7 @@ bool remindAction(const cJSON *a, bool *handled, char *msg, size_t msgSize) {
         char text[REMIND_TEXT_MAX];
         const char *tx = cJSON_GetStringValue(cJSON_GetObjectItem(a, "text"));
         cleanText(tx ? tx : "", text, sizeof(text));
-        if (!text[0]) { snprintf(msg, msgSize, "не сказано, що нагадати"); return false; }
+        if (!text[0]) { snprintf(msg, msgSize, "%s", cfgReplyEn() ? "what to remind about was not said" : "не сказано, що нагадати"); return false; }
         time_t at;
         if (!strcmp(op, "remind_in")) {
             cJSON *mn = cJSON_GetObjectItem(a, "minutes");
@@ -530,9 +533,9 @@ bool remindAction(const cJSON *a, bool *handled, char *msg, size_t msgSize) {
                 c.tm_mday++;
                 at = mktime(&c);
             }
-            if (at <= now) { snprintf(msg, msgSize, "цей час уже минув"); return false; }
+            if (at <= now) { snprintf(msg, msgSize, "%s", cfgReplyEn() ? "that time has already passed" : "цей час уже минув"); return false; }
         }
-        if (at - now > 366L * 86400) { snprintf(msg, msgSize, "не далі, ніж на рік"); return false; }
+        if (at - now > 366L * 86400) { snprintf(msg, msgSize, "%s", cfgReplyEn() ? "no more than a year ahead" : "не далі, ніж на рік"); return false; }
 
         int slot = -1;
         bool dup = false;
@@ -551,14 +554,14 @@ bool remindAction(const cJSON *a, bool *handled, char *msg, size_t msgSize) {
         }
         xSemaphoreGive(gMx);
         if (!dup && slot < 0) {
-            snprintf(msg, msgSize, "список повний — уже %d нагадувань", REMIND_MAX);
+            snprintf(msg, msgSize, cfgReplyEn() ? "the list is full: %d reminders" : "список повний — уже %d нагадувань", REMIND_MAX);
             return false;
         }
         if (!dup) saveLater();
         char day[48], hm[8];
         dayWord(at, now, day, sizeof(day));
         hhmm(at, hm, sizeof(hm));
-        snprintf(msg, msgSize, "%s о %s — %s", day, hm, text);
+        snprintf(msg, msgSize, cfgReplyEn() ? "%s at %s — %s" : "%s о %s — %s", day, hm, text);
         return true;
     }
     snprintf(msg, msgSize, "невідома дія нагадувань «%s»", op);
@@ -601,4 +604,29 @@ void remindPrint(void) {
         printf("  r%-3lu %s о %s — %s%s\n", (unsigned long)r->id, day, hm, r->text, r->fired ? " (прозвучало)" : "");
     }
     xSemaphoreGive(gMx);
+}
+
+void remindList(RemindRowFn fn, void *ctx) {
+    if (!gMx) return;
+    int idx[REMIND_MAX];
+    // Копія під м'ютексом — fn шле в мережу
+    Reminder *copy = heap_caps_malloc(REMIND_MAX * sizeof(Reminder), MALLOC_CAP_SPIRAM);
+    if (!copy) return;
+    xSemaphoreTake(gMx, portMAX_DELAY);
+    int n = sorted(idx);
+    for (int k = 0; k < n; k++) copy[k] = gList[idx[k]];
+    xSemaphoreGive(gMx);
+    for (int k = 0; k < n; k++) fn(ctx, copy[k].id, copy[k].at, copy[k].fired, copy[k].text);
+    free(copy);
+}
+
+bool remindDelete(uint32_t id) {
+    if (!gMx) return false;
+    bool ok = false;
+    xSemaphoreTake(gMx, portMAX_DELAY);
+    for (int i = 0; i < REMIND_MAX && !ok; i++)
+        if (gList[i].used && gList[i].id == id) { gList[i].used = false; ok = true; }
+    xSemaphoreGive(gMx);
+    if (ok) saveLater();
+    return ok;
 }

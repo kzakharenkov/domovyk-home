@@ -1,0 +1,15 @@
+(version 1)
+# Freerouting звужує сигнальні траси біля контактів до 0,187 мм — для виробника (мін. 0,127) допустимо
+(rule "track_min"
+  (constraint track_width (min 0.15mm)))
+
+# Мідь 230 В (детектори, контакти реле) — від низьковольтної не ближче 6 мм (подвійна ізоляція)
+(rule "230V - LV 6mm"
+  (condition "A.NetClass == 'HV' && B.NetClass != 'HV'")
+  (constraint clearance (min 6mm)))
+
+# Коло котушки реле — до його ж контактів не ближче 3 мм (у самого реле між виводами 3,6 мм);
+# до детекторів 230 В — як решта низьковольтної, 6 мм
+(rule "relay coil - contacts 3mm"
+  (condition "A.NetClass == 'FIX' && (B.NetName == 'Net-(J9-Pin_1)' || B.NetName == 'Net-(J9-Pin_2)' || B.NetName == 'Net-(J9-Pin_3)')")
+  (constraint clearance (min 3mm)))

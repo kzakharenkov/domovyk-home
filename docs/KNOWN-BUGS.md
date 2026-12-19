@@ -1,965 +1,146 @@
-# Відомі баги (знайдені, не виправлені)
+# Known bugs
 
-Дефекти, виявлені під час рефакторингу/чистки коду. **Свідомо не виправлені** —
-кожен потребує перевірки на реальному пристрої, бо змінює поведінку. Виправляти
-окремими змінами з тестуванням.
+> Українською, з повною історією кожного дефекту: [uk/KNOWN-BUGS.md](uk/KNOWN-BUGS.md)
 
-Крешні/ресурсні ризики (фрагментація heap, WDT, гонки SD) описані окремо —
-див. [`PROJECT-STATE.md §2`](PROJECT-STATE.md) та `docs/ARCHITECTURE.md §1.1`.
+> **Controller: ESP32-S3, firmware 2.x (`controller_s3/`).** There is no SD card: configs, web pages, sounds
+> and logs live in LittleFS in the module's flash (7.9 MB partition). Many names still say "SD" for historical
+> reasons (`sd_manager`, `SdLock`, `sdReplaceFile`, `/api/sdfill/*`) — read them as "the file system".
+> Version numbers 1.1.x below refer to the earlier ESP32 firmware the 2.x line grew from.
+
+This file lists the defects found in the controller and node firmware. **Open** issues are described in full;
+**fixed** ones are kept as one line each, because their history explains a lot of the code (the full
+write-ups, with logs and measurements, are in the Ukrainian version). Every fix changes behaviour on a real
+house, so each one is made as a separate change and tested on a device.
+
+Severity: **High** — wrong control of equipment, a restart or lost data; **Medium** — a feature does not work
+or works unreliably; **Low** — cosmetic or a rare edge case.
 
 ---
 
-## BUG-1 (High) — застосунок `time_control_value` повністю не працює
+## Open
 
-**Файл:** `main/apptimecontrol.cpp`, функція `processTimeValuesLogic()`, рядок ~74
+### BUG-1 (High) — the `time_control_value` app does nothing
+
+`controller_s3/apptimecontrol.cpp`, `processTimeValuesLogic()`:
 
 ```cpp
-void processTimeValuesLogic()
-{
-    static uint32_t lastRun = 0;
-    if (millis() < 30000) return;
-    if (millis() - lastRun < 10000) return;
-    lastRun = millis();
-
-    ensureTimeValueStatesLoaded;      // ❌ ПРОПУЩЕНО ()
-
+    ensureTimeValueStatesLoaded;      // ❌ missing ()
     if (TimeValueStates.empty()) return;
-    ...
 ```
 
-### У чому суть
+Without the parentheses the function name decays to a pointer and the statement has no effect; the function
+is never called. `TimeValueStates` stays empty, so the "pump runs longer than N minutes" notifications
+(`NOTIFY_PUMP_OVERRUN.wav` + Telegram) are never sent, and `/api/apps/status` always shows these cards as
+`OFFLINE`. All other `app*` modules call their `ensure…Loaded()` correctly.
 
-`ensureTimeValueStatesLoaded;` — це **вираз-твердження без ефекту**. У C++ ім'я
-функції без дужок розпадається до вказівника на функцію; результат обчислюється й
-відкидається. **Функція не викликається.** (GCC міг би попередити `-Waddress` /
-`-Wunused-value`, але в збірці Arduino це не помітно.)
+**Fix:** `ensureTimeValueStatesLoaded();`. It was left on purpose: the fix switches on logic that has never
+run, so first check the `time_control_value` entries in `apps.json` (`inputs` key, `preset.time`) to avoid
+false alarms. **Test:** keep the input above 0.5 longer than `preset.time` minutes → one notification; back to
+0 → the condition resets; the card shows `OK`/`WARN`, not `OFFLINE`.
 
-`ensureТ...Loaded()` — єдине місце, що при нормальній роботі викликає
-`loadTimeValuesKeys()`, яка наповнює вектор `TimeValueStates` з `/apps.json`.
-Оскільки виклику немає:
+### BUG-2 (Low) — wrong BLE device classification by name
 
-- `TimeValueStates` **завжди порожній** → одразу спрацьовує `if (TimeValueStates.empty()) return;`
-- Логіка контролю часу роботи **ніколи не виконується**:
-  сповіщення на кшталт «🚰 Насос працює більше 30 хвилин»
-  (`NOTIFY_PUMP_OVERRUN.wav` + Telegram) **не надсилаються ніколи**.
-- В API `/api/apps/status` картки цього типу через `handleTimeValueStates()` →
-  `findTimeValueStateById()` → `nullptr` → завжди `"OFFLINE"`.
+`controller_s3/bmsble.cpp`, `scanBleDevices()`: `name.find(LOG_BMS)` — `LOG_BMS` is a log tag enum (64), so this
+looks for the character `'@'`. It was meant to be `name.find("BMS")`. Effect: during provisioning a BLE BMS
+whose name has `BMS` but not `JK` (e.g. "DalyBMS") becomes a generic tag (type 103) instead of a BMS
+(type 102).
 
-`server_applications.cpp:484` виставляє `TimeValueStateDirty = true` при зміні
-конфігурації, але перезавантажити стан нема кому.
+### BUG-6 (High) — charging and `closeModal` code commented out on `index.html`
 
-### Порівняння з робочими застосунками
+`WebPages/index.html`, a `/* … */` block around lines 1465–1542 holds the only definitions of `startCharge()`,
+`stopCharging()`, `sendChargeCommand()` (and earlier `closeModal()`). It looks commented out by accident; it
+should be uncommented and tested in a browser rather than deleted. See also BUG-34.
 
-Усі інші 5 модулів `app*` роблять правильно:
-`processChargerLogic()` → `ensurechargerStatesLoaded();`,
-`processValueStateLogic()` → `ensureValueStatesLoaded();` тощо.
+### BUG-14 (Medium) — the V3 XOR encryption is weak
 
-### Виправлення
+`encryptPayload()` XORs the payload with a repeating 16-byte LMK and a nonce sent in the clear. With known
+plaintext (`signature = 0xBEEF`, zero fields) the key can be recovered from one captured packet. The Wi-Fi
+password in the OTA packet already uses AES-128-CTR (`aesCtrCrypt`); the rest of the protocol should move to
+it too. This is a protocol change — all nodes have to be reflashed at the same time.
 
-```cpp
-    ensureTimeValueStatesLoaded();
-```
+### BUG-15 (High, hardware risk) — node power during the restart after OTA
 
-### Чому не виправлено одразу
+After `Update.end()` the node calls `ESP.restart()`, and the bootloader (eboot) copies the new image into place
+**before `setup()`**. During the reset the self-hold power pin (`POWER_PIN`, GPIO 12 on VER3) is not driven.
+If the power switch opens, the update is not applied; if power disappears in the middle of the copy, the node
+is bricked and can only be recovered over UART. Test on the bench **with UART at hand** whether power holds
+through `ESP.restart()`; if not — fix it in hardware (RC on the switch gate / a pull-up) or do not update such
+nodes over OTA. The always-powered thermostat (VER1) is not affected.
 
-Зміна вмикає раніше неактивну логіку. Після фіксу застосунок почне читати датчик
-насоса й таймери — якщо пороги (`preset.time`) або ключ входу в `apps.json`
-налаштовані неправильно, можуть піти **хибні сповіщення** в Telegram/аудіо.
-Перед мержем: перевірити конфіг застосунку(-ів) `time_control_value` в `apps.json`,
-переконатися що `inputs` вказує на правильний ключ, протестувати на пристрої.
+### BUG-23 (Low) — `paramType` and the "changed" threshold come from the key's low byte
 
-### Тест після виправлення
+`getParam(key)` = `key & 0xFF` (`data.cpp`). The parameter key is a `makeKey()` hash, so for DS, BLE, KWS etc.
+the "type" is random: `paramType` in `/api/values/list` and the `getThresholdByKey()` threshold (the `changes`
+flag) are effectively arbitrary. For REST parameters the type now comes from `rest_map.json`, the threshold
+does not yet. A full fix needs the type stored in `devices.json` or in `ValueEntry`.
 
-1. У `apps.json` має бути хоча б один запис `"typeId": "time_control_value"` з
-   валідним `inputs` та `preset.time`.
-2. Подати на відповідний вхід значення > 0.5 (насос «увімкнено») довше за
-   `preset.time` хвилин → має прийти сповіщення один раз.
-3. Значення → 0 → умова скидається, повторний цикл можливий.
-4. `/api/apps/status` для картки має показувати `OK`/`WARN`, не `OFFLINE`.
+### BUG-34 (Medium) — the start/stop charging buttons on `index.html` call missing endpoints
 
----
+`sendChargeCommand()` sends `POST /api/charge/start` `{soc, index}` and `POST /api/charge/stop`, but the
+firmware has no such handlers: the buttons get 404 and the user sees "Charging error". The working path, used
+by the app window and the voice node: `POST /api/settings/set {"id":…, "SOC":…}` (for `charger` only) +
+`POST /api/controls/set {key, value:1}`.
 
-## BUG-2 (Low) — хибна автокласифікація BLE-пристрою за назвою
+### BUG-35 (High?) — `/controllers.json` corrupted bit by bit on one SD card
 
-**Файл:** `main/bmsble.cpp`, функція `scanBleDevices()`, рядок ~563
+On one controller the file differed from its copy by single bits (`7b→3b`, `6f→7f`, `6d→7d`, `81→01`), the
+same every time — not a transfer error. Most likely SD card wear or a write during a power cut. Rewrite the
+file from the controllers page and check the card. Automatic repair of SD files from the signed release
+(`sdfill.cpp`) covers pages and sounds, but not user configs.
 
-```cpp
-if (name.find("JK") != std::string::npos ||
-    name.find(LOG_BMS) != std::string::npos) {   // ❌ LOG_BMS — це enum = 64
-    device_type = 102;
-}
-```
+### Remaining parts of fixed bugs
 
-### У чому суть
-
-`LOG_BMS` — значення з `enum LogTag` (`1UL << 6` = **64**). Виклик
-`std::string::find(64)` використовує перевантаження `find(char)` і шукає символ з
-кодом 64 — це `'@'`. Тобто умова читається як «чи містить назва пристрою символ `@`».
-Майже напевно мали на увазі `name.find("BMS")`.
-
-### Наслідки
-
-Лише під час провізії: BLE-пристрій, чия назва містить `BMS`, але не `JK`
-(напр. «SmartBMS», «DalyBMS»), не отримає `device_type = 102` і потрапить у
-загальний тип `103` (BLETag). Датчики BMS зазвичай усе одно провізуються вручну,
-тож вплив мінімальний.
-
-### Виправлення
-
-```cpp
-name.find("BMS") != std::string::npos
-```
+- **BUG-18:** the root cause of heap fragmentation is not found; `heap_guard` restarts the controller at a
+  safe moment if the largest block stays below 32 KB for 20 minutes.
+- **BUG-20:** `/api/provision/scan` with a KWS address makes a Modbus request (up to 2 s) straight in
+  `async_tcp`, in parallel with KWS polling in the loop on the same `SerialRS485`.
+- **BUG-24:** other streamed responses that can exceed 1460 bytes (app catalogue, `handleAppDisplay`,
+  schedule, provisioning) still grow the `AsyncResponseStream` buffer one `print` at a time; move them to
+  `sendJsonStream()` when needed.
+- **BUG-29:** `restoreLogState()` reads the whole `log.csv` byte by byte at start (~7 s in `setup()`); reading
+  the tail would be enough.
+- **BUG-30:** polling a slow KWS meter still blocks `loop()` for the Modbus request (up to 2 s).
+- **BUG-11:** `debug_*.csv` archives are not cleaned automatically.
 
 ---
 
-## BUG-3 (Low) — `WeatherToken` не зберігається через API
+## Fixed
 
-**Файл:** `main/securityApi.cpp`, обробник `POST /api/security/settings`
-
-POST-обробник оновлює `wifiSSID`, `wifiPassword`, `otaPin`, `telegramChatId`,
-`telegramToken`, `GoogleToken`, але **не** `securityCfg.WeatherToken`. GET-відповідь
-і `saveSecuritySettings()` з ним працюють, тож токен погоди можна задати лише
-редагуванням `/security_settings.json` напряму (FTP / json-editor).
-
-### Виправлення
-
-Додати в POST-обробник:
-```cpp
-securityCfg.WeatherToken = doc["weather"]["token"] | securityCfg.WeatherToken;
-```
-
----
-
-## BUG-4 (Low) — `%s` з об'єктом `String` у `debugLog` (частково виправлено)
-
-`debugLog(LogTag, const char* fmt, ...)` — варіативна функція; передавати в неї
-об'єкт Arduino `String` для `%s` — **невизначена поведінка** (`vsnprintf` читає
-перші байти об'єкта як `char*`).
-
-| Місце | Стан |
-|---|---|
-| `notification.cpp` `tgEnqueue` — `debugLog(LOG_TG, "Enqueued %s", text)` | ✅ виправлено → `text.c_str()` |
-| `ds.cpp` `readAllDsSensors` — `" Addr:%u"` з `const char*` | ✅ виправлено → `" Addr: %s"` |
-| `debug_log.cpp` `PrintResetReason` — `debugLog(LOG_CORE, resetReasonName(r))` (рядок як format) | ✅ виправлено → `"%s", resetReasonName(r)` |
-| `cloudsync.cpp` `processGoogleCommands` — `debugLog(LOG_GOOGLE, "%s -> %s", id, ...)`, `id` — `String` | ✅ виправлено під час чистки → `id.c_str()` |
-
-Станом на чистку вересня 2026 всі відомі випадки цього класу виправлені.
-
----
-
-## BUG-5 — `boilerState` у `web_server.cpp` (вирішено під час чистки)
-
-Був закоментований блок у `setupControlApi` (`if (device == "boiler") { boilerState.active = ... }`),
-що посилався на неіснуючу структуру `BoilerState boilerState`. Це був **мертвий
-регіон** у коментарі — видалено разом з іншим закоментованим кодом `web_server.cpp`.
-Логіка керування котлом працює через застосунок `thermostat` + планувальник, не
-через цей ендпойнт.
-
----
-
-## BUG-6 (High) — на `index.html` закоментовано код зарядки та `closeModal`
-
-**Файл:** `WebPages/index.html` (і **`SD card/web/index.html`** — розгорнута копія та сама)
-рядки ~1280–1357, блок `/* ... */`.
-
-### У чому суть
-
-Великий блок JavaScript обгорнутий у `/* */` і **не виконується**. Всередині —
-**єдині визначення** функцій, які активно викликаються з `onclick`-обробників
-живого HTML:
-
-| Функція | Викликається з (живий код) | Визначення |
-|---|---|---|
-| `startCharge(idx)` | `<button onclick="startCharge(0)">`, `startCharge(1)` | у коментарі (~1293) |
-| `stopCharging()` | `<button onclick="stopCharging()">` | у коментарі (~1312) |
-| `sendChargeCommand()` | з `startCharge`/`stopCharging` | у коментарі (~1317) |
-| `closeModal()` | `onclick="closeModal()"` + ~10 викликів у коді (1493–1703) | у коментарі (~1353) |
-| `closeChargerModal()` | `onclick`, `chargerModal` listener | **взагалі не знайдено** |
-
-Тобто на головній панелі кнопки зарядки електромобіля не працюють, і **всі
-підтверджувальні модалки не закриваються** (`closeModal` undefined → помилка в
-консолі, кнопки «✕»/«Ні»/«Так» не діють).
-
-### Чому не виправлено
-
-Це схоже на **випадково закоментований** код (не абстрактний мертвий) — правильне
-рішення розкоментувати й перевірити, а не видалити. Потрібен браузер для тесту.
-Блок навмисно **залишено** під час чистки HTML.
-
-### Виправлення
-
-Прибрати `/*` (рядок ~1280) і `*/` (рядок ~1357), перевірити в браузері:
-зарядку, закриття всіх модалок, і що немає повторних визначень тих самих функцій
-нижче в скрипті. Синхронізувати з `SD card/web/index.html`.
-
----
-
-## BUG-7 (High) — presence-скан блокує підключення до BMS (виправлено)
-
-**Файли:** `main/BLEtags.cpp` `readBlePresence()`, `main/bmsble.cpp` `connectBmsDevice()`.
-
-### Симптом
-
-Через певний час (години) BMS перестає віддавати SOC. Лог:
-`[BMS] reading … → connect fail → connect fail → connect fail → Disconnected` —
-і так по колу, **саме не відновлюється** (лише reboot ESP; BMS живлення не чіпати).
-Час до «connect fail» ~4–6 с (швидка відмова = зайнято радіо, а не таймаут пристрою).
-
-### Причина
-
-`readBlePresence()` тримає **безкінечний фоновий BLE-скан** (`pScan->start(0, false)`)
-і **перезапускає його щоцикл** (15 с), незалежно від того, чи є presence-мітки.
-`connectBmsDevice()` не зупиняв цей скан перед `pClient->connect()`. ESP32 не може
-одночасно сканувати й ініціювати з'єднання → `connect()` швидко повертає `false`.
-Кожен провал BMS повертає стан у `BMS_IDLE`, а `BMS_IDLE` → `readBlePresence`
-перезапускає скан → наступна спроба BMS знову падає. **Самопідтримний дедлок.**
-
-Чому «через певний час»: спершу фази станів BMS і скану збігаються вдало; щойно
-розсинхронізуються — застрягає.
-
-### Виправлення
-
-- `connectBmsDevice()` — `NimBLEDevice::getScan()->stop()` на початку.
-- `readBlePresence()` — коли `GetBMSstate() != BMS_IDLE`: зупинити скан і вийти
-  (не тримати активним). Прибрано безумовний `startBlePresenceScanner()` наприкінці
-  — замість нього `if (!pScan->isScanning()) pScan->start(0, false)`.
-- Побічно: `setMaxResults(100 → 40)` (менше RAM під результати), `float val` →
-  ініціалізовано (був uninitialized read при відсутньому ключі).
-
-### Що ще варто (окремо)
-
-`connectBmsDevice()` блокує `loop()` на час connect (NimBLE default до 30 с) +
-`delay(200)` + `delay(150)`. Задати `pClient->setConnectTimeout(...)` — але спершу
-перевірити версію NimBLE-Arduino (в старих аргумент у секундах, у нових — у мс).
-
----
-
-## BUG-8 (High) — BMS: лінк деградує під час cloud sync, потім «навічно connect fail» (виправлено, потребує перевірки)
-
-**Файли:** `main/bmsble.cpp`, `main/cloudsync.cpp`.
-
-### Симптом (лог від 2026-09-07)
-
-Після фіксу BUG-7 підключення інколи **проходить**, але обмін гнилий:
-
-```
-13:37:21 Connected
-13:37:22 REQ1
-13:37:26 FRAME START type=01      ← приходять лише кадри type=01
-13:37:27 ACK TIMEOUT              ← ACK-затримка ~12 с при BMS_TIMEOUT=5000
-13:37:33 Skip frame type=01
-13:37:34 ACK received / ACK OK / REQ2
-13:37:39 DATA TIMEOUT             ← type=02 (де SOC, байт 173) так і не прийшов
-13:37:44 REQ1 write FAIL          ← writeValue() = false, GATT-лінк уже мертвий
-13:37:45 Disconnected
-13:42:17 [BMS] reading …
-13:42:21 connect fail ×3 → Connect FAIL → Disconnected   ← і так кожні 5 хв, 15+ хв
-```
-
-Відновлюється лише ребутом ESP (живлення BMS не чіпати).
-
-### Причини
-
-1. **WiFi/BLE co-existence.** `processCloudSync()` (`main.ino:139`) робить
-   блокуючий TLS POST + ланцюг 302 **перед** воротами `if (wifiClientBusy) break`.
-   Поки TLS зайняв спільне радіо 2.4 ГГц, GATT-лінк до BMS відкритий, але
-   необслужений → supervision timeout BMS (кілька секунд) → BMS тихо скидає нас.
-   Після повернення в цикл: `stateTs` протух → миттєвий `ACK TIMEOUT`, запис падає.
-   Затримка 12 с і `write FAIL` — класика радіо-голодування лінку.
-2. **Гонка життєвого циклу NimBLE-клієнта.** `connectBmsDevice()` і `BMS_DISCONNECT`
-   робили `pClient->disconnect(); NimBLEDevice::deleteClient(pClient);` синхронно.
-   `disconnect()` асинхронний — видалення об'єкта до завершення розриву ACL лишає
-   фантомний лінк / текучий handle. За години вичерпує слоти
-   `CONFIG_BT_NIMBLE_MAX_CONNECTIONS` → `connect()` назавжди `false`, доки не скинути
-   весь BLE-стек (= ребут ESP). Плюс фрагментує heap (пересоздання щоцикл).
-3. **BMS тримає протухлий лінк.** JK-BMS приймає лише один центральний. Без
-   коректного GATT-disconnect BMS вважає з'єднання живим і не пускає нікого, доки не
-   спрацює його supervision timeout — при слабко присутньому ESP довго. Ребут ESP =
-   достатньо довга тиша в ефірі.
-4. **Fire-and-forget записи.** `writeValue(getInfo, …, false)` — без підтвердження;
-   загублений запит `0x96` → BMS не починає слати `type=02`, лише `type=01`.
-
-### Виправлення (фікси 1–3)
-
-- **Fix 1 — пріоритет BMS над cloud sync.** `cloudsync.cpp` `bmsHoldsRadio()`:
-  `sendPostToGoogle()` / `sendGoogleCommandAck()` виходять раніше, якщо
-  `GetBMSstate() != BMS_IDLE` (кап 45 с — якщо BMS завис, cloud sync таки йде).
-- **Fix 2 — персистентний клієнт + `BMS_DISCONNECT_WAIT`.** `pClient` створюється
-  один раз, не видаляється; на розриві — `disconnect()`, потім новий стан чекає
-  `!pClient->isConnected()` (кап `BMS_DISCONNECT_WAIT_MS = 2000`) перед `BMS_IDLE`.
-- **Fix 3 — ядерне відновлення.** `consecutiveFail` (скид на успіху); після
-  `BMS_NUKE_AFTER = 4` провалів поспіль → `NimBLEDevice::deinit(true)` + `init("")`
-  на початку `BMS_CONNECT`. Програмна заміна ребуту. Не спрацьовує під час провізії
-  (щоб не зламати `scanBleDevices`). Безпечно щодо presence-скану: на цьому кроці
-  стан != IDLE, `readBlePresence()` уже зупинив скан і оновить вказівник на
-  `getScan()` при наступному старті.
-
-### Що ще варто (окремо, не в цих фіксах)
-
-- **Fix 4:** `BMS_TIMEOUT` 5000 → 8000; кап на всю сесію ~25 с.
-- **Fix 5:** `writeValue(…, true)` (з підтвердженням) для REQ1/REQ2.
-- Парсер кадрів у `notifyCallback` вимагає всі 5 байт заголовка (`55 AA EB 90 <type>`)
-  в **одному** BLE-notify. Якщо заголовок розколовся між пакетами (~20 б MTU) —
-  кадр не розпізнається. Ймовірно тому `type=02` «зникає» при радіо-голодуванні.
-
----
-
-## BUG-9 (Medium) — інверсна логіка реле ESP-NOW-вузлів (виправлено, потребує ресинку)
-
-**Файли:** `main/data.cpp` (`HandleControlsCache()`, гілка `iface == "ESP"`),
-`main/appthermostat.h`.
-
-### У чому суть
-
-Релейні плати ESP-NOW-вузлів — **active-low**: `0` = ВКЛ, `1` = ВИКЛ.
-Контролер же скрізь (API, застосунки, `/controls.json`, REST, RS485) оперує
-`1 = ВКЛ`. Раніше `sendENCPacket(..., CMD_RELAY_SET, ce.value, ...)` слав
-`ce.value` як є → фізично реле інвертовані.
-
-### Виправлення (Варіант B — інверсія на межі ESP-NOW)
-
-- `data.cpp`: `uint8_t wireValue = ce.value ? 0 : 1;` перед `sendENCPacket()`.
-  Логічний стан ESP-NOW-реле лишається `1 = ВКЛ` скрізь у контролері; на дроті —
-  інверсний. Дебаг-лог показує і `val` (логічний), і `wire` (фактичний).
-- `appthermostat.h`: `OPEN_VALVE 1→0`, `CLOSE_VALVE 0→1`. Клапан (`esp_28`,
-  `controls.pswitch`) підключений через NC-контакт / пружинний — «відкрито» =
-  реле **знеструмлене**, тобто навмисно протилежно до звичайних реле. Своп
-  дефайнів виражає це на логічному рівні (`ControlEntry.value`), а `data.cpp`
-  далі інвертує для дроту. Підсумок на дроті: клапан OPEN → `1`, звичайне
-  реле ON → `0`.
-
-### Після прошивки
-
-Збережені в `/controls.json` значення зберігають логічний зміст (`1 = ВКЛ`), але
-фізичний стан ESP-NOW-реле після оновлення стане протилежним поточному. Один раз
-перемкнути кожне ESP-NOW-реле через UI, щоб ресинкнути (`failCount != 0` → повторна
-відправка з новою логікою).
-
-### 1.1.40: нормально закриті головки
-
-Головки клапанів замінено на нормально закриті (NC): клапан відкривається, коли на
-головку подано напругу (реле ВКЛ). `OPEN_VALVE` знову `1`, `CLOSE_VALVE` — `0`; на дроті
-інверсія `data.cpp` лишилась (OPEN → `0`). Коли котел стоїть, усі клапани тепер
-**закриваються** (головки знеструмлені), а не відкриваються. Після старту чи
-перечитування `apps.json` застосунок задає стан кожного клапана явно (`VALVE_SYNCED`);
-`setControlValue()` шле команду лише якщо він відрізняється від `/controls.json`. При
-переході збережений логічний `0` (раніше «відкрито» для NO) тепер означає «закрито, без
-напруги» — фізичний стан реле не змінюється, ресинк не потрібен.
-
----
-
-## BUG-10 (High) — порожній `token` проходить авторизацію до першого входу (виправлено в 1.1.30)
-
-Знайдено 2026-10-09 під час переробки `/api/fs/*`, виправлено того ж дня.
-
-### У чому суть
-
-`checkUiAuth()` у `web_server.cpp` порівнює параметр `token` з глобальним `uiToken`.
-Після перезавантаження `uiToken` — порожній рядок, і лишається таким, доки хтось не
-введе PIN (`POST /api/auth/ui`). Тому запит із порожнім `?token=` у цей проміжок
-проходить перевірку на всіх ендпойнтах, що викликають `checkUiAuth()` (`/api/fs/*`,
-`/ftp.html`, security API). Той самий вираз продубльовано в upload-колбеку
-`/api/fs/upload`.
-
-### Виправлення
-
-`checkUiAuth()` та upload-колбек відхиляють запит, якщо `uiToken.length() == 0`.
-Жодна сторінка на порожній токен до входу не розраховувала (перевірено по `WebPages/`).
-
----
-
-## BUG-11 (Medium) — архіви логів ніколи не видалялися (виправлено в 1.1.30)
-
-`cleanupOldLogs()` шукала імена довжиною 10 символів (`DDMMYY.csv`), а ротація створює
-`DDMMYYa.csv` (11 символів) — умова не спрацьовувала, архіви накопичувалися безстроково.
-Виправлено разом із перенесенням логів у `/logs/`: тепер видаляються архіви, старші за
-`LOG_RETENTION_DAYS` (5 днів). Архіви `debug_*.csv` досі не чистяться.
-
----
-
-## BUG-12 (High) — файли й записи зникали з SD (виправлено в 1.1.31, потребує спостереження)
-
-Симптом: зрідка з картки зникав конфіг або з `devices.json` / `apps.json` пропадали записи.
-Знайдено 2026-10-09 чотири незалежні механізми.
-
-### Причини
-
-1. **Заміна файлу не була атомарною.** Усюди: `SD.remove(файл)` → `SD.rename(tmp, файл)`.
-   `rename` усередині робить `malloc` і при нестачі heap повертає `false` — уже після
-   видалення оригіналу. У `data.cpp`, `cloudsync.cpp`, `schedularAPI.cpp` після цього ще й
-   видалявся `tmp`. `security_settings.json`, `settings.json`, `controllers.json`,
-   `debug_settings.json` писалися взагалі без tmp, просто поверх.
-2. **Порожній список замість даних.** Якщо `parseJsonArrayFromFile()` не відкрив вихідний
-   файл (ліміт 5 відкритих файлів, нестача пам'яті), код цього не перевіряв і замінював
-   файл щойно записаним порожнім масивом.
-3. **Тихе викидання елементів.** При перезаписі `if (deserializeJson(doc, objJson)) return;`
-   пропускав елемент, що не вмістився в `StaticJsonDocument` (у `tryUpdateLmk` — лише 512
-   байт на пристрій), і він зникав із файлу.
-4. **`FF_FS_LOCK=0`.** FatFs у цьому core серіалізує окремі виклики (`FF_FS_REENTRANT=1`),
-   але не захищає від видалення/перейменування файлу, відкритого іншою задачею, і від двох
-   записувачів одного файлу. `debugLog()` викликається з обох задач і дописував `debug.csv`
-   двома незалежними дескрипторами; `/api/fs/upload` тримав цільовий файл відкритим на
-   запис між чанками. Це псує записи каталогу — так зникають і сторонні файли.
-
-### Виправлення
-
-- `sdReplaceFile(tmp, path, sourceReadOk)` у `sd_manager.cpp`: старий файл → `path.bak`,
-  `tmp` → `path`, і лише тоді `bak` видаляється; при невдачі `bak` повертається. Порожній
-  `tmp` і `sourceReadOk == false` скасовують заміну. Усі місця запису конфігів переведено
-  на неї; ті, що писали поверх, тепер пишуть у tmp.
-- `recoverSdFiles()` при старті повертає файл із `*.bak`, якщо заміну обірвало
-  перезавантаження.
-- `SdLock` — рекурсивний м'ютекс на «довгі» операції: увесь обхід у
-  `parseJsonArrayFromFile()`, кожен цикл «прочитати → переписати → замінити», запис і
-  ротація `log.csv` / `debug.csv`, `/api/fs/delete`.
-- `sdCopyRawObject()`: елемент, який не розібрався, переписується у файл як є.
-- `/api/fs/upload` пише в `<файл>.upl` і замінює ціль лише після повного отримання.
-- `tryUpdateLmk()` і `ensureSystemDevices()` більше не переписують `devices.json`, якщо
-  нічого не змінилося (раніше — при кожному HELLO і кожному старті).
-
-### Що лишилось поза замком
-
-Читання файлів, які не йдуть через `parseJsonArrayFromFile()` (`loadSettings`, віддача
-статики, `/api/fs/download`), і тимчасові файли хмарної синхронізації
-(`google_commands.json`, `google_ack.json`). Вони лише читають або живуть в одній задачі.
-Ліміт `max_files = 5` у `SD.begin()` не змінювався.
-
----
-
-## BUG-13 (Medium) — ретрансляція ESP-NOW через `viaId` не працювала (виправлено в 1.1.32 + прошивка вузла, потребує перевірки)
-
-Симптом: вузол відповідає з `viaId = 0`, а після встановлення `viaId = <ретранслятор>`
-стає офлайн. Знайдено 2026-10-10 на вузлі 242 через вузол 28.
-
-### Причини
-
-1. **Контролер шле не на ту MAC.** `handlePolling()` (`espnow_manager.cpp`) і гілка ESP у
-   `HandleControlsCache()` (`data.cpp`) беруть MAC з `addr` кінцевого вузла, а
-   `sendENCPacket()` при `viaId != 0` лише ставить `pkt.nodeId = viaId`. Unicast летить на
-   кінцевий вузол, який відкидає пакет із чужим `nodeId`; ретранслятор його не чує.
-2. **Вузол не пересилає відповідь.** Прошивка вузла (`esp8266nowretransmit/`) ретранслює
-   лише пакет від контролера. `MSG_STATE` / `MSG_ACK` кінцевого вузла ретранслятор
-   відкидає за `nodeId`; гілка пересилання ACK в `onReceive()` недосяжна.
-
-### Виправлення
-
-- Контролер (1.1.32): `sendENCPacket()` при `viaId != 0` шле на MAC пристрою з
-  `nodeid == viaId` (`findRelayMac()`, кеш в ОЗП); ключ шифрування лишається кінцевого
-  вузла. Дублікати пакетів відкидаються за nonce в `onEspNowRecv()`.
-- Вузол: ретранслятор 3 с після ретрансляції пересилає назад без змін `MSG_STATE` /
-  `MSG_ACK` адресата; недосяжну гілку ACK прибрано.
-
-Потрібно: прошити контролер і **обидва** вузли (ретранслятор і кінцевий), перевірити на
-вузлі поза зоною контролера. Деталі — [`ESPNOW-NODE.md`](ESPNOW-NODE.md), розд. 5.
-
----
-
-## BUG-14 (Medium) — XOR-шифрування V3 слабке
-
-`encryptPayload()` — XOR з 16-байтним LMK, що повторюється, і nonce, який іде відкритим
-текстом. За відомим відкритим текстом (`signature = 0xBEEF`, нулі в полях) ключ
-відновлюється з перехопленого пакета. Для пароля Wi-Fi в OTA (1.1.34) уже використано
-AES-128-CTR (`aesCtrCrypt`); решту протоколу варто перевести так само — це зміна протоколу,
-вузли треба перепрошити одночасно.
-
----
-
-## BUG-15 (High, апаратний ризик) — живлення вузла під час перезавантаження після OTA
-
-Після `Update.end()` вузол робить `ESP.restart()`, а нову прошивку на місце копіює
-завантажувач **eboot до `setup()`**. На час скидання пін самоутримання живлення
-(`POWER_PIN`: GPIO 3 у catsensor, GPIO 12 у VER3) не керується. Якщо ключ при цьому
-розмикається — оновлення не застосовується (команда eboot живе в RTC і губиться), а якщо
-живлення зникне посеред копіювання — вузол «цеглина», лише UART.
-
-Перевірити на столі, **з UART під рукою**: чи тримається живлення через `ESP.restart()`.
-Якщо ні — апаратно (RC на затворі ключа / підтяжка) або не оновлювати такий вузол по OTA.
-Термостат (VER1) живиться постійно — його це не стосується.
-
----
-
-## BUG-16 (High) — віддача прошивки вузлу скидала контролер (виправлено в 1.1.35)
-
-У 1.1.34 `GET /api/node/fw` віддавав `.bin` через `beginResponse(SD, path)` — файл читався
-в задачі AsyncTCP **без `SdLock`**, паралельно з `loop()`. 2026-10-16 18:05 під час OTA
-esp_62: одразу пішли `[SD] /controls.json: джерело не прочитано`, за 4 с — скидання
-`WDT_Task`. Виправлення: віддача шматками по 2 КБ, кожен під `SdLock(50)`, зайнятий
-замок — `RESPONSE_TRY_AGAIN` (`main/node_ota.cpp`).
-
-Там само `update.html` кожні 4 с читав `/api/devices/list`; обробник тримає `SdLock`
-на весь обхід `devices.json` і в задачі AsyncTCP може чекати замок до 3 с. Тепер кожні
-4 с — лише `/api/node/ota/status`, список пристроїв — при зміні статусу або раз на 30 с.
-
-Не з'ясовано: скидання `Crash` о 18:17:47, через 6 с після `MSG_INFO` від esp_62
-(контролер переписував `devices.json` → `fw`), і зупинка `loop()` 15:12 на першому
-старті 1.1.34. Логи на SD увімкнені — при повторі дивитись останні рядки `debug.csv`.
-
----
-
-## BUG-17 (High) — недоставлена команда реле губилась назавжди, controls.json щосекунди (виправлено в 1.1.36)
-
-`HandleControlsCache()` (`main/data.cpp`): для ESP після 5 спроб без ACK відправка
-зупинялась назавжди, а `failCount` щосекунди ріс до 255 з `saveControl()` — запис
-`/controls.json` на SD раз на секунду, поки вузол не повернеться, і спам
-`ESP FAILED … retries=255` у лозі. Повторне задання того самого значення не допомагало
-(`setControl()` при незмінному значенні нічого не робить). REST і RS485 при збої
-повторювали й писали SD щосекунди без обмежень. Помічено на esp_242.
-
-Виправлення: після 5 швидких спроб — повільний режим (`failCount = 6`), спроба раз на
-60 с без обмеження, запис SD лише при спробі. ESP: щойно вузол прислав `MSG_STATE`,
-команда досилається одразу (`controlNodeAlive()`, список ключів у RAM). Старі записи
-з `failCount = 255` підхоплюються як повільний режим. Потребує перевірки на пристрої.
-
----
-
-## BUG-18 (High) — фрагментований heap мовчки блокував Telegram і звук (частково виправлено в 1.1.37)
-
-2026-10-17 о 10:34 і 10:37 детектор кота спрацював, але не було ні Telegram, ні звуку.
-`telegramProcess()` чекає `heapOkForHeavyTask()` (суцільний блок ≥ 32 КБ), а
-`audioNotifyLoop()` не стартував звук, поки черга TG не порожня, — тож TG без пам'яті
-блокував і звук. Було: free ≈ 46 КБ, largest ≈ 18 КБ, не відновлювалось. У лог нічого
-не писалось. Хмарна синхронізація теж пропускала цикли («Skip low memory»).
-
-1.1.37: звук чекає TG лише коли той справді може відправити (`telegramCanSend()`),
-поріг для WAV — 10 КБ (`AUDIO_MIN_HEAP_BLOCK`); очікування пам'яті TG/аудіо пишеться
-в лог раз на хвилину; `heapReportTick()` пише `[MEM] free/largest/min` у CORE раз на
-10 хв. **Причина фрагментації не знайдена** — перед нею в лозі лише входи у веб-UI.
-
-1.1.38: `heap_guard` — тихий рестарт, якщо largest < 32 КБ безперервно 20 хв (не частіше
-разу на 6 год, далі — рестарт із повідомленням про витік). Стан сповіщень (`notificationEvents`)
-і черга TG живуть і в RTC-пам'яті: після будь-якого рестарту, крім знеструмлення, надіслані
-тривоги не повторюються; 2 хв після старту «норма» для відновлених тривог ігнорується.
-`debugLog()` більше не відкриває файл на кожен рядок (RTC-буфер, запис пачкою) — менше
-зносу SD і виділень heap. Підозрюваний у фрагментації: `processNotifications()` на кожному
-проході `loop()` перечитує `apps.json` через `parseJsonArrayFromFile()` для кожної активної
-тривоги (`String +=` по байту) — поки тривога активна годинами. Не перевірено.
-
-1.1.39: `processNotifications()` читає `apps.json` лише коли подію треба обробити (нова
-тривога, повернення в норму) — одним проходом для всіх подій, з фільтром `alert` замість
-`StaticJsonDocument<4096>` на стеку. Подію, яку не вдалось обробити (нічний фільтр, тривоги
-немає в конфігу), повторює не частіше раз на 60 с. Тексти в RAM не тримаються: переходи
-рідкісні, а постійні `String` самі б займали heap. Чи це була причина фрагментації — покаже
-`[MEM]` у лозі за кілька днів.
-
----
-
-## BUG-19 (High) — після рестарту котел лишався ввімкненим (виправлено в 1.1.43, потребує перевірки)
-
-**Симптом:** котел увімкнув термостат однієї з кімнат; температура вже вище нижньої
-межі, але ще не дійшла до верхньої. Якщо в цей момент контролер перезавантажився — котел
-працює далі й не вимикається, доки його не вимкнути вручну.
-
-**Причина** (`appthermostat.cpp`, `processthermoStateLogic()`):
-- запит тепла кімнати (`LOCAL_THERMOSTAT_STATE`) живе лише в RAM. Після рестарту він
-  скинутий, а кімната всередині гістерезису (`low < t < high`) тепла не просить;
-- `static bool boilerState = false` після рестарту, а котел перемикається лише
-  «при зміні стану» (`heatRequest != boilerState`). `false == false` — команда не йде,
-  у `/controls.json` котел лишається `1`, і доставка його тримає ввімкненим;
-- клапани тим часом закриваються (`heatRequest == false` → закрити всі) — котел крутить
-  воду при закритих NC-головках.
-- Котел вимкнувся б, лише коли якась кімната опуститься нижче `low` (тоді `ON`, а потім
-  нормальне `OFF`).
-
-Те саме, але м'якше, ставалося після кожного збереження застосунку: `thermoStateDirty`
-перечитував `apps.json` і скидав запити тепла всіх кімнат (гістерезис обривався).
-
-**Виправлення (1.1.43):**
-- при перечитуванні `apps.json` запит тепла, стан клапана й погодна уставка переносяться
-  з попередніх станів (за `appHash`);
-- після старту запит тепла відновлюється зі збереженого стану клапана в `/controls.json`:
-  клапан відкритий лише тоді, коли кімната просила тепла (з 1.1.47 кімната без клапана —
-  зі збереженого стану котла: котел грів → запит тепла);
-- після старту котел і клапани не чіпаються, поки всі увімкнені термостати не пришлють
-  температуру (не довше `THERMO_SYNC_WAIT_MS` = 3 хв); перший прохід надсилає стан котла
-  **завжди**, а не лише при зміні. Вимкнену групу термостатів не чіпаємо — котлом тоді
-  керують вручну.
-
-**Перевірити:** котел увімкнено термостатом, кімната між межами → рестарт → котел
-працює далі, поки кімната не дійде до верхньої межі, потім вимикається. Інший сценарій:
-котел увімкнено, у всіх кімнатах уже тепло → після рестарту за ≤3 хв котел вимикається.
-
----
-
-## BUG-20 (High) — старт провізії перезавантажував контролер (виправлено в 1.1.44, потребує спостереження)
-
-**Симптом:** 2026-10-20 три старти провізії підряд (`provisioning.html` → «Старт») — три
-рестарти, кожен через ~1 хв після старту. Причина в лозі — `WDT_Task` (Task Watchdog, 5 с,
-з панікою). Друга і третя спроби — менш ніж через 1,5 хв після попереднього старту, коли
-контролер відкриває перші TLS-з'єднання (хмара, Telegram).
-
-**Що показали виміри** (`/api/system/memory` кожні 2 с, 2026-10-20):
-
-| Сценарій | free, мін. | найбільший блок, мін. | мінімум від старту |
+| Bug | Severity | What happened | Fixed in |
 |---|---|---|---|
-| Провізія через API, без сторінки (1.1.43) | ~50 КБ | ~35 КБ | 25 КБ, не змінився |
-| Провізія з опитуванням, як у старої сторінки (1.1.43) | ~39 КБ | ~20 КБ | **6,6 КБ** у перші секунди |
-| Те саме на 1.1.44 (сервер виправлено) | 22,6 КБ | 7,9 КБ | 7,1 КБ |
-| 1.1.44, лише BLE-скан провізії, без опитування | 33,6 КБ | 20,5 КБ | — |
-| 1.1.44, нова сторінка | 47,5 КБ | 24,6 КБ | — |
-
-Головна причина — сторінка: поки провізія активна, вона щосекунди питала статус, а
-кожні 2 с **одночасно** три запити (`provision/list`, `devices/list`, `device-types`).
-Кожен буферизував усю відповідь у heap (`AsyncResponseStream`), `provision/list` ще й
-тримав `StaticJsonDocument<4096>` на стеку `async_tcp`, `devices/list` розбирав
-`devices.json` по байту (~0,6 с). Запити накладались, вільна пам'ять падала до ~6 КБ;
-разом із TLS хмари/Telegram (~40 КБ) — нестача пам'яті і зависання `async_tcp` → WDT.
-Прямого доказу (рядка `WDT stuck:`) поки немає — рестарт на тестах не відтворився.
-
-**Виправлено (1.1.44):**
-- `provisioning.html`: запити по черзі, а не паралельно; кандидати раз на 3 с, пристрої
-  раз на 12 с, типи — один раз; новий запит не стартує, поки не закінчився попередній;
-- `/api/provision/list` і `/api/devices/list` віддають файл потоком (`request->send(SD, …)`)
-  — без документа на стеку і без буфера відповіді; `devices/list` — 0,05 с замість 0,6 с.
-  `provision/list` більше не повертає поле `count` (сторінці не потрібне);
-- BLE-скан провізії (`scanBleDevices()`) раніше стартував лише коли черга кандидатів не
-  порожня і по завершенню провізії не зупинявся. Тепер — раз на 3 с незалежно від черги,
-  ліміт результатів 30 (було 50); після провізії результати очищаються, а скан BLE-міток
-  перезапускається зі своїми параметрами (`blePresenceRestart()`): сканер у NimBLE один
-  на двох, і після провізії мітки сканувались в активному режимі до рестарту.
-
-**Діагностика лишається:** `esp_task_wdt_isr_user_handler()` у `debug_log.cpp` пише в
-RTC-пам'ять, які задачі не скинули сторожа і що виконувалось на кожному ядрі; після
-рестарту — рядок `CORE,WDT stuck: … | running: cpu0=… cpu1=…` у `debug.csv`.
-
-**Не виправлено:** `/api/provision/scan` з адресою KWS робить Modbus-запит (до 2 с) прямо
-в `async_tcp`, паралельно з опитуванням KWS у loop по тому ж `SerialRS485`.
+| BUG-3 | Low | `WeatherToken` was not saved through `POST /api/security/settings` | 1.1.89 |
+| BUG-4 | Low | `String` objects passed to `%s` in `debugLog()` (undefined behaviour) | clean-up 2026-09 |
+| BUG-5 | — | Dead commented code referencing a non-existent `boilerState` | clean-up 2026-09 |
+| BUG-7 | High | The endless BLE presence scan blocked connecting to the BMS — a self-sustaining deadlock | 2026-09 |
+| BUG-8 | High | The BMS link starved during blocking TLS to Google, NimBLE clients leaked until a reboot; BMS now has priority over cloud sync, a persistent client and a "nuclear" BLE stack restart after 4 failures | 2026-09 |
+| BUG-9 | Medium | ESP-NOW relay boards are active-low; the controller now inverts the value on the wire only (logical `1 = ON` everywhere) | 1.1.x, NC valve heads 1.1.40 |
+| BUG-10 | High | An empty `token` passed authorisation until the first PIN login after a restart | 1.1.30 |
+| BUG-11 | Medium | Log archives were never deleted (name length check did not match `DDMMYYa.csv`) | 1.1.30 |
+| BUG-12 | High | Files and entries disappeared from the SD card: non-atomic replace, empty list written on a failed read, silently dropped elements, two tasks writing one file. Now `sdReplaceFile()` with `.bak`, `SdLock`, `sdCopyRawObject()` | 1.1.31 |
+| BUG-13 | Medium | ESP-NOW forwarding through `viaId` sent packets to the wrong MAC, and nodes did not forward answers back | 1.1.32 + node firmware |
+| BUG-16 | High | Serving a node image read the SD card from AsyncTCP without `SdLock` and crashed the controller | 1.1.35 |
+| BUG-17 | High | An undelivered relay command was dropped forever after 5 tries, while `controls.json` was rewritten every second | 1.1.36 |
+| BUG-18 | High | A fragmented heap silently blocked Telegram and, through it, sound. Sound no longer waits for Telegram, memory waits are logged, `heap_guard`, notifications survive restarts in RTC memory, `apps.json` is no longer re-read on every pass | 1.1.37–1.1.39 |
+| BUG-19 | High | After a restart the boiler stayed on: room heat requests lived only in RAM. Now restored from saved valve/boiler state; the first pass always sends the boiler state | 1.1.43 |
+| BUG-20 | High | Starting provisioning restarted the controller: the page fired parallel requests, each buffering its whole answer in the heap | 1.1.44 |
+| BUG-21 | Medium | False "tag lost" after BMS polling; per-tag `absentMin` and `pollInterval` added | 1.1.45 |
+| BUG-22 | Medium | `/api/data` read a non-terminated buffer and knew only 9 hard-coded fields; replaced by `extdata.cpp` with user-chosen paths | 1.1.46 |
+| BUG-24 | High | The main page was empty: `/api/apps/status` was cut off when the stream buffer could not grow; now `sendJsonStream()` with a size hint and `503 LOW_MEMORY` instead of a truncated answer | 1.1.49–1.1.50 |
+| BUG-25 | High | A "mixed" thermostat group switched the boiler off without the UI showing it | 1.1.50 |
+| BUG-26 | High | `async_tcp` watchdog restart while saving apps (waiting for `SdLock` up to 3 s); now 500 ms, `503` and retries on the page — partly | 1.1.50 |
+| BUG-27 | Low | `/api/fs/delete` always answered `ok`; now 404/500 with a reason | 1.1.53 |
+| BUG-28 | Medium | Today's chart "started at the restart" — thinning counted all lines, not the requested key's | 1.1.55 |
+| BUG-29 | High | Charts in the afternoon restarted the controller: the whole `log.csv` was parsed in one `async_tcp` call; now a chunked response under a short `SdLock` | 1.1.56 |
+| BUG-30 | High | Cards on `index.html` vanished every ~30 s: Modbus polling under the SD lock, and an empty status on a busy lock | 1.1.57–1.1.58 |
+| BUG-31 | High | KWS meters stayed "unavailable" after mains came back: back-to-back Modbus requests; now a 100 ms bus gap | 1.1.60 |
+| BUG-32 | High | An outdoor node changed its own key and went silent: the provisioning button shared GPIO0 with I²C SDA. New `SOLAR` variant, the new key is kept in RAM until the controller confirms it | node 1.0.8–1.0.11 |
+| BUG-33 | High | KWS relay retries held the SD lock 4.4 s every minute; the controller hung during a node OTA. Retries now run after the file walk; `/logs/*` is served in chunks under the lock | 1.1.63 |
+| BUG-36 | High | An interrupted controller OTA hung it until a power cycle; now a 2-minute OTA watchdog and `503 LOW_MEMORY` below 30 KB | 1.1.71 |
 
 ---
 
-## BUG-21 (Medium) — хибне «мітку втрачено» після опитування BMS, нестабільна присутність далекої мітки (виправлено в 1.1.45)
-
-**Симптом:** застосунок «Моніторинг машини» (`value_control` на статусі BLE-мітки) періодично
-надсилав «машина виїхала» → «машина приїхала», хоча авто стояло біля дому.
-
-**Причина:** присутність мітки — лічильник 0..3 у `readBlePresence()` (`BLEtags.cpp`): мітку
-почуто за вікно `pollInterval` (15 с) → 3, ні → мінус 1. Поки BMS інвертора займає радіо
-(раз на 5 хв), скан міток зупиняється, а після BMS стартує з порожніми результатами — і
-якщо перевірка припадала одразу на старт, мітка вважалась відсутньою, хоча її ще й не
-слухали. Для далекої мітки цей пропуск плюс один природний опускали лічильник до 1, і
-межа застосунку (`hlimit 1`) давала «виїхала».
-
-**Виправлення:**
-- запам'ятовується момент (пере)запуску скану (`presenceScanStartMs`); якщо від нього минуло
-  менше `pollInterval` мітки, знайдена мітка зараховується, а відсутність — ні;
-- у мітки з'явився власний «час відсутності» `absentMin` (`devices.json`, поле в картці
-  пристрою на `provisioning.html`): поки мітку не чути менше цього часу, лічильник не
-  згасає. Без поля — як раніше. Для мітки машини — 10 хв (на живому контролері пауза
-  без пакетів доходила до ~4,5 хв);
-- `pollInterval` тепер свій у кожної мітки (раніше один спільний — діяв той, що в
-  останньої мітки списку). Список міток кешується в ОЗП і перечитується з `devices.json`
-  раз на 60 с, результати скану розбираються раз на 5 с і оновлюють `lastSeen` мітки.
-
----
-
-## BUG-22 (Medium) — прийом `/api/data`: сміття в тілі, жорстко зашиті поля (виправлено в 1.1.46)
-
-**Було:** обробник `/api/data` (`web_server.cpp`) складав тіло як `body += (char*)data` —
-буфер AsyncTCP не нуль-термінований, тож у JSON могло потрапити сміття; розбір у
-`StaticJsonDocument<1024>` на стеку AsyncTCP був на межі (пакет хаба ~50 значень);
-`processRestPayload()` знала лише 9 зашитих полів і щопакета читала `devices.json`;
-у дверях перевірялось `doors.size() > 1`, а читалось `doors[2]`. Додатково
-`isDeviceTypeProvisioned()` / `isProvisioned()` розбирали записи `devices.json` у 1 КБ / 512 Б:
-запис, що не вмістився, давав «немає» — розрослий REST_100 додавався б повторно при старті.
-
-**Стало:** модуль `extdata.cpp` — статичний буфер, розбір у `loop()` фільтром з обраних
-користувачем шляхів (`rest_map.json`, сторінка `rest.html`), кілька пристроїв за `addr`,
-необов'язковий токен. Перевірки наявності — через фільтр лише `id` / `devicetype`.
-
----
-
-## BUG-23 (Low) — `paramType` і поріг «зміни» беруться з молодшого байта ключа (не виправлено)
-
-`getParam(key)` = `key & 0xFF` (`data.cpp`). Ключ параметра — хеш `makeKey()`, тож для DS,
-BLE, KWS тощо «тип» випадковий: `paramType` у `/api/values/list` і поріг
-`getThresholdByKey()` (прапорець `changes`) фактично довільні. Тип із `device_types.json`
-ніде не зберігається. Для REST-параметрів тип тепер береться з `rest_map.json`
-(`restParamInfo`), поріг — ще ні. Виправлення для решти потребує зберігати тип у
-`devices.json` або в `ValueEntry`.
-
----
-
-## BUG-24 (High) — головна сторінка порожня: обрізаний `/api/apps/status` (виправлено в 1.1.49 для трьох відповідей)
-
-**Симптом:** на головній сторінці лише погода, картки застосунків не з'являються.
-`/api/apps/status` віддавав `200` з `Content-Length` 158…6391 байт — JSON обривався на
-півслові (щоразу в іншому місці), `res.json()` на сторінці падав.
-
-**Причина:** у ядрі ESP32 3.x буфер `AsyncResponseStream` — `cbuf` на FreeRTOS ring buffer
-(1460 байт). Коли місця бракує, `write()` розширює його рівно на нестачу: новий ring buffer
-+ тимчасова копія даних + старий буфер — до трьох блоків розміру відповіді одночасно, і
-так на **кожному** `print` після перших 1460 байт. Статус (~6,4 КБ, сотні `print`) при
-фрагментованому heap рано чи пізно не отримує блок — `write()` повертає 0, решта даних
-мовчки губиться. Відповідь виросла в 1.1.48 (meta карток `value_control`).
-
-**Стало:** `sendJsonStream()` (`server_applications.h`) — буфер виділяється одразу на розмір
-попередньої відповіді + 512 Б (`sizeHint`), записи перевіряє `CheckedPrint`; обрізану
-відповідь не віддає — `503 LOW_MEMORY` (сторінка повторить запит), наступна спроба — з
-більшим буфером. Застосовано до `/api/apps/status`, `/api/values/list`, `/api/controls/list`.
-
-**Лишилось:** інші потокові відповіді, що можуть перевищити 1460 Б, — каталог застосунків,
-`handleAppDisplay`, розклад (`schedularAPI.cpp`), провізія — і далі
-ростуть по одному `print`. Перевести на `sendJsonStream()` за потреби.
-
-У 1.1.50 запас буфера — чверть попередньої відповіді + 512 Б (з +512 Б відповідь, що
-виросла на ~0,8 КБ, разово отримувала 503).
-
----
-
-## BUG-25 (High) — «змішана» група вимикала котел непомітно для інтерфейсу (виправлено в 1.1.50)
-
-**Симптом:** два термостати в стані «запит на тепло», котел вимкнений, клапани закриті.
-
-**Причина:** прапорець групи лежить у кожному застосунку (`group.enabled`). Після обірваного
-перемикання групи частина термостатів мала `true`, частина — `false`. Завантажувачі модулів
-(`appthermostat`, `appvaluecontrol`, `apptimecontrol`, `appsolar`, `appcarCharger`)
-перезаписували глобальний прапорець для кожного застосунку — діяв **останній** у `apps.json`
-(`false`), а головна сторінка бере стан групи з **першого** (`true`) і показувала групу
-увімкненою. Крім того, прапорець не повертався в `true`, коли застосунки виводили з групи.
-
-**Стало:** діє перший застосунок модуля, що в групі (як на головній сторінці); без групи —
-модуль увімкнений; якщо `apps.json` не прочитано — стан не змінюється. `application.html`
-показує розбіжність як «змішана» група — вирівнюється повторним перемиканням.
-
----
-
-## BUG-26 (High) — рестарт сторожовим таймером `async_tcp` під час збереження застосунків (частково, 1.1.50)
-
-**Симптом:** після перемикання групи на `application.html` (6 збережень поспіль) контролер
-перезавантажився: `WDT stuck: async_tcp`, `running: cpu1=IDLE1` — задача вебсервера понад
-5 с **чекала**, а не рахувала.
-
-**Ймовірна причина (не доведено):** `/api/apps/add` / `/api/apps/delete` виконуються в задачі
-`async_tcp`: чекали `SdLock` до 3 с, поки `loop()` після попереднього збереження перечитує
-`apps.json` для шести модулів, а потім самі перечитували й переписували файл (13 КБ).
-
-**Зроблено в 1.1.50:** очікування `SdLock` у цих обробниках — 500 мс, інакше `503`;
-`application.html` повторює збереження й видалення (6 спроб через 1 с) і попереджає, якщо
-не вдалося. `ApiTimer` пише в debug-лог обробники API довші за 1 с, а збереження / видалення —
-ще й на початку (`[WEB] apps/add id=…`): якщо рестарт повториться, у лозі буде видно, на чому.
-
----
-
-## BUG-27 (Low) — `/api/fs/delete` завжди відповідав `ok` (виправлено в 1.1.53)
-
-**Симптом:** запит на видалення відповідав `{"ok":true}`, а файл лишався.
-
-**Причина:** обробник не перевіряв ні наявність файлу, ні результат `SD.remove`. Сам збій
-дав мій тестовий запит: у тілі `application/x-www-form-urlencoded` шлях був із «голим» `/`
-(`file=/test_del.txt`), і ESPAsyncWebServer повертав інше значення параметра (файл «не
-знайдено»; так само `file=test_del.txt`). З `%2F` (`file=%2Ftest_del.txt`) усе видаляється.
-`ftp.html` кодує шлях через `encodeURIComponent`, тож кнопка «Видалити» працювала.
-
-**Стало:** 404, якщо файлу немає; результат `SD.remove` перевіряється, при збої — повтор
-через `unlink("/sd"+path)`, errno у debug-лог і 500 з причиною; `ftp.html` показує помилку.
-Скрипти й зовнішні клієнти мають кодувати значення параметрів у тілі (`%2F` замість `/`).
-
----
-
-## BUG-28 (Medium) — графік за сьогодні «починається з рестарту» (виправлено в 1.1.55)
-
-**Симптом:** після перезапуску контролера графік значення на `chart.html` показує точки
-лише від моменту рестарту, хоча в `/logs/log.csv` є вся доба.
-
-**Причина:** `/api/apps/history` проріджував точки лічильником по **всіх** рядках файлу
-(`counter % 5`), а не по рядках потрібного ключа. Логер пише знімок усього кешу підряд, тож
-коли кількість ключів у знімку кратна 5 (45 у робочому будинку), кожен ключ стоїть на одній
-і тій самій позиції: 9 ключів отримували всі точки, решта 36 — жодної. Після рестарту частина
-вузлів ще не відповіла, у знімку 31 або 42 ключі, позиції «зсуваються», і в ключа з'являються
-точки. Тому історія виглядала втраченою саме до моменту рестарту. Перевірено на `log.csv`
-за 2026-10-23: у кожного ключа 140 записів, а до ендпойнта доходило від 0 до 107.
-
-**Стало:** крок рахується лише по рядках запитаного ключа (кожна друга точка, тобто 10 хв),
-відповідь іде через `sendJsonStream()` з підбором розміру буфера.
-
----
-
-## BUG-29 (High) — графіки в другій половині дня перезавантажували контролер (виправлено в 1.1.56)
-
-**Симптом:** зранку `chart.html` відкривається, після обіду — контролер перезавантажується.
-У `debug.csv` 2026-11-04 15:55:45: `WDT stuck: … async_tcp (CPU 1) | running: cpu1=async_tcp`
-— задача вебсервера понад 5 с **рахувала**, а не чекала (о 15:55:07 перед тим — `Crash`).
-
-**Причина:** `/api/apps/history` за один виклик у задачі `async_tcp` читав увесь `log.csv`
-через `readStringUntil` (побайтово, `String` на кожен рядок) і розбирав його `substring`-ами.
-Логер пише весь кеш раз на 5 хв: ~45 ключів × 288 знімків ≈ 13 тис. рядків, ~450 КБ за
-добу. Час обробки росте з файлом — після обіду перевищував 5 с сторожа. Файл до того ж
-читався без `SdLock`, паралельно з дозаписом логера (BUG-12).
-
-**Стало:** chunked-відповідь. Кожен виклик filler-а читає файл блоками по 512 Б під
-`SdLock(50)` не довше 100 мс, розбирає рядки в `char`-буфері й продовжує з місця, де
-зупинився; зайнятий замок — `RESPONSE_TRY_AGAIN`. Буфер усієї відповіді в heap більше не
-потрібен. Проріджування (кожна друга точка ключа, BUG-28) не змінилось.
-
-**Лишилось:** `restoreLogState()` на старті так само читає весь `log.csv` побайтово
-(~7 с до запуску вебсервера, у `setup()` — сторож не спрацьовує). Досить читати хвіст.
-
----
-
-## BUG-30 (High) — картки на index.html раз на ~30 с зникали (виправлено в 1.1.57–1.1.58)
-
-**Симптом:** головна сторінка ніби «перезавантажується»: усі картки застосунків зникають на
-5–12 с і з'являються знову. Справжнього перезавантаження немає (перевірено в браузері:
-сторінка жива, `beforeunload` не було).
-
-**Причини (знайдено 2026-11-04 через браузер і діагностику замка SD):**
-1. `readKws()` опитував лічильники KWS по Modbus **всередині** `parseJsonArrayFromFile()`,
-   тобто під SD-замком. Два лічильники не відповідали — 2 × таймаут ModbusMaster (2 с):
-   замок тримався **4,2 с кожні ~6 с** (`[SD] замок 4201 мс, loopTask, site=…` → addr2line
-   → `kwsRS485.cpp:55`).
-2. `/api/apps/status` чекав замок до 3 с і, не дочекавшись, віддавав **200 з порожнім
-   `status`** — сторінка вважала, що застосунків немає, і стирала всі картки.
-3. `renderStatusBar()` перебудовував усі картки кожні 5 с, навіть без змін: губилось
-   натискання, що припало на перебудову.
-
-**Стало:**
-- 1.1.57: `writeStatusJson()` повертає `false`, якщо `apps.json` не прочитано —
-  `/api/apps/status` відповідає `503 SD_BUSY`, і сторінка лишає старі картки;
-  `index.html` ігнорує порожній список від контролера, у якого вже були застосунки
-  (захист і від старих прошивок), і не перебудовує DOM, якщо дані не змінились.
-- 1.1.58: `readKws()` спершу збирає лічильники з `devices.json`, Modbus — уже без замка;
-  лічильник після 3 невдач поспіль (offline) опитується раз на хвилину.
-- Діагностика лишається: `sdUnlock()` пише в debug-лог утримання замка ≥ 1 с з адресою
-  місця, що його взяло (`site=0x…`, шукати `xtensa-esp32-elf-addr2line -e main.ino.elf`).
-
-**Не виправлено:** опитування лічильника, що відповідає повільно, як і раніше блокує `loop()`
-на час Modbus-запиту (до 2 с).
-
----
-
-## BUG-31 (High) — лічильники KWS «недоступні» після відновлення 220 В (виправлено в 1.1.60)
-
-**Симптом:** після відключення мережі «Зарядка 7 кВт» (addr 1) та «Інвертор» (addr 3) так і
-лишались OFFLINE, хоча живлення повернулось і шина RS485 не мінялась. Лічильник addr 2
-(живиться весь час) працював.
-
-**Причина (2026-11-05, тег журналу RS485):** регресія 1.1.58. Відколи Modbus винесли з обходу
-`devices.json`, запити йдуть **впритул** один за одним. Лічильник, що щойно відповів, ще
-тримає драйвер шини, і запит наступному губиться: `fail res=226` (0xE2, таймаут). addr 3
-завжди йшов одразу після addr 2 і не відповідав жодного разу; addr 1 відповідав лише тоді,
-коли перед ним була 2-секундна пауза таймауту addr 3. Поки 220 В не було, addr 1 і 3 мовчали
-й перед addr 2 стояла пауза, тож після відновлення мережі відмови виглядали як наслідок
-відключення. До 1.1.58 паузу мимоволі давало побайтове читання `devices.json`.
-
-**Стало:** `kwsPreTx()` витримує щонайменше `KWS_BUS_GAP_MS` (100 мс) від кінця попередньої
-транзакції (опитування, перемикання реле, сканування провізії). Перевірено: усі три
-лічильники відповідають кожні 6 с.
-
----
-
-## BUG-32 (High) — вуличний датчик (вузол 175) сам змінив собі ключ і замовк (виправлено у вузлі 1.0.8)
-
-**Симптом:** від вузла 175 приходять пакети з правильним CRC, але контролер не може їх
-розшифрувати (`Encryption error node=175` раз на ~5 хв). На опитування вузол не відповідає,
-даних немає. Останній вдалий STATE був 05.11 о 20:14.
-
-**Причина:** на вузлі стояла окрема прошивка `esp8266solar` (ESP-01, AHT10 + INA226). У ній
-кнопка провізії і SDA шини I2C — той самий GPIO0. `provisionMode()` вважав LOW на GPIO0
-довше 2 с натисканням і одразу записував у EEPROM новий LMK, не чекаючи контролера.
-Завислий датчик I2C, що тримає SDA в нулі (AHT10 цим відомий), «натискав» кнопку, і вузол
-переходив на ключ, якого контролер не знає. `nodeId` рахується з chipId і не змінювався.
-
-**Стало (вузол 1.0.8, `esp8266nowretransmit`):**
-- **Новий варіант `SOLAR`** (`solar.cpp`): AHT10 + INA226. Поля STATE ті самі, що в
-  `esp8266solar`: val0 — температура, val1 — вологість, val2 — струм панелі в мА.
-  - При збоях — відновлення шини (до 9 тактів SCL + STOP) і повторна ініціалізація.
-  - Є INFO і OTA; контролер знає варіант `solar` (1.1.61).
-- **Кнопку на GPIO0** SOLAR слухає лише перші `PROVISION_WINDOW` (8 с) після ввімкнення, до
-  старту I2C.
-- **Для всіх варіантів:** новий ключ провізії лише в ОЗП. HELLO шле його, а вузол працює
-  зі старим. У EEPROM новий ключ іде, коли вузол уперше розшифрував ним пакет контролера,
-  тобто опитування після схвалення провізії. Випадкове натискання ключа не ламає.
-- `setRelay()` / `init_relay()` не чіпають пін без `RELAY_EXIST` (у SOLAR GPIO2 — це SCL).
-
-**Після переходу на SOLAR вузол слав нулі (1.0.8–1.0.10, виправлено в 1.0.11).**
-`i2cRecover()` у кінці лишав `digitalWrite(SDA/SCL, HIGH)`. Програмний I2C ядра ESP8266 тягне
-лінію вниз лише вмиканням виходу (`SDA_LOW` = `GPES`) і розраховує, що у вихідному регістрі 0.
-Через лишену там 1 «тягнути вниз» означало видавати HIGH: шина ніколи не опускалась, і
-жоден датчик не відповідав (`st=4`: I2C запущено, на шині тиша на обох порядках пінів). Стара
-`esp8266solar` пінів не чіпала. Знайдено, відключаючи датчики по одному: тиша лишалась з кожним
-окремо, а живлення й підтяжки були в нормі. Тепер `i2cRecover()` відпускає лінії й обнуляє
-регістр. До того ж `aht.begin()` на цьому клоні AHT10 завжди повертає false, хоча датчик
-читається, тому датчики читаються незалежно від `begin()`.
-- Діагностика в STATE.value — біти `SOLAR_ST_*` (`solar.h`), у журналі контролера `st=…`
-  (з 1.1.62): 0x01/0x02 — читання AHT10/INA226, 0x04 — I2C запущено, 0x08/0x10 — `begin()`,
-  0x20 — SDA/SCL переставлено (вузол сам перевіряє обидва порядки), 0x40 — на шині є пристрої.
-  Після виправлення: `st=87`.
-
-**Відновлення вузла 175:** перша прошивка — через FTDI, бо в старої прошивки немає OTA.
-Потім — повторна провізія: відкрити вікно на `provisioning.html`, увімкнути вузол і протягом
-8 с затиснути кнопку на 3 с. Контролер оновить лише ключ (`tryUpdateLmk`). Далі — OTA.
-
----
-
-## BUG-33 (High) — повтори команд реле KWS тримали SD-замок 4,4 с щохвилини; контролер завис під час OTA вузла (виправлено в 1.1.63)
-
-**Симптом (07.11):** `[SD] замок 4433 мс, loopTask, site=0x400de865` раз на ~65 с,
-`/api/apps/status` відповідає 2–3 с. Під час OTA вузла 175 перша спроба обірвалась (`res=2`),
-на другій контролер перестав відповідати до перезапуску живлення (~20 хв).
-
-**Причини:**
-1. `HandleControlsCache()` (`data.cpp`) виконував повтори команд REST (`sendRemoteCommand`) і
-   RS485 (`switchKws`, Modbus з таймаутом ~2 с) усередині `parseJsonArrayFromFile("/devices.json")`,
-   тобто під SD-замком. Мережі не було, лічильники KWS 1 і 3 стояли без живлення, і дві невдалі
-   команди реле на хвилину давали 4,4 с замка. Це та сама помилка, що BUG-30, лише в керуванні.
-2. Віддача образу вузлу (`/api/node/fw`) на зайнятому замку повертає `RESPONSE_TRY_AGAIN`:
-   вузол секундами не отримує даних і обриває завантаження.
-3. Найімовірніша причина зависання: `/logs/*` віддавався `serveStatic` із задачі AsyncTCP без
-   SdLock. Під час OTA вузла кілька разів повністю читали `debug.csv` (770 КБ), а `loop()` у той
-   самий час дописував цей файл. FatFs таку одночасну роботу не захищає (BUG-12). Журнал за
-   момент зависання обірвався, тож це не доведено.
-
-**Стало (1.1.63):**
-- `HandleControlsCache()` під замком лише збирає повтори REST/RS485 (`PendingControl`, до 8) і
-  виконує їх після обходу файлу. ESP-NOW лишився всередині — це швидка відправка.
-- Команду реле на лічильник, який опитування вважає offline (`kwsOffline()`, 3 невдачі
-  поспіль), не шлемо, доки `readKws()` знову його не побачить.
-- `/logs/*` — власний обробник: розмір під замком 500 мс, далі шматки по 2 КБ під замком 50 мс
-  (`RESPONSE_TRY_AGAIN`), як образ вузла.
-- Перевірено: після OTA немає `[SD] замок`, `apps/status` відповідає за ~0,3 с; `debug.csv`
-  (806 КБ) віддається повністю за 28 с, контролер увесь час відповідає. OTA вузла 175 пройшла
-  за 30 с. Сценарій «реле лічильника без живлення» на 1.1.63 ще не траплявся.
-
----
-
-## BUG-34 (Medium) — кнопки «старт/стоп зарядки» на index шлють запити на неіснуючі адреси
-
-`index.html` (`startCharge` / `stopCharging` → `sendChargeCommand`) надсилає `POST /api/charge/start`
-`{soc, index}` і `POST /api/charge/stop`, але таких обробників у прошивці контролера немає (у `main/`
-жодного `charge/start`). Кнопки у вікні зарядки нічого не роблять (404), користувач бачить «Помилка
-зарядки». Робочий шлях, яким користуються вікно застосунку і голосовий вузол: `POST /api/settings/set
-{"id":…, "SOC":…}` (лише для `charger`) + `POST /api/controls/set {key, value:1}`.
-Знайдено 2026-11-13 під час розбору сторінки index для voicenode. Не виправлено.
-
----
-
-## BUG-35 (High?) — `/controllers.json` на SD контролера побітово пошкоджений
-
-`GET /api/controllers` віддає файл як є, а вміст на карті зіпсований поодинокими бітами відносно
-копії `SD card/controllers.json`: `7b→3b` (`{`→`;`), `6f→7f`, `6d→7d`, `81→01` — JSON не
-розбирається, назва «Основний» стала сміттям. Те саме щоразу (не збій передачі). Схоже на деградацію
-SD-карти або запис під час збою живлення; інші файли не перевірялись. Голосовий вузол у такому разі
-працює лише з головним контролером. Що зробити: перезаписати файл зі сторінки контролерів і
-перевірити карту (контрольні суми інших `*.json` проти копій у репозиторії).
-Знайдено 2026-11-13. Не виправлено.
-
----
-
-## BUG-36 (High) — обірвана OTA контролера вішала його до перезапуску (виправлено в 1.1.71)
-
-`/api/auth/ota` ставив `otaAuthorized = true`, а `loop()` у `NORMAL_MODE` робив `if (otaAuthorized) break;`.
-Скидав прапорець лише обробник завершення `/update`, який не викликається, якщо заливка обірвалась
-(зник зв'язок, закрито браузер, клієнт не дочекався `100 Continue`). 24.11 так сталося двічі поспіль
-на фрагментованій пам'яті (найбільший блок ~19 КБ): друга заливка зависла посередині, контролер
-перестав відповідати, допоміг лише фізичний перезапуск. Виправлено: `otaWatchdog()` у `loop()` —
-2 хв без даних → `Update.abort()`, дозвіл скинуто; `/api/auth/ota` відмовляє `503 LOW_MEMORY`, якщо
-найбільший вільний блок < 30 КБ. Для пошуку, хто з'їдає heap, — `heapProbe()` після кожного кроку
-циклу: `/api/system/memory` → `minAt` (крок, на якому було найглибше дно) і `minAtTs`; дно < 20 КБ — у журнал.
-
----
-
-## Історичні артефакти (не баги, до відома)
-
-- `SD card/google_commands.json` містить повідомлення про помилку парсингу від
-  Apps Script — це тимчасовий буфер, не конфіг; видаляється після обробки.
-- Частина debug-рядків усе ще має зайвий `\n` у форматі (`debugLog` додає свій).
-  Косметика, не чіпалося масово.
+## Historical notes (not bugs)
+
+- `google_commands.json` may contain an Apps Script parse error message — it is a temporary buffer, not a
+  config, and is deleted after processing.
+- Some debug lines still have an extra `\n` in the format (`debugLog` adds its own). Cosmetic.

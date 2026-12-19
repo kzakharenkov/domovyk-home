@@ -5,12 +5,14 @@
 <script src="i18n.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Графік</title>
-<link rel="icon" type="image/png" sizes="32x32"
-      href="https://cdn-icons-png.flaticon.com/512/1946/1946488.png">
-<link rel="stylesheet"
-      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="app.webmanifest">
+  <meta name="theme-color" content="#24594A">
+<link rel="stylesheet" href="fa.css">
 <link rel="stylesheet" href="common.css">
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="chart.min.js"></script>   <!-- з контролера: сторінка працює без інтернету -->
 <style>
 .toolbar {
   display: flex;
@@ -62,6 +64,9 @@ const params = new URLSearchParams(location.search);
 const key         = params.get('key');
 const label       = params.get('label') || 'Параметр';
 const initialDate = params.get('date') || 'today';
+// Застосунок іншого контролера (index.html → openChart): історія — з нього; лише адреса в локальній мережі
+const host        = params.get('host') || '';
+const apiBase     = /^[\w.-]+$/.test(host) ? `http://${host}` : '';
 
 document.getElementById('title').textContent = label;
 document.title = label;
@@ -121,7 +126,7 @@ async function loadChart(usePickerDate = true) {
     apiDate = (pickedDate === todayString()) ? 'today' : toApiDate(pickedDate);
   }
 
-  const res  = await fetch(`/api/apps/history?key=${key}&date=${apiDate}`);
+  const res  = await fetch(`${apiBase}/api/apps/history?key=${key}&date=${apiDate}`);
   const json = await res.json();
 
   const points = Array.isArray(json.points)

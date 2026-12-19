@@ -1,5 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 # Слухає порт і друкує лог ROM ESP8266 (74880 бод) після скидання.
 #   bootlog.py COM3                 — слухати 180 с
 #   bootlog.py COM3 --wait-download — завершитись з кодом 0, щойно з'явиться boot mode:(1,…)

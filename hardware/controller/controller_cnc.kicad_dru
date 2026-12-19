@@ -1,7 +1,0 @@
-(version 1)
-# Фрезерування: ізоляція 0,4 мм (0,39 — допуск округлення Freerouting); траси 0,6 мм,
-# біля контактів Freerouting звужує їх до 0,36 мм — для V-фрези прийнятно
-(rule "cnc_track"
-  (constraint track_width (min 0.35mm)))
-(rule "cnc_clearance"
-  (constraint clearance (min 0.39mm)))

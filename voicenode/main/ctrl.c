@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #include "ctrl.h"
 
 #include <math.h>
@@ -20,6 +20,7 @@
 
 #include "config.h"
 #include "see.h"
+#include "stt.h"
 
 static const char *TAG = "ctrl";
 
@@ -52,6 +53,7 @@ static cJSON *gCatalog;
 static SemaphoreHandle_t gMx;
 static TaskHandle_t gTask;
 static volatile uint32_t gReqSeq, gDoneSeq;
+static volatile int64_t gMainOkAt;  // коли головний контролер востаннє відповів (мкс esp_timer)
 
 static IssuedApp *gApps;            // MAX_APPS, PSRAM: у .bss забирав 4,3 КБ внутрішньої пам'яті
 static int gAppNum;
@@ -186,17 +188,25 @@ static void refreshStructure(const char *mainUrl) {
     cJSON *it;
     cJSON_ArrayForEach(it, arr) {
         cJSON *ip = cJSON_GetObjectItem(it, "ip");
+        cJSON *host = cJSON_GetObjectItem(it, "host");
         cJSON *name = cJSON_GetObjectItem(it, "name");
-        if (!cJSON_IsString(ip) || !ip->valuestring[0]) continue;
-        char base[CFG_URL_MAX];
-        snprintf(base, sizeof(base), "http://%s", ip->valuestring);
-        if (!strcmp(base, mainUrl)) {
+        bool hasIp = cJSON_IsString(ip) && ip->valuestring[0];
+        bool hasHost = cJSON_IsString(host) && host->valuestring[0];
+        if (!hasIp && !hasHost) continue;
+        // За ім'ям mDNS (<host>.local), а не за IP: адреси в будинку видає DHCP, і IP зі списку застаріває
+        // (13.12). Головний впізнаємо і за ім'ям, і за IP — інакше при ctrlUrl «…local» він був би в списку двічі
+        char base[CFG_URL_MAX], byIp[CFG_URL_MAX] = "";
+        if (hasIp) snprintf(byIp, sizeof(byIp), "http://%s", ip->valuestring);
+        if (hasHost) snprintf(base, sizeof(base), "http://%s.local", host->valuestring);
+        else strlcpy(base, byIp, sizeof(base));
+        if (!strcmp(base, mainUrl) || (byIp[0] && !strcmp(byIp, mainUrl))) {
             if (cJSON_IsString(name)) strlcpy(found[0].name, name->valuestring, sizeof(found[0].name));
             continue;
         }
         if (n >= MAX_CTL) break;
         strlcpy(found[n].base, base, sizeof(found[n].base));
-        strlcpy(found[n].name, cJSON_IsString(name) ? name->valuestring : ip->valuestring, sizeof(found[n].name));
+        strlcpy(found[n].name, cJSON_IsString(name) ? name->valuestring : hasHost ? host->valuestring : ip->valuestring,
+                sizeof(found[n].name));
         n++;
     }
     cJSON_Delete(list);
@@ -221,6 +231,8 @@ static void refreshStructure(const char *mainUrl) {
     xSemaphoreGive(gMx);
 }
 
+static void noteChanges(const cJSON *oldStatus, const cJSON *newStatus);   // озвучення тривог, нижче
+
 static void refreshState(void) {
     xSemaphoreTake(gMx, portMAX_DELAY);
     int n = gCtlNum;
@@ -240,7 +252,8 @@ static void refreshState(void) {
         xSemaphoreTake(gMx, portMAX_DELAY);
         Ctl *c = &gCtl[i];
         // Що не прийшло — лишається попереднє (кеш)
-        if (status) { cJSON_Delete(c->status); c->status = status; }
+        if (status) { noteChanges(c->status, status); cJSON_Delete(c->status); c->status = status; }
+        if (status && i == 0) gMainOkAt = esp_timer_get_time();
         if (cache)  { cJSON_Delete(c->cache);  c->cache = cache; }
         if (list)   { cJSON_Delete(c->list);   c->list = list; }
         if (sched)  { cJSON_Delete(c->sched);  c->sched = sched; }
@@ -250,6 +263,77 @@ static void refreshState(void) {
 
 static const char *str(const cJSON *o, const char *name);
 static bool num(const cJSON *o, const char *name, double *out);
+
+static const char *plain(const char *s);
+
+// ---------------------------------------------------------------- озвучення тривог
+// Застосунок, якому на контролері відмічено «Клавдія» (з 1.1.109), має say:true у /api/apps/status,
+// коли нічний фільтр сповіщення не забороняє. Озвучуємо лише зміну стану OK ↔ WARN між двома
+// знімками: тривога, яка вже була, коли нода ввімкнулась (попереднього знімка немає), — лише на
+// дисплеї. Фрази збирає порівняння під gMx, говорить ctrlTask після опитування (sttRemind — сигнал
+// і фраза гучністю будильника, як нагадування).
+#define SAY_QUEUE 4
+#define SAY_MAX   200
+static char gSay[SAY_QUEUE][SAY_MAX];
+static int gSayN;
+
+static const cJSON *findApp(const cJSON *status, const char *id) {
+    const cJSON *st;
+    cJSON_ArrayForEach(st, cJSON_GetObjectItem(status, "status")) {
+        const char *x = str(st, "id");
+        if (x && !strcmp(x, id)) return st;
+    }
+    return NULL;
+}
+
+// {name} у тексті — назва застосунку, як у сповіщеннях контролера; емодзі на початку — геть
+static void queueSay(const char *text, const char *label) {
+    if (gSayN >= SAY_QUEUE) return;
+    text = plain(text);
+    if (!text || !*text) return;
+    char *o = gSay[gSayN];
+    size_t n = 0;
+    for (const char *p = text; *p && n < SAY_MAX - 1; ) {
+        if (!strncmp(p, "{name}", 6)) {
+            for (const char *l = label ? label : ""; *l && n < SAY_MAX - 1; l++) o[n++] = *l;
+            p += 6;
+        } else o[n++] = *p++;
+    }
+    o[n] = 0;
+    if (n) gSayN++;
+}
+
+static void noteChanges(const cJSON *oldStatus, const cJSON *newStatus) {
+    if (!oldStatus) return;
+    const cJSON *st;
+    cJSON_ArrayForEach(st, cJSON_GetObjectItem(newStatus, "status")) {
+        if (!cJSON_IsTrue(cJSON_GetObjectItem(st, "say"))) continue;
+        if (cJSON_IsFalse(cJSON_GetObjectItem(st, "online"))) continue;
+        const char *id = str(st, "id"), *now = str(st, "status");
+        if (!id || !now) continue;
+        const cJSON *was = findApp(oldStatus, id);
+        const char *before = was ? str(was, "status") : NULL;
+        if (!before) continue;
+        if (!strcmp(before, "OK") && !strcmp(now, "WARN")) queueSay(str(st, "alertText"), str(st, "label"));
+        else if (!strcmp(before, "WARN") && !strcmp(now, "OK")) queueSay(str(st, "normalText"), str(st, "label"));
+    }
+}
+
+static void speakQueued(void) {
+    char text[SAY_MAX];
+    for (;;) {
+        xSemaphoreTake(gMx, portMAX_DELAY);
+        if (!gSayN) { xSemaphoreGive(gMx); return; }
+        strlcpy(text, gSay[0], sizeof(text));
+        for (int i = 1; i < gSayN; i++) strcpy(gSay[i - 1], gSay[i]);
+        gSayN--;
+        xSemaphoreGive(gMx);
+        ESP_LOGI(TAG, "тривога вголос: «%s»", text);
+        int tries = 0;   // зайнята (говорить, слухає) — чекаємо до 10 с, як нагадування
+        while (!sttRemind(text) && ++tries < 50) vTaskDelay(pdMS_TO_TICKS(200));
+        if (tries >= 50) ESP_LOGW(TAG, "тривогу не озвучено — зайнята");
+    }
+}
 
 // Лише /api/apps/status (тривоги, час контролера) — легкий запит раз на 30 с
 static void refreshAlerts(void) {
@@ -262,11 +346,36 @@ static void refreshAlerts(void) {
     for (int i = 0; i < n; i++) {
         cJSON *status = getJson(bases[i], "/api/apps/status");
         if (!status) continue;
+        if (i == 0) gMainOkAt = esp_timer_get_time();
         xSemaphoreTake(gMx, portMAX_DELAY);
+        noteChanges(gCtl[i].status, status);
         cJSON_Delete(gCtl[i].status);
         gCtl[i].status = status;
         xSemaphoreGive(gMx);
     }
+}
+
+// Як червоні іконки в хедері index: не картки й не «погода», є іконка fa-, на зв'язку, WARN
+static bool isAlert(const cJSON *st) {
+    const char *view = str(st, "view") ? str(st, "view") : "icon";
+    const char *icon = str(st, "icon"), *status = str(st, "status");
+    if (!strcmp(view, "card") || !strcmp(view, "weather")) return false;
+    if (!icon || strncmp(icon, "fa-", 3) || !status || strcmp(status, "WARN")) return false;
+    return !cJSON_IsFalse(cJSON_GetObjectItem(st, "online"));
+}
+
+bool ctrlOnline(void) {
+    return gMainOkAt && esp_timer_get_time() - gMainOkAt < (int64_t)3 * ALERTS_EVERY_MS * 1000;
+}
+
+void ctrlAlertList(CtrlAlertCb cb, void *ctx) {
+    xSemaphoreTake(gMx, portMAX_DELAY);
+    for (int ci = 0; ci < gCtlNum; ci++) {
+        cJSON *st;
+        cJSON_ArrayForEach(st, cJSON_GetObjectItem(gCtl[ci].status, "status"))
+            if (isAlert(st)) cb(ctx, str(st, "label") ? str(st, "label") : str(st, "id") ? str(st, "id") : "?");
+    }
+    xSemaphoreGive(gMx);
 }
 
 int ctrlAlerts(char icons[][CTRL_ICON_MAX], int max) {
@@ -275,12 +384,8 @@ int ctrlAlerts(char icons[][CTRL_ICON_MAX], int max) {
     for (int ci = 0; ci < gCtlNum; ci++) {
         cJSON *st;
         cJSON_ArrayForEach(st, cJSON_GetObjectItem(gCtl[ci].status, "status")) {
-            // Як червоні іконки в хедері index: не картки й не «погода», є іконка fa-, на зв'язку, WARN
-            const char *view = str(st, "view") ? str(st, "view") : "icon";
-            const char *icon = str(st, "icon"), *status = str(st, "status");
-            if (!strcmp(view, "card") || !strcmp(view, "weather")) continue;
-            if (!icon || strncmp(icon, "fa-", 3) || !status || strcmp(status, "WARN")) continue;
-            if (cJSON_IsFalse(cJSON_GetObjectItem(st, "online"))) continue;
+            if (!isAlert(st)) continue;
+            const char *icon = str(st, "icon");
             if (n < max) strlcpy(icons[n], icon + 3, CTRL_ICON_MAX);
             n++;
         }
@@ -315,6 +420,10 @@ bool ctrlAboutWeather(const char *text) {
         "ясно", "туман", "мряк", "опад", "парасол", "куртк", "прогноз", "завтра", "понеділ", "вівтор",
         "серед", "четвер", "п'ятниц", "п’ятниц", "субот", "неділ", "вихідн", "холодн", "спекотн",
         "буде температур", "буде тепл", "бріф", "бриф", "зведен",
+        // англійською (розпізнавання «en»)
+        "weather", "rain", "shower", "storm", "snow", "frost", "icy", "wind", "cloud", "sunny", "fog", "drizzle",
+        "precip", "umbrella", "jacket", "forecast", "tomorrow", "monday", "tuesday", "wednesday", "thursday",
+        "friday", "saturday", "sunday", "weekend", "will it be", "briefing",
     };
     char low[512];
     size_t o = 0;
@@ -332,9 +441,8 @@ bool ctrlAboutWeather(const char *text) {
     return false;
 }
 
-// WeatherAPI, як на сторінці index: ключ і координати — з /api/info контролера (лише в ОЗП, не
-// логуються). Відповідь на 3 дні ~55 КБ; ШІ отримує стислий текст ~1 КБ: добові підсумки і
-// частини доби (сьогодні — що попереду, завтра — усі)
+// Open-Meteo (без ключа), координати — з /api/info контролера. Відповідь на 3 дні ~10 КБ; ШІ отримує
+// стислий текст ~1 КБ: добові підсумки і частини доби (сьогодні — що попереду, завтра — усі)
 #define WEATHER_EVERY_MS (30 * 60 * 1000)
 #define WEATHER_RETRY_MS (5 * 60 * 1000)
 #define WEATHER_BODY_MAX (160 * 1024)
@@ -344,60 +452,108 @@ static int64_t gWeatherAt = -1;         // коли пробувати знов�
 
 static const char *kWeekDays[] = { "нд", "пн", "вт", "ср", "чт", "пт", "сб" };
 
-// Шанс і опади — лише ненульові: менше токенів
-static void wxChances(Sb *s, double rain, double snow, double mm) {
-    if (rain > 0) sbf(s, ", дощ %.0f%%", rain);
-    if (snow > 0) sbf(s, ", сніг %.0f%%", snow);
-    if (mm > 0) sbf(s, ", опади %.1f мм", mm);
+// Погодний код WMO (Open-Meteo) — словами
+static const char *wmoText(int c) {
+    switch (c) {
+    case 0: return "ясно";
+    case 1: return "переважно ясно";
+    case 2: return "мінлива хмарність";
+    case 3: return "хмарно";
+    case 45: case 48: return "туман";
+    case 51: case 53: case 55: return "мряка";
+    case 56: case 57: return "мряка з ожеледдю";
+    case 61: return "невеликий дощ";
+    case 63: return "дощ";
+    case 65: return "сильний дощ";
+    case 66: case 67: return "дощ з ожеледдю";
+    case 71: return "невеликий сніг";
+    case 73: return "сніг";
+    case 75: return "сильний сніг";
+    case 77: return "снігова крупа";
+    case 80: case 81: return "зливи";
+    case 82: return "сильні зливи";
+    case 85: case 86: return "снігопад";
+    case 95: return "гроза";
+    case 96: case 99: return "гроза з градом";
+    default: return "?";
+    }
 }
 
-static void wxParts(Sb *s, cJSON *hours, int fromHour) {
+static double arrAt(cJSON *a, int i, double def) {
+    cJSON *v = cJSON_GetArrayItem(a, i);
+    return cJSON_IsNumber(v) ? v->valuedouble : def;
+}
+
+// Шанс і опади — лише ненульові: менше токенів
+static void wxChances(Sb *s, double chance, double mm, double cm) {
+    if (chance > 0) sbf(s, ", опади ймовірність %.0f%%", chance);
+    if (mm > 0) sbf(s, ", опади %.1f мм", mm);
+    if (cm > 0) sbf(s, ", сніг %.1f см", cm);
+}
+
+// Частини доби дня з погодинних масивів (base — індекс першої години цього дня)
+static void wxParts(Sb *s, cJSON *hourly, int base, int fromHour) {
     static const char *names[] = { "ніч", "ранок", "день", "вечір" };
+    cJSON *temp = cJSON_GetObjectItem(hourly, "temperature_2m");
+    cJSON *prob = cJSON_GetObjectItem(hourly, "precipitation_probability");
+    cJSON *prec = cJSON_GetObjectItem(hourly, "precipitation");
+    cJSON *snow = cJSON_GetObjectItem(hourly, "snowfall");
+    cJSON *code = cJSON_GetObjectItem(hourly, "weather_code");
     for (int p = 0; p < 4; p++) {
         int h0 = p * 6;
         if (h0 + 6 <= fromHour) continue;          // ця частина доби вже минула
-        double tMin = 1e9, tMax = -1e9, rain = 0, snow = 0, mm = 0, v;
-        const char *cond = NULL;
+        double tMin = 1e9, tMax = -1e9, chance = 0, mm = 0, cm = 0;
+        int cond = -1;
         for (int h = h0 < fromHour ? fromHour : h0; h < h0 + 6; h++) {
-            cJSON *hr = cJSON_GetArrayItem(hours, h);
-            if (!hr) continue;
-            if (num(hr, "temp_c", &v)) { if (v < tMin) tMin = v; if (v > tMax) tMax = v; }
-            if (num(hr, "chance_of_rain", &v) && v > rain) rain = v;
-            if (num(hr, "chance_of_snow", &v) && v > snow) snow = v;
-            if (num(hr, "precip_mm", &v)) mm += v;
-            if (!cond || h == h0 + 3) cond = str(cJSON_GetObjectItem(hr, "condition"), "text");
+            double v = arrAt(temp, base + h, 1e9);
+            if (v == 1e9) continue;
+            if (v < tMin) tMin = v;
+            if (v > tMax) tMax = v;
+            v = arrAt(prob, base + h, 0);
+            if (v > chance) chance = v;
+            mm += arrAt(prec, base + h, 0);
+            cm += arrAt(snow, base + h, 0);
+            if (cond < 0 || h == h0 + 3) cond = (int)arrAt(code, base + h, -1);
         }
         if (tMin > tMax) continue;
         if (fabs(tMax - tMin) < 0.5) sbf(s, "  %s: %.0f°C", names[p], tMax);
         else sbf(s, "  %s: %.0f…%.0f°C", names[p], tMin, tMax);
-        if (cond) sbf(s, ", %s", cond);
-        wxChances(s, rain, snow, mm);
+        if (cond >= 0) sbf(s, ", %s", wmoText(cond));
+        wxChances(s, chance, mm, cm);
         sbf(s, "\n");
     }
 }
 
+// Open-Meteo — без ключа (ключ WeatherAPI контролер з 1.1.74 не віддає); координати — з /api/info
 static bool refreshWeather(const char *base) {
     cJSON *info = getJson(base, "/api/info");
-    const char *key = str(info, "weatherkey");
     double lat = 0, lon = 0;
     num(info, "lat", &lat);
     num(info, "lon", &lon);
-    if (!key || !key[0] || (!lat && !lon)) {
-        cJSON_Delete(info);
-        ESP_LOGW(TAG, "погода: контролер не дав ключа WeatherAPI чи координат");
+    cJSON_Delete(info);
+    if (!lat && !lon) {
+        ESP_LOGW(TAG, "погода: контролер не дав координат");
         return false;
     }
-    char url[256];
-    snprintf(url, sizeof(url), "https://api.weatherapi.com/v1/forecast.json?key=%s&q=%.4f,%.4f"
-             "&days=3&aqi=no&alerts=no&lang=uk", key, lat, lon);
-    cJSON_Delete(info);
+    char url[512];
+    snprintf(url, sizeof(url), "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
+             "&current=relative_humidity_2m,weather_code,wind_speed_10m"
+             "&hourly=temperature_2m,precipitation_probability,precipitation,snowfall,weather_code"
+             "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,"
+             "precipitation_sum,snowfall_sum,wind_speed_10m_max"
+             "&wind_speed_unit=ms&timezone=auto&forecast_days=3", lat, lon);
     char *body = httpGetMax(url, WEATHER_BODY_MAX, 15000, NULL);
-    memset(url, 0, sizeof(url));            // ключ не лишається в стеку
-    if (!body) { ESP_LOGW(TAG, "погода: WeatherAPI не відповів"); return false; }
+    if (!body) { ESP_LOGW(TAG, "погода: Open-Meteo не відповів"); return false; }
     cJSON *j = cJSON_Parse(body);
     free(body);
-    cJSON *days = cJSON_GetObjectItem(cJSON_GetObjectItem(j, "forecast"), "forecastday");
-    if (!cJSON_GetArraySize(days)) { cJSON_Delete(j); ESP_LOGW(TAG, "погода: незрозуміла відповідь"); return false; }
+    cJSON *daily = cJSON_GetObjectItem(j, "daily");
+    cJSON *hourly = cJSON_GetObjectItem(j, "hourly");
+    cJSON *dates = cJSON_GetObjectItem(daily, "time");
+    if (!cJSON_GetArraySize(dates) || !hourly) {
+        cJSON_Delete(j);
+        ESP_LOGW(TAG, "погода: незрозуміла відповідь");
+        return false;
+    }
 
     time_t now = time(NULL);
     struct tm lt;
@@ -406,21 +562,21 @@ static bool refreshWeather(const char *base) {
     strftime(today, sizeof(today), "%Y-%m-%d", &lt);
 
     Sb s = {0};
-    sbf(&s, "Прогноз погоди (WeatherAPI, оновлено о %02d:%02d; швидкість вітру в м/с):\n", lt.tm_hour, lt.tm_min);
+    sbf(&s, "Прогноз погоди (Open-Meteo, оновлено о %02d:%02d; швидкість вітру в м/с; опади й сніг указано, лише "
+        "коли очікуються, — не вказано, отже не буде):\n", lt.tm_hour, lt.tm_min);
     cJSON *cur = cJSON_GetObjectItem(j, "current");
     double v;
     if (cur) {
-        sbf(&s, "Зараз: %s", str(cJSON_GetObjectItem(cur, "condition"), "text") ?: "?");
-        if (num(cur, "wind_kph", &v)) sbf(&s, ", вітер %.0f", v / 3.6);
-        if (num(cur, "humidity", &v)) sbf(&s, ", вологість %.0f%%", v);
+        sbf(&s, "Зараз: %s", num(cur, "weather_code", &v) ? wmoText((int)v) : "?");
+        if (num(cur, "wind_speed_10m", &v)) sbf(&s, ", вітер %.0f", v);
+        if (num(cur, "relative_humidity_2m", &v)) sbf(&s, ", вологість %.0f%%", v);
         sbf(&s, ".\n");
     }
-    int idx = 0;
-    cJSON *d;
-    cJSON_ArrayForEach(d, days) {
-        const char *date = str(d, "date");
-        cJSON *day = cJSON_GetObjectItem(d, "day");
-        if (!date || !day) continue;
+    int n = cJSON_GetArraySize(dates), idx = 0;
+    for (int k = 0; k < n; k++) {
+        cJSON *dv = cJSON_GetArrayItem(dates, k);
+        const char *date = cJSON_IsString(dv) ? dv->valuestring : NULL;
+        if (!date) continue;
         struct tm dt = {0};
         int y, m, dd;
         if (sscanf(date, "%d-%d-%d", &y, &m, &dd) == 3) {
@@ -428,22 +584,19 @@ static bool refreshWeather(const char *base) {
             mktime(&dt);
         }
         bool isToday = !strcmp(date, today);
-        const char *relName = !strcmp(date, today) ? "сьогодні"
-                            : idx == 1 ? "завтра" : idx == 2 ? "післязавтра" : "";
-        double tMin = 0, tMax = 0, rain = 0, snow = 0, mm = 0, wind = 0, cm = 0;
-        num(day, "mintemp_c", &tMin);
-        num(day, "maxtemp_c", &tMax);
-        num(day, "daily_chance_of_rain", &rain);
-        num(day, "daily_chance_of_snow", &snow);
-        num(day, "totalprecip_mm", &mm);
-        num(day, "maxwind_kph", &wind);
-        num(day, "totalsnow_cm", &cm);
+        const char *relName = isToday ? "сьогодні" : idx == 1 ? "завтра" : idx == 2 ? "післязавтра" : "";
+        double tMin = arrAt(cJSON_GetObjectItem(daily, "temperature_2m_min"), k, 0);
+        double tMax = arrAt(cJSON_GetObjectItem(daily, "temperature_2m_max"), k, 0);
+        double chance = arrAt(cJSON_GetObjectItem(daily, "precipitation_probability_max"), k, 0);
+        double mm = arrAt(cJSON_GetObjectItem(daily, "precipitation_sum"), k, 0);
+        double cm = arrAt(cJSON_GetObjectItem(daily, "snowfall_sum"), k, 0);
+        double wind = arrAt(cJSON_GetObjectItem(daily, "wind_speed_10m_max"), k, 0);
+        int code = (int)arrAt(cJSON_GetObjectItem(daily, "weather_code"), k, -1);
         sbf(&s, "%s (%s%s%s): %.0f…%.0f°C, %s", date, relName, relName[0] ? ", " : "", kWeekDays[dt.tm_wday % 7],
-            tMin, tMax, str(cJSON_GetObjectItem(day, "condition"), "text") ?: "?");
-        wxChances(&s, rain, snow, mm);
-        if (cm > 0) sbf(&s, ", сніг %.1f см", cm);
-        sbf(&s, ", вітер до %.0f\n", wind / 3.6);
-        if (idx < 2) wxParts(&s, cJSON_GetObjectItem(d, "hour"), isToday ? lt.tm_hour : 0);
+            tMin, tMax, wmoText(code));
+        wxChances(&s, chance, mm, cm);
+        sbf(&s, ", вітер до %.0f\n", wind);
+        if (idx < 2) wxParts(&s, hourly, k * 24, isToday ? lt.tm_hour : 0);
         idx++;
     }
     sbf(&s, "На пізніші дні прогнозу немає.\n");
@@ -481,6 +634,7 @@ static void ctrlTask(void *arg) {
 
         if (have && !asked && esp_timer_get_time() - lastStruct < (int64_t)STRUCT_EVERY_MS * 1000) {
             refreshAlerts();
+            speakQueued();
             weatherIfDue(mainUrl);
             continue;
         }
@@ -494,7 +648,8 @@ static void ctrlTask(void *arg) {
         }
         refreshState();
         gDoneSeq = seq;
-        // Прогноз — після знімка стану: ШІ не чекає на WeatherAPI, бере попередній прогноз
+        speakQueued();
+        // Прогноз — після знімка стану: ШІ не чекає на Open-Meteo, бере попередній прогноз
         if (gCtlNum > 0 && gCtl[0].status) weatherIfDue(mainUrl);   // одразу після першого знімка
     }
 }
@@ -504,7 +659,7 @@ esp_err_t ctrlInit(void) {
     if (!gApps) return ESP_ERR_NO_MEM;
     gMx = xSemaphoreCreateMutex();
     if (!gMx) return ESP_ERR_NO_MEM;
-    // Стек — у PSRAM: внутрішньої пам'яті обмаль; задача не чіпає flash. 10 КБ — TLS до WeatherAPI
+    // Стек — у PSRAM: внутрішньої пам'яті обмаль; задача не чіпає flash. 10 КБ — TLS до Open-Meteo
     if (xTaskCreatePinnedToCoreWithCaps(ctrlTask, "ctrl", 10 * 1024, NULL, 2, &gTask, 0, MALLOC_CAP_SPIRAM) != pdPASS)
         return ESP_ERR_NO_MEM;
     ctrlRefresh();
@@ -725,17 +880,19 @@ bool ctrlDescribe(char **fixedPart, char **statePart, bool withWeather, bool wit
             // частина запиту йде з кешу Groq і не рахується в ліміт. Що означає назва — один раз у легенді
             cJSON *p;
             cJSON_ArrayForEach(p, cJSON_GetObjectItem(cfg, "preset")) {
-                if (!acts || !cJSON_IsNumber(p)) continue;
+                // термостат: межі в preset — дзеркало заданої (задана ∓ гістерезис), правиться лише target
+                if (!acts || !cJSON_IsNumber(p) || !strcmp(type, "thermostat")) continue;
                 CAN("set %s=%g", p->string, p->valuedouble);
                 addLegend(&legend, p->string, presetLabel(type, p->string));
             }
 #undef CAN
             cJSON *w = cJSON_GetObjectItem(cfg, "weather");
-            if (acts && cJSON_IsTrue(cJSON_GetObjectItem(w, "on"))) {
-                double base = 0, nightDrop = 0;
-                num(w, "base", &base);
-                num(w, "night", &nightDrop);
-                sbf(&fx, "; погодний режим: ціль від вуличної t, база %g, вночі на %g нижче (межі d/n не діють)", base, nightDrop);
+            double setD, setN;
+            if (acts && num(st, "base", &setD) && num(st, "nbase", &setN)) {
+                // S3 з 2.0.1: межі = задана ∓ гістерезис; 5 °C — «не гріти»
+                sbf(&fx, "; задана вдень %g, вночі %g", setD, setN);
+                if (cJSON_IsTrue(cJSON_GetObjectItem(w, "on")))
+                    sbf(&fx, " (у мороз контролер додає надбавку — поточні межі вже з нею)");
             }
             if (cJSON_IsFalse(cJSON_GetObjectItem(st, "enabled"))) sbf(&fx, " (застосунок вимкнено)");
             sbf(&fx, "\n");
@@ -797,8 +954,19 @@ bool ctrlDescribe(char **fixedPart, char **statePart, bool withWeather, bool wit
             is->ro = lv != SEE_CONTROL;
 
             // Розклад цілком — у незмінній частині: змінюється рідко
-            double act = 1;
+            double act = 1, temp = 0;
             num(ev, "startAction", &act);
+            const char *kind = str(ev, "kind");
+            if (kind && !strcmp(kind, "thermo") && num(ev, "temp", &temp)) {
+                // «Термостат: задана температура» — на свій час замість заданої вдень / вночі
+                const char *room = str(ev, "appLabel") ? str(ev, "appLabel") : (str(ev, "app") ? str(ev, "app") : "?");
+                if (temp <= 5) sbf(&fx, "s%d розклад «%s» → термостат %s: не гріти; %s; ", gSchedNum,
+                                   str(ev, "name") ? str(ev, "name") : "?", room,
+                                   cJSON_IsFalse(cJSON_GetObjectItem(ev, "enabled")) ? "вимкнено" : "увімкнено");
+                else sbf(&fx, "s%d розклад «%s» → термостат %s: задана %g °C; %s; ", gSchedNum,
+                         str(ev, "name") ? str(ev, "name") : "?", room, temp,
+                         cJSON_IsFalse(cJSON_GetObjectItem(ev, "enabled")) ? "вимкнено" : "увімкнено");
+            } else
             sbf(&fx, "s%d розклад «%s» → %s, на початку %s; %s; ", gSchedNum, str(ev, "name") ? str(ev, "name") : "?",
                 str(ev, "controlLabel") ? str(ev, "controlLabel") : "?", act ? "вмикає" : "вимикає",
                 cJSON_IsFalse(cJSON_GetObjectItem(ev, "enabled")) ? "вимкнено" : "увімкнено");
@@ -1135,7 +1303,7 @@ bool ctrlExecute(const cJSON *a, bool dry, char *msg, size_t msgSize) {
     double key = 0;
     bool control = false, thermostat = false, night = false;
     cJSON *userDef = NULL;
-    double mid = NAN;
+    double mid = NAN, setDay = NAN, setNight = NAN;
 
     xSemaphoreTake(gMx, portMAX_DELAY);
     Ctl *c = &gCtl[gApps[idx].ctl];
@@ -1149,6 +1317,9 @@ bool ctrlExecute(const cJSON *a, bool dry, char *msg, size_t msgSize) {
         control = hasControl(st, type, &key);
         thermostat = !strcmp(type, "thermostat");
         userDef = cJSON_Duplicate(cJSON_GetObjectItem(st, "user_defined"), true);
+        // задана вдень / вночі — статус S3 з 2.0.1
+        if (!num(st, "base", &setDay)) setDay = NAN;
+        if (!num(st, "nbase", &setNight)) setNight = NAN;
         // Поточні межі термостата — з «Межі 20.9 - 21.5»
         cJSON *m;
         cJSON_ArrayForEach(m, cJSON_GetObjectItem(st, "meta")) {
@@ -1209,6 +1380,7 @@ bool ctrlExecute(const cJSON *a, bool dry, char *msg, size_t msgSize) {
         cJSON_ArrayForEach(it, userDef) if (name && str(it, "name") && !strcmp(str(it, "name"), name)) u = it;
 
         if (!name || !num(a, "value", &val)) snprintf(msg, msgSize, "«%s»: не вказано налаштування чи число", label);
+        else if (thermostat) snprintf(msg, msgSize, "«%s»: температуру термостата змінює лише target", label);
         else if (u) {
             double cur = 0;
             num(u, "value", &cur);
@@ -1240,46 +1412,26 @@ bool ctrlExecute(const cJSON *a, bool dry, char *msg, size_t msgSize) {
         bool nightP = period && !strcmp(period, "night");
         if (!thermostat) snprintf(msg, msgSize, "«%s» — не термостат", label);
         else if (!num(a, "value", &t) || t < 10 || t > 28) snprintf(msg, msgSize, "«%s»: ціль має бути 10–28 °C", label);
+        else if (isnan(setDay) || isnan(setNight))
+            snprintf(msg, msgSize, "«%s»: контролер не віддає задану (потрібна прошивка S3 2.0.1)", label);
         else {
-            cJSON *root;
-            cJSON *app = freshApp(base, id, &root);
-            cJSON *w = cJSON_GetObjectItem(app, "weather");
-            cJSON *preset = cJSON_GetObjectItem(app, "preset");
-            if (!app) snprintf(msg, msgSize, "«%s»: контролер не віддав налаштування", label);
-            else if (cJSON_IsTrue(cJSON_GetObjectItem(w, "on"))) {
-                // Погодний режим: ціль рахує контролер від «бази» — зсуваємо базу на різницю
-                double base0 = 0, drop = 0;
-                num(w, "base", &base0);
-                num(w, "night", &drop);
-                double daySet = isnan(mid) ? base0 : (night ? mid + drop : mid);
-                if (!nightP) {
-                    cJSON_SetNumberValue(cJSON_GetObjectItem(w, "base"), round1(base0 + (t - daySet)));
-                } else {
-                    double nd = round1(daySet - t);
-                    if (nd < 0) nd = 0;
-                    if (cJSON_GetObjectItem(w, "night")) cJSON_SetNumberValue(cJSON_GetObjectItem(w, "night"), nd);
-                    else cJSON_AddNumberToObject(w, "night", nd);
-                }
-                ok = dry || postApp(base, app);
-                snprintf(msg, msgSize, "%s«%s»: %s ціль %g °C (погодний режим)%s", pre, label, nightP ? "нічна" : "денна", t,
+            // «Зроби 21» — щоб у кімнаті було 21 вже з морозною надбавкою: надбавку беремо з поточних меж
+            // (середина меж − задана зараз) і віднімаємо; задана ≤ 5 °C («не гріти») — без надбавки
+            double now = night ? setNight : setDay;
+            double add = (!isnan(mid) && now > 5) ? mid - now : 0;
+            if (add < 0) add = 0;   // задана вища за максимум компенсації
+            double set = round1(t - add);
+            if (set < 5) set = 5;
+            if (set > 30) set = 30;
+            char body[128];
+            snprintf(body, sizeof(body), "{\"id\":\"%s\",\"%s\":%.1f}", id, nightP ? "nbase" : "base", set);
+            ok = dry || httpPost(base, "/api/settings/set", body) == 200;
+            if (add > 0.05)
+                snprintf(msg, msgSize, "%s«%s»: %s задана %.1f °C (з надбавкою в мороз — %g)%s", pre, label,
+                         nightP ? "нічна" : "денна", set, t, ok ? "" : " — контролер не прийняв");
+            else
+                snprintf(msg, msgSize, "%s«%s»: %s задана %.1f °C%s", pre, label, nightP ? "нічна" : "денна", set,
                          ok ? "" : " — контролер не прийняв");
-            } else {
-                // Ручний режим: зсуваємо межі навколо цілі, ширину лишаємо
-                const char *lo = nightP ? "nllimit" : "dllimit", *hi = nightP ? "nhlimit" : "dhlimit";
-                cJSON *pl = cJSON_GetObjectItem(preset, lo), *ph = cJSON_GetObjectItem(preset, hi);
-                if (!cJSON_IsNumber(pl) || !cJSON_IsNumber(ph)) snprintf(msg, msgSize, "«%s»: немає меж %s/%s", label, lo, hi);
-                else {
-                    double width = ph->valuedouble - pl->valuedouble;
-                    if (width <= 0 || width > 5) width = 1;
-                    cJSON_SetNumberValue(pl, round1(t - width / 2));
-                    cJSON_SetNumberValue(ph, round1(t + width / 2));
-                    ok = dry || postApp(base, app);
-                    snprintf(msg, msgSize, "%s«%s»: %s межі %.1f–%.1f °C%s", pre, label, nightP ? "нічні" : "денні",
-                             pl->valuedouble, ph->valuedouble, ok ? "" : " — контролер не прийняв");
-                }
-            }
-            cJSON_Delete(app);
-            cJSON_Delete(root);
         }
     } else {
         snprintf(msg, msgSize, "невідома дія «%s»", op);

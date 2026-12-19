@@ -1,9 +1,9 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 function testGetStatus()
 {
   Logger.log(JSON.stringify(getStatus()));
-  Logger.log(getWeatherController().weatherToken);
+  Logger.log(getWeatherController());
 
 }
 
@@ -609,6 +609,12 @@ function getHistory(key, dateStr)
         controls:
           controller.controls?.controls || [],
 
+        // термостати з заданою температурою (S3 з 2.0.1: у стані є base) — для події «Задана температура»
+        thermos:
+          (controller.status?.status || [])
+            .filter(a => a.base !== undefined)
+            .map(a => ({ id: a.id, label: a.label || a.id })),
+
         events:
           controller.scheduler?.events || []
       };
@@ -630,6 +636,9 @@ function getHistory(key, dateStr)
       const result = controllers.map(c => ({
         fwVersion: c.fwVersion,
         controllerId: c.controllerId,
+        name: c.name || c.controllerId,
+        // хвилин від останнього знімка: дешборд сірить застосунки контролера, що замовк
+        ageMin: c.lastUpdate ? Math.round((Date.now() - new Date(c.lastUpdate).getTime()) / 60000) : null,
         localtime: c.status?.localtime || {},
         status: c.status?.status || []
       }));
@@ -660,8 +669,6 @@ return result;
 
       return controllers.find(c =>
         c &&
-        c.weatherToken &&
-        c.weatherToken.trim() !== "" &&
         c.status &&
         c.status.localtime &&
         typeof c.status.localtime.lat === "number" &&
@@ -685,8 +692,9 @@ return result;
         controllerId:
           controller.controllerId,
 
-        weatherToken:
-          controller.weatherToken,
+        // погодинний прогноз сонця енергоменеджера — рядок під температурою у віджеті погоди
+        solar:
+          solarHourlyForPage(controller.controllerId),
 
         lat:
           controller.status.localtime.lat,
@@ -694,6 +702,26 @@ return result;
         lon:
           controller.status.localtime.lon
       };
+    }
+
+    // «Забути контролер» (налаштування): знімок, прогноз і тривогу watchdog. Контролер, що ще працює,
+    // з'явиться знову з наступним знімком — тож кнопка безпечна й для живого
+    function forgetController(id) {
+      const lock = LockService.getScriptLock();
+      lock.waitLock(10000);
+      try {
+        const props = PropertiesService.getScriptProperties();
+        const list = JSON.parse(props.getProperty("last_status") || "[]");
+        const rest = list.filter(c => c.controllerId !== id);
+        props.setProperty("last_status", JSON.stringify(rest));
+        props.deleteProperty(CONTROLLER_FORECAST_PREFIX + id);
+        const alerts = JSON.parse(props.getProperty("watchdog_alerts") || "{}");
+        delete alerts[id];
+        props.setProperty("watchdog_alerts", JSON.stringify(alerts));
+        return list.length - rest.length;
+      } finally {
+        lock.releaseLock();
+      }
     }
 
     function getControllers() {
@@ -708,6 +736,8 @@ return result;
       return JSON.parse(json).map(c => ({
         id: c.controllerId,
         name: c.name || c.controllerId,
-        fwVersion: c.fwVersion
+        fwVersion: c.fwVersion,
+        // хвилин від останнього знімка: у списку й «Забути контролер» видно, який мовчить
+        ageMin: c.lastUpdate ? Math.round((Date.now() - new Date(c.lastUpdate).getTime()) / 60000) : null
       }));
     }

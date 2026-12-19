@@ -1,50 +1,51 @@
-# Протокол ESP-NOW
+# ESP-NOW protocol
 
-Бездротова мережа датчиків/реле на базі ESP-NOW. Реалізація —
-`main/espnow_manager.cpp`, шифрування — `main/EspNowCrypto.cpp`,
-провізія — `main/provision.cpp`.
+> Українською: [uk/ESPNOW-PROTOCOL.md](uk/ESPNOW-PROTOCOL.md)
 
-- `PROTO_VERSION = 1`, поточна версія пакетів — `3` (`EspNowPacketV3`)
-- `ESPNOW_CHANNEL = 1` (фактично використовується канал Wi-Fi STA — `wifi_channel`)
-- Ініціалізація — `espnowInit()` у стані `CONNECT_TO_WIFI`, **після** підключення Wi-Fi
-- Callback прийому — `esp_now_register_recv_cb(onEspNowRecv)`
+A wireless network of sensors and relays built on ESP-NOW. Implementation — `controller_s3/espnow_manager.cpp`,
+encryption — `controller_s3/EspNowCrypto.cpp`, provisioning — `controller_s3/provision.cpp`.
+
+- `PROTO_VERSION = 1`, current packet version — `3` (`EspNowPacketV3`)
+- `ESPNOW_CHANNEL = 1` (in practice the Wi-Fi STA channel is used — `wifi_channel`)
+- Initialisation — `espnowInit()` in the `CONNECT_TO_WIFI` state, **after** Wi-Fi connects
+- Receive callback — `esp_now_register_recv_cb(onEspNowRecv)`
 
 ---
 
-## 1. Формат пакета
+## 1. Packet format
 
 ```c
 struct __attribute__((packed)) EspNowPacketV3 {
   uint8_t  version;      // = 3
   uint8_t  type;         // MsgType
-  uint8_t  nodeId;       // хто передає (або viaId — ретранслятор)
-  uint32_t nonce;        // випадковий, esp_random()
-  uint8_t  targetId;     // кінцевий отримувач
-  uint8_t  sourceId;     // ── від цього поля і далі payload ШИФРУЄТЬСЯ ──
-  uint8_t  seq;          // лічильник послідовності
-  uint8_t  cmd;          // код команди (CMD_RELAY_SET = 1, …)
-  uint8_t  value;        // аргумент команди
-  uint16_t signature;    // = 0xBEEF після розшифрування (перевірка ключа)
-  float    fvalue[3];    // корисні дані (напр. val0..val2 вузла)
-  uint16_t crc;          // crc16 усього пакета (при обчисленні crc = 0)
+  uint8_t  nodeId;       // who transmits (or viaId — the repeater)
+  uint32_t nonce;        // random, esp_random()
+  uint8_t  targetId;     // final recipient
+  uint8_t  sourceId;     // ── from this field on the payload is ENCRYPTED ──
+  uint8_t  seq;          // sequence counter
+  uint8_t  cmd;          // command code (CMD_RELAY_SET = 1, …)
+  uint8_t  value;        // command argument
+  uint16_t signature;    // = 0xBEEF after decryption (key check)
+  float    fvalue[3];    // payload data (e.g. the node's val0..val2)
+  uint16_t crc;          // crc16 of the whole packet (computed with crc = 0)
 };
 ```
 
-### Типи повідомлень (`enum MsgType`)
-| Значення | Тип | Напрямок | Призначення |
+### Message types (`enum MsgType`)
+| Value | Type | Direction | Purpose |
 |---|---|---|---|
-| 1 | `MSG_CMD` | контролер → вузол | Команда (напр. керування реле) |
-| 2 | `MSG_ACK` | вузол → контролер | Підтвердження виконання |
-| 3 | `MSG_POLL` | контролер → вузол | Запит стану |
-| 4 | `MSG_STATE` | вузол → контролер | Стан/значення (`fvalue[]`) |
-| 5 | `MSG_HELLO` | новий вузол → контролер | Заявка на провізію (`HelloPacket`) |
-| 6 | `MSG_HELLO_ACK` | контролер → вузол | Прийняття у мережу |
-| 7 | `MSG_INFO` | вузол → контролер | Варіант, версія, flash — лише на `CMD_INFO` і раз після OTA (розд. 8) |
-| 8 | `MSG_OTA` | контролер → вузол | Команда OTA (`EspNowOtaPacket`, розд. 8) |
-| 9 | `MSG_EVENT_ACK` | контролер → вузол | Подію прийнято: `seq` — той, що був у `MSG_STATE` (розд. 4а) |
+| 1 | `MSG_CMD` | controller → node | Command (e.g. relay control) |
+| 2 | `MSG_ACK` | node → controller | Command done |
+| 3 | `MSG_POLL` | controller → node | State request |
+| 4 | `MSG_STATE` | node → controller | State/values (`fvalue[]`) |
+| 5 | `MSG_HELLO` | new node → controller | Provisioning request (`HelloPacket`) |
+| 6 | `MSG_HELLO_ACK` | controller → node | Accepted into the network |
+| 7 | `MSG_INFO` | node → controller | Variant, version, flash — only on `CMD_INFO` and once after OTA (section 8) |
+| 8 | `MSG_OTA` | controller → node | OTA command (`EspNowOtaPacket`, section 8) |
+| 9 | `MSG_EVENT_ACK` | controller → node | Event received: `seq` — the one from `MSG_STATE` (section 4a) |
 
-Команди в `MSG_CMD.cmd`: `CMD_RELAY_SET = 1`, `CMD_INFO = 2`. У `MSG_STATE.cmd`:
-`STATE_ACK_REQ = 1` — вузол чекає `MSG_EVENT_ACK` (розд. 4а).
+Commands in `MSG_CMD.cmd`: `CMD_RELAY_SET = 1`, `CMD_INFO = 2`. In `MSG_STATE.cmd`: `STATE_ACK_REQ = 1` —
+the node waits for `MSG_EVENT_ACK` (section 4a).
 
 ### `HelloPacket`
 ```c
@@ -53,183 +54,183 @@ struct __attribute__((packed)) HelloPacket {
   uint8_t type;         // MSG_HELLO
   uint8_t nodeId;
   uint32_t nonce;
-  uint8_t lmk[16];      // ключ, який пропонує вузол
+  uint8_t lmk[16];      // the key the node proposes
   uint8_t device_type;
 };
 ```
 
 ---
 
-## 2. Шифрування
+## 2. Encryption
 
-**Потоковий XOR** (`EspNowCrypto.cpp`), симетричний:
+**A stream XOR** (`EspNowCrypto.cpp`), symmetric:
 
 ```c
 data[i] ^= key[i % 16] ^ ((nonce >> ((i % 4) * 8)) & 0xFF);
 ```
 
-- `key` — 16-байтний **LMK** вузла (з `devices.json → lmk`, hex-рядок).
-- Шифрується діапазон від `sourceId` до `crc` (не включно):
+- `key` — the node's 16-byte **LMK** (from `devices.json → lmk`, a hex string).
+- The range from `sourceId` up to (not including) `crc` is encrypted:
   `sizeof(pkt) - offsetof(EspNowPacketV3, sourceId) - sizeof(crc)`.
-- `version`, `type`, `nodeId`, `nonce`, `targetId` передаються **відкрито**
-  (потрібні для маршрутизації до розшифрування).
-- Перевірка цілісності після розшифрування: `pkt.signature == 0xBEEF`.
-- Захист від повтору мінімальний: і вузол, і контролер пам'ятають один останній `nonce`
-  (прийнятий або власний) і відкидають пакет із таким самим — цього досить, щоб гасити
-  дублікати від ретранслятора, але не для захисту від навмисного повтору.
-- Додатково — `crc16` (поліном `0xA001`, init `0xFFFF`) по всьому пакету.
+- `version`, `type`, `nodeId`, `nonce`, `targetId` are sent **in the clear** (they are needed for routing
+  before decryption).
+- Integrity check after decryption: `pkt.signature == 0xBEEF`.
+- Replay protection is minimal: both the node and the controller remember one last `nonce` (received or
+  their own) and drop a packet with the same one — enough to suppress duplicates from a repeater, but not to
+  protect against a deliberate replay.
+- In addition — `crc16` (polynomial `0xA001`, init `0xFFFF`) over the whole packet.
 
-> ⚠️ Це не криптостійка схема (XOR + короткий nonce). Достатньо для домашньої
-> мережі, але не варто вважати її захистом від цілеспрямованої атаки. LMK-ключі —
-> секрет, не публікувати.
-
----
-
-## 3. Маршрутизація через ретранслятор
-
-Якщо у вузла `viaId != 0`:
-- `pkt.nodeId = viaId`, `pkt.targetId = <кінцевий>`, payload шифрується LMK кінцевого вузла.
-- Пакет іде unicast-ом на MAC ретранслятора (пристрій із `nodeid == viaId`).
-- Ретранслятор payload не розшифровує: переписує `nodeId = targetId`, перераховує CRC і
-  шле пакет broadcast-ом.
-- Відповідь кінцевого вузла ретранслятор протягом 3 с пересилає назад без змін.
-
-Якщо `viaId == 0` — прямий зв'язок, `nodeId == targetId`.
-
-Працює з прошивки контролера 1.1.32 і прошивки вузла від 2026-10-10 (BUG-13 у
-[`KNOWN-BUGS.md`](KNOWN-BUGS.md)). Логіка вузла — у [`ESPNOW-NODE.md`](ESPNOW-NODE.md).
+> ⚠️ This is not a cryptographically strong scheme (XOR + a short nonce). It is good enough for a home
+> network, but do not treat it as protection against a targeted attack. LMK keys are secret — do not publish
+> them.
 
 ---
 
-## 4. Опитування (polling)
+## 3. Routing through a repeater
 
-`handlePolling()` у циклі `NORMAL_MODE`:
-- Для кожного ESP-пристрою з `devices.json` з `nodeid` і `pollInterval > 0` тримається
-  `PollState { nodeId, lastPoll }`; період — `pollInterval` пристрою (кімнатні датчики —
-  300 с). За один виклик — не більше одного опитування, між опитуваннями ≥ 300 мс.
+If the node has `viaId != 0`:
+- `pkt.nodeId = viaId`, `pkt.targetId = <final>`, the payload is encrypted with the final node's LMK.
+- The packet goes unicast to the repeater's MAC (the device with `nodeid == viaId`).
+- The repeater does not decrypt the payload: it rewrites `nodeId = targetId`, recomputes the CRC and
+  broadcasts the packet.
+- For 3 s the repeater forwards the final node's answer back unchanged.
+
+If `viaId == 0` — direct link, `nodeId == targetId`.
+
+Works since controller firmware 1.1.32 and node firmware of 2026-10-10 (BUG-13 in
+[`KNOWN-BUGS.md`](KNOWN-BUGS.md)). Node logic — in [`ESPNOW-NODE.md`](ESPNOW-NODE.md).
+
+---
+
+## 4. Polling
+
+`handlePolling()` in the `NORMAL_MODE` loop:
+- For every ESP device in `devices.json` with a `nodeid` and `pollInterval > 0` a
+  `PollState { nodeId, lastPoll }` is kept; the period is the device's `pollInterval` (room sensors —
+  300 s). At most one poll per call, at least 300 ms between polls.
 - `sendENCPacket(mac, lmk, MSG_POLL, 0, 0, viaId, nodeId)`.
-- Якість зв'язку (`linkstat`): RSSI кожного прийнятого V3-пакета — за MAC того, кого чули
-  в ефірі (для вузла за ретранслятором — ретранслятора); `MSG_POLL` без `MSG_STATE` до
-  наступного опитування — пропуск (останні 16). `/api/link/stats`.
-- Peer додається динамічно (`setPollingPeer` — один активний peer, `encrypt = false`,
-  бо шифрування власне на рівні payload).
-- Відповідь `MSG_STATE` → `processEspNowPacket()` → `decryptPayload` →
-  перевірка `signature` → `setValue(key, fvalue[i])` для `val0..val2`.
+- Link quality (`linkstat`): the RSSI of every received V3 packet is stored under the MAC heard on air (for a
+  node behind a repeater — the repeater's); a `MSG_POLL` without a `MSG_STATE` before the next poll is a miss
+  (last 16). `/api/link/stats`.
+- The peer is added on the fly (`setPollingPeer` — one active peer, `encrypt = false`, because encryption is
+  done at the payload level).
+- The `MSG_STATE` answer → `processEspNowPacket()` → `decryptPayload` → `signature` check →
+  `setValue(key, fvalue[i])` for `val0..val2`.
 
 ---
 
-## 4а. Підтвердження подій (з 1.1.56, вузол `door` 1.0.7)
+## 4a. Event acknowledgement (since 1.1.56, `door` node 1.0.7)
 
-Датчик подій шле `MSG_STATE` з `cmd = STATE_ACK_REQ` і випадковим `seq` (однаковим у всіх
-повторах однієї події) і повторює його з випадковою паузою 20–40 мс, доки не отримає
-`MSG_EVENT_ACK`, але не довше 1 с. Пауза випадкова, щоб повтори не потрапляли щоразу в
-ті самі вікна BLE-сканування контролера (радіо одне на Wi-Fi і BLE, інтервал скану 100 мс).
+An event sensor sends `MSG_STATE` with `cmd = STATE_ACK_REQ` and a random `seq` (the same in all repeats of
+one event) and repeats it with a random 20–40 ms pause until it gets `MSG_EVENT_ACK`, but for no longer than
+1 s. The pause is random so that the repeats do not always fall into the same BLE scan windows of the
+controller (one radio for Wi-Fi and BLE, scan interval 100 ms).
 
-Контролер відповідає **прямо з callback прийому** (`onEspNowRecv`, задача Wi-Fi), а не з
-`loop()`: той може стояти секундами на HTTPS до Google чи на звуку. Відповідь іде, лише
-якщо пакет став у чергу прийому (16 місць) — інакше вузол повторить сам. Для цього LMK
-вузлів тримаються в RAM (`nodeKeys`, до 32): заповнюються з `devices.json` на першому
-`processEspNowPackets()` і оновлюються на кожному розібраному пакеті. Переповнення черги
-рахується й пишеться в debug-лог (`Черга прийому повна: відкинуто …`).
+The controller answers **straight from the receive callback** (`onEspNowRecv`, the Wi-Fi task), not from
+`loop()`: the loop can be stuck for seconds on HTTPS to Google or on a sound. The answer is sent only if the
+packet got into the receive queue (16 places) — otherwise the node repeats on its own. For this the node LMKs
+are kept in RAM (`nodeKeys`, up to 32): filled from `devices.json` on the first `processEspNowPackets()` and
+updated on every parsed packet. Queue overflows are counted and written to the debug log.
 
-Сумісність: старий контролер поле `cmd` у `STATE` не читає — для нього це звичайні
-повтори, вузол відпрацює все вікно 1 с і вимкнеться. Старі вузли `cmd = 0` не ставлять —
-новий контролер їм не відповідає. Ретранслятор пересилає назад лише `STATE`/`ACK`, тож
-`MSG_EVENT_ACK` не повторює. Вузол за ретранслятором підтвердження не отримає.
+Compatibility: an old controller does not read the `cmd` field in `STATE` — for it these are ordinary
+repeats, the node uses the whole 1 s window and switches off. Old nodes do not set `cmd = 0` — a new
+controller does not answer them. A repeater forwards back only `STATE`/`ACK`, so it does not relay
+`MSG_EVENT_ACK`. A node behind a repeater gets no acknowledgement.
 
 ---
 
-## 5. Керування реле
+## 5. Relay control
 
 - `sendRelay(nodeId, state)` → `sendENCPacket(..., MSG_CMD, CMD_RELAY_SET, state, ...)`.
-- Черга відкладених команд `PendingCmdV3 { pkt, retries, lastSend, active }` — ретраї
-  до отримання `MSG_ACK`.
-- `HandleControlsCache()` порівнює бажаний стан (`ControlEntry`) з підтвердженим і
-  ставить команди в чергу; `incrementControlFail` / `acknowledgeControl`.
+- A queue of pending commands `PendingCmdV3 { pkt, retries, lastSend, active }` — retries until `MSG_ACK`
+  arrives.
+- `HandleControlsCache()` compares the desired state (`ControlEntry`) with the confirmed one and queues
+  commands; `incrementControlFail` / `acknowledgeControl`.
 
 ---
 
-## 6. Провізія нового вузла
+## 6. Provisioning a new node
 
 ```mermaid
 sequenceDiagram
-    participant N as Новий вузол
-    participant C as Контролер
-    participant U as Оператор (UI)
+    participant N as New node
+    participant C as Controller
+    participant U as Operator (UI)
 
-    U->>C: GET /api/provision/scan (відкрити вікно 180 с)
+    U->>C: GET /api/provision/scan (open a 180 s window)
     N->>C: MSG_HELLO (nodeId, lmk, device_type)
-    C->>C: addProvisionCandidate() → черга → provision.json
+    C->>C: addProvisionCandidate() → queue → provision.json
     U->>C: GET /api/provision/list
-    U->>C: POST /api/provision/add (підтвердити)
+    U->>C: POST /api/provision/add (confirm)
     C->>C: buildDeviceFromType() → devices.json (nodeid, lmk, viaId)
     C->>N: MSG_HELLO_ACK
-    Note over C: далі — звичайне опитування MSG_POLL / MSG_STATE
+    Note over C: then — normal polling MSG_POLL / MSG_STATE
 ```
 
-- Вікно провізії: `PROVISION_WINDOW = 180 000 мс` (`isProvisioningActive()`).
-- Черга кандидатів `SimpleQueue<CandidateEvent, N>` — без дублікатів (за `interface`+`addr`).
-- Ті самі черги обслуговують DS18B20, RS485 (KWS) та BLE-кандидатів
-  (`enqueueDsCandidate`, `enqueueKwsCandidate`, `enqueueBleCandidate`).
-- `ensureSystemDevices()` у `setup()` гарантує наявність системних записів
-  (мережа 220 В — тип 101, REST-сервер — тип 100 тощо).
-- Оновлення LMK наявного вузла — `tryUpdateLmk()` (rekey, тег логів `LOG_REKEY`).
+- Provisioning window: `PROVISION_WINDOW = 180 000 ms` (`isProvisioningActive()`).
+- Candidate queue `SimpleQueue<CandidateEvent, N>` — no duplicates (by `interface` + `addr`).
+- The same queues serve DS18B20, RS485 (KWS) and BLE candidates (`enqueueDsCandidate`,
+  `enqueueKwsCandidate`, `enqueueBleCandidate`).
+- `ensureSystemDevices()` in `setup()` makes sure the system entries exist (230 V mains — type 101,
+  REST server — type 100, etc.).
+- Updating the LMK of an existing node — `tryUpdateLmk()` (rekey, log tag `LOG_REKEY`).
 
 ---
 
-## 8. OTA вузлів (ESP8266)
+## 7. Files
 
-Контролер: `main/node_ota.cpp`. Вузли: `node_ota.cpp/.h` — **однаковий файл** у
-`esp8266nowretransmit/` і `catsensor/`.
+| File | Role |
+|---|---|
+| `devices.json` | Device entry with parameter/control keys (shared by all interfaces); for nodes — `nodeid`, `lmk`, `viaId`, `pollInterval` |
+| `espnow_nodes.json` | Obsolete, not used (see DATA-MODEL) |
+| `provision.json` | Candidates waiting for confirmation |
+| `device_types.json` | Type template (`interface: "ESP"`, `params`, `controls`) |
+
+---
+
+## 8. Node OTA (ESP8266)
+
+Controller: `controller_s3/node_ota.cpp`. Nodes: `esp8266nowretransmit/node_ota.cpp/.h` (the same file is used by every
+ESP8266 node sketch).
 
 ```mermaid
 sequenceDiagram
-    participant U as Оператор (update.html)
-    participant C as Контролер
-    participant N as Вузол
-    U->>C: POST /api/node/info (Опитати)
+    participant U as Operator (update.html)
+    participant C as Controller
+    participant N as Node
+    U->>C: POST /api/node/info (Query)
     C->>N: MSG_CMD / CMD_INFO
     N->>C: MSG_INFO → devices.json fw
     U->>C: POST /api/node/ota/upload (.bin)
-    C->>C: маркер + місце → /fw/node_<id>.bin
-    C->>N: MSG_OTA (EspNowOtaPacket: Wi-Fi, токен, size, MD5)
-    N->>N: тимчасово Wi-Fi STA
-    N->>C: GET /api/node/fw?t=<токен>
+    C->>C: marker + space → /fw/node_<id>.bin
+    C->>N: MSG_OTA (EspNowOtaPacket: Wi-Fi, token, size, MD5)
+    N->>N: temporary Wi-Fi STA
+    N->>C: GET /api/node/fw?t=<token>
     N->>N: Update + MD5, ESP.restart()
-    N->>C: MSG_INFO (код результату) → devices.json fw.ota
+    N->>C: MSG_INFO (result code) → devices.json fw.ota
 ```
 
-- **`MSG_INFO`** — звичайний `EspNowPacketV3`: `value` — варіант (1 thermostat, 3 door,
-  10 catsensor), `fvalue[0]` — версія `major*10000+minor*100+patch`, `fvalue[1]` — реальна
-  flash, КБ, `fvalue[2]` — вільне місце під OTA, КБ, `cmd` — результат OTA (0 ок,
-  1 Wi-Fi, 2 HTTP/токен/обрив, 3 MD5/місце). У кеш значень не пишеться.
-- **`EspNowOtaPacket`** (139 байт): `ssid[33]`, `pass[65]`, IP і порт контролера, одноразовий
-  токен, розмір і MD5 `.bin`, `signature`. Шифрується **AES-128-CTR** (`aesCtrCrypt`, ключ —
-  LMK, IV — nonce), а не XOR: у пакеті пароль Wi-Fi. Хвости полів — випадкові байти.
-  Ретранслятор такий пакет не пересилає (інший розмір).
-- **Доставка.** Команди (`CMD_INFO`, OTA) ідуть broadcast одразу й повторюються з callback
-  прийому на кожен пакет від цього вузла (не частіше разу на секунду), поки не виконані.
-  Так їх отримує catsensor, що після події слухає ефір 100 мс.
-- **Слоти.** Одне OTA-завдання й один запит INFO на всю систему, у RAM (~200 байт).
-  Після перезавантаження контролера незавершене завдання губиться.
-- **Перевірки до відправки.** У `.bin` має бути маркер `CLDLS-NODE:<variant>;`, що
-  збігається з `fw.variant` вузла; розмір ≤ `fw.free`. Не опитаний вузол (без `fw`) не
-  оновлюється. Сам вузол додатково відмовить, якщо `Update.begin()` не має місця.
-- **Віддача `.bin`** — шматками по 2 КБ, кожен під `SdLock` (50 мс); замок зайнятий —
-  `RESPONSE_TRY_AGAIN`. У 1.1.34 файл читався без замка, і це скинуло контролер (BUG-16).
-- **Токен** одноразовий: файл віддається один раз, далі 5 хв на `MSG_INFO`, інакше
-  `fw.ota = "err:timeout"`. До завантаження строку немає — вузол, що спить, може
-  прокинутися через години; скасування — кнопкою.
-- **Результат** переживає перезавантаження вузла в RTC user memory (зсув 128 байт,
-  перші 128 займає eboot). Облікові дані Wi-Fi вузол у flash не пише (`WiFi.persistent(false)`).
-
----
-
-## 7. Файли
-
-| Файл | Роль |
-|---|---|
-| `devices.json` | Запис пристрою з ключами параметрів/керувань (спільний для всіх інтерфейсів); для вузлів — `nodeid`, `lmk`, `viaId`, `pollInterval` |
-| `espnow_nodes.json` | Застарілий, не використовується (див. DATA-MODEL) |
-| `provision.json` | Кандидати, що очікують підтвердження |
-| `device_types.json` | Шаблон типу (`interface: "ESP"`, `params`, `controls`) |
+- **`MSG_INFO`** is an ordinary `EspNowPacketV3`: `value` — the variant (1 thermostat, 3 door, 10 catsensor),
+  `fvalue[0]` — version `major*10000+minor*100+patch`, `fvalue[1]` — real flash size, KB, `fvalue[2]` — free
+  space for OTA, KB, `cmd` — OTA result (0 ok, 1 Wi-Fi, 2 HTTP/token/broken connection, 3 MD5/space). It is
+  not written to the value cache.
+- **`EspNowOtaPacket`** (139 bytes): `ssid[33]`, `pass[65]`, the controller's IP and port, a one-time token,
+  the `.bin` size and MD5, `signature`. Encrypted with **AES-128-CTR** (`aesCtrCrypt`, key — LMK, IV — nonce),
+  not XOR: the packet carries the Wi-Fi password. Unused tails of the fields are random bytes. A repeater
+  does not forward such a packet (different size).
+- **Delivery.** Commands (`CMD_INFO`, OTA) go out as a broadcast at once and are repeated from the receive
+  callback on every packet from that node (at most once a second) until done. This is how a battery event
+  sensor that listens for only 100 ms after an event gets them.
+- **Slots.** One OTA job and one INFO request for the whole system, in RAM (~200 bytes). An unfinished job
+  is lost when the controller restarts.
+- **Checks before sending.** The `.bin` must contain the marker `CLDLS-NODE:<variant>;` matching the node's
+  `fw.variant`; size ≤ `fw.free`. A node that has not been queried (no `fw`) is not updated. The node itself
+  also refuses if `Update.begin()` has no room.
+- **Serving the `.bin`** — in 2 KB chunks, each under `SdLock` (50 ms); if the lock is busy —
+  `RESPONSE_TRY_AGAIN`. In 1.1.34 the file was read without the lock, and that crashed the controller
+  (BUG-16).
+- **The token** is single-use: the file is served once, then there are 5 minutes for `MSG_INFO`, otherwise
+  `fw.ota = "err:timeout"`. There is no deadline before the download — a sleeping node may wake up hours
+  later; cancel with the button.
+- **The result** survives the node's restart in RTC user memory (offset 128 bytes, the first 128 are used by
+  eboot). The node does not write Wi-Fi credentials to flash (`WiFi.persistent(false)`).

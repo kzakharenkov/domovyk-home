@@ -1,9 +1,10 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #pragma once
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <time.h>
 #include "cJSON.h"
 #include "esp_err.h"
 
@@ -24,6 +25,7 @@ esp_err_t alarmInit(void);
 
 bool alarmRinging(void);
 bool alarmAnyEnabled(void);      // заведено хоч один (значок на дисплеї)
+time_t alarmNext(void);          // коли задзвонить найближчий (UTC; 0 — жодного), з відкладеним
 void alarmRingNow(void);         // задзвонити зараз (консоль: перевірка звуку)
 void alarmChime(int volume);     // короткий сигнал нагадування (блокує ~1,6 с); гучність не повертає
 int alarmVolumeCfg(void);        // гучність будильника з налаштувань

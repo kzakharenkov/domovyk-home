@@ -1,5 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 # Запис мікрофона voicenode у WAV: python recwav.py <секунд> <вихід.wav>
 # Надсилає «rec N», збирає рядки «PCM <base64>» до «PCM END» (решту логів пропускає).
 import sys, time, base64, re, wave, serial

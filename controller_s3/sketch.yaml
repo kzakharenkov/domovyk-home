@@ -1,0 +1,4 @@
+# Параметри збірки для arduino-cli (ті самі, що в меню Tools Arduino IDE): ESP32-S3-DevKitC-1 N16R8.
+# Потрібен ESP32 core esp32:esp32@3.0.7; бібліотеки беруться зі sketchbook. Розмітка — partitions.csv у цій теці
+# (ядро бере її саму). Консоль і прошивка — роз'єм «UART» DevKitC-1 (CDCOnBoot=default), вбудований USB не задіяно.
+default_fqbn: esp32:esp32:esp32s3:UploadSpeed=921600,USBMode=hwcdc,CDCOnBoot=default,MSCOnBoot=default,DFUOnBoot=default,UploadMode=default,CPUFreq=240,FlashMode=qio,FlashSize=16M,PartitionScheme=custom,DebugLevel=none,PSRAM=opi,LoopCore=1,EventsCore=1,EraseFlash=none,JTAGAdapter=default,ZigbeeMode=default

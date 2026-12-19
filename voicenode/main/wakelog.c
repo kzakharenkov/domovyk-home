@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #include "wakelog.h"
 
 #include <stdio.h>
@@ -152,6 +152,20 @@ void wakelogCommit(const char *reason, const char *text) {
         gWriting = false;
         gHeld = false;
     }
+}
+
+int wakelogCount(void) {
+    FILE *f = fopen(FW_INDEX, "r");
+    if (!f) return 0;
+    char line[FW_LINE + 8];
+    int count = 0;
+    while (fgets(line, sizeof(line), f)) {
+        char p[48];
+        rawPath(p, sizeof(p), atoi(line));
+        if (exists(p)) count++;
+    }
+    fclose(f);
+    return count;
 }
 
 void wakelogList(void) {

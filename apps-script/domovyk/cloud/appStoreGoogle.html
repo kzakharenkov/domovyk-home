@@ -184,12 +184,21 @@
 <body>
 
 <header>
-  <button class="header-back" onclick="history.back()">
+  <button class="header-back" onclick="goHome()">
     <i class="fas fa-arrow-left"></i>
   </button>
   <i class="fas fa-store"></i>
   Магазин застосунків
+  <span data-i18n-slot></span>
 </header>
+<script>
+// «Назад» — на дешборд: сторінки хмари відкриваються повним переходом у фреймі Google, тож
+// history.back() там нікуди не веде. Усі сторінки на один рівень нижче дешборда
+function goHome() {
+  const u = <?!= JSON.stringify(APP_URL).split('/').join('\\/') ?>;
+  try { top.location.href = u; } catch (e) { location.href = u; }
+}
+</script>
 
 <div class="container">
 
@@ -258,7 +267,7 @@
 
 <script>
 
-const APP_URL = <?!= JSON.stringify(APP_URL) ?>;
+const APP_URL = <?!= JSON.stringify(APP_URL).split('/').join('\\/') ?>;   // адреса з \/ замість / — HtmlService вирізає подвійний слеш
 
 // Apps Script рендерить сторінку у вкладеному iframe
 // (userCodeAppPanel) — window.location.href навігує лише цей

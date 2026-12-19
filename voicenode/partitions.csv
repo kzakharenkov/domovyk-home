@@ -1,14 +1,21 @@
 # Розділи flash 16 МБ
-# model    — моделі esp-sr (WakeNet + VADNet), заливає збірка (srmodels.bin)
+# ota_0/ota_1 — два образи прошивки для оновлення по повітрю (fwupdate.c): пишемо в неактивний,
+#            завантажувач повертає попередній, якщо новий не підтвердив себе (rollback)
+# model    — моделі esp-sr (WakeNet + VADNet, ~0,6 МБ), заливає збірка (srmodels.bin)
 # storage  — LittleFS: /cfg/config.json (налаштування; прошивка його не перезаписує)
 # testpcm  — еталонний запис для selftest (сирий PCM 16 кГц з заголовком, до ~30 с), пише esptool
 #            окремо: tools/write_testpcm.py — прошивка його не чіпає
 # ttscache — кеш озвучених фраз (tts_cache.c): записи по колу, сектор стирається раз за оберт
-# Name,   Type, SubType, Offset,   Size
-nvs,      data, nvs,     0x9000,   0x6000
-phy_init, data, phy,     0xf000,   0x1000
-factory,  app,  factory, 0x10000,  4M
-model,    data, spiffs,  ,         5M
-storage,  data, littlefs,,         1M
-testpcm,  data, 0x40,    ,         1M
-ttscache, data, 0x41,    ,         4M
+# otadata  — який з ota_* завантажувати; у кінці flash, щоб nvs, storage, testpcm і ttscache лишились
+#            на тих самих адресах, що й у старій таблиці (factory 4M + model 5M): Wi-Fi, ключі, налаштування
+#            й кеш озвучення переживають перехід на OTA
+# Name,   Type, SubType, Offset,    Size
+nvs,      data, nvs,     0x9000,    0x6000
+phy_init, data, phy,     0xf000,    0x1000
+ota_0,    app,  ota_0,   0x10000,   0x380000
+ota_1,    app,  ota_1,   0x390000,  0x380000
+model,    data, spiffs,  0x710000,  0x200000
+storage,  data, littlefs,0x910000,  1M
+testpcm,  data, 0x40,    0xA10000,  1M
+ttscache, data, 0x41,    0xB10000,  4M
+otadata,  data, ota,     0xF10000,  0x2000

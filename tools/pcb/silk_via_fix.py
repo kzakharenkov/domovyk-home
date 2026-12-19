@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 """Посунути позначення, що лежать на перехідних (див. silk_via_check.py): найближча вільна позиція —
 без перехідних (запас 0,1 мм), чужої шовкографії й площадок (0,15 мм), у межах плати (0,5 мм).
     "C:\\Program Files\\KiCad\\8.0\\bin\\python.exe" tools/pcb/silk_via_fix.py <плата.kicad_pcb> R9,C9,...

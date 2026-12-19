@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #pragma once
 
 #include <stdbool.h>
@@ -19,3 +19,8 @@ esp_err_t displayInit(void);
 
 // Зараз нічний період (межі ночі з контролера) — яскравість brightNight, інакше brightDay
 bool displayIsNight(void);
+
+// Яскравість 0–100 зараз (сторінка «Швидко») — до найближчої зміни дня й ночі; налаштування не змінює
+void displayBrightNow(int level);
+// Яка яскравість діє зараз (з урахуванням тимчасової)
+int displayBrightCurrent(void);

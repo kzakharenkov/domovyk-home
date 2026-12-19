@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #include <Arduino.h>
 #include <OneWire.h>
 #include "ds.h"
@@ -8,7 +8,7 @@
 // SOLAR: DS18B20 немає, температуру дає AHT10 (solar.cpp)
 #ifndef SOLAR
 
-float temperature;
+float temperature = NAN;   // до першого вдалого виміру — «немає значення» (контролер не записує NAN)
 
 // Неблокуючий цикл: старт перетворення → читання → пауза
 void hangleDsSensor()
@@ -83,5 +83,80 @@ bool readTemperature18b20(int pin, float *t)
     *t = temp;
     return true;
 }
+
+#ifdef VER3
+// Датчик подій: виносний DS18B20 на J3 (може й не бути). Живлення — Q8 (SENS_EN_PIN LOW). Один вимір за
+// пробудження: старт ще до радіо, 10-бітна точність (~190 мс замість 750), результат — у пакеті події (val2).
+// Сенсора немає — NAN: контролер такі значення не записує
+static bool sensPresent = false;
+static uint32_t sensConvStart = 0;
+
+void sensorBegin()
+{
+    pinMode(SENS_EN_PIN, OUTPUT);
+    digitalWrite(SENS_EN_PIN, LOW);
+    // Живлення сенсора (і підтяжка DQ R17 — від нього ж) щойно з'явилось. Через 2 мс DS18B20 (клони — тим
+    // паче) ще не відповідав на скидання — «сенсора немає» (2026-12-07). 20 мс і до 3 спроб
+    delay(20);
+
+    OneWire ds(DS_PIN);
+    for (uint8_t i = 0; i < 3 && !sensPresent; i++) {
+        if (i) delay(10);
+        sensPresent = ds.reset();  // імпульс присутності — сенсор на шині є
+    }
+    if (!sensPresent) return;
+
+    ds.write(0xCC);
+    ds.write(0x4E);                // запис scratchpad: TH, TL, конфігурація
+    ds.write(0x00);
+    ds.write(0x00);
+    ds.write(0x3F);                // 10 біт
+    ds.reset();
+    ds.write(0xCC);
+    ds.write(0x44);                // старт вимірювання
+    sensConvStart = millis();
+}
+
+float sensorTemperature()
+{
+    static bool done = false;
+    static float t = NAN;
+    if (done) return t;
+    done = true;
+#ifdef DS_DIAG
+    if (!sensPresent) return t = -201;               // на старті сенсор не відповів на скидання
+#endif
+    if (!sensPresent) return t;
+
+    while (millis() - sensConvStart < DS_CONV_10BIT) delay(1);
+
+    // Читання — той самий код, що перевірено діагностичною збіркою (2026-12-07: 22 °C). Збірка з -DDS_DIAG
+    // замість NAN кладе код кроку, на якому зламалось (видно як val2 на контролері)
+#ifdef DS_DIAG
+    #define DS_FAIL(code) return t = (code)
+#else
+    #define DS_FAIL(code) return t
+#endif
+    OneWire ds(DS_PIN);
+    if (!ds.reset()) DS_FAIL(-202);                  // при читанні сенсор не відповів
+    ds.write(0xCC);
+    ds.write(0xBE);
+    byte d[9];
+    bool allFF = true;
+    for (int i = 0; i < 9; i++) { d[i] = ds.read(); if (d[i] != 0xFF) allFF = false; }
+    if (allFF) DS_FAIL(-203);                        // лінія весь час HIGH: даних немає
+    if (ds.crc8(d, 8) != d[8]) DS_FAIL(-204);        // контрольна сума не зійшлась
+    int16_t raw = (d[1] << 8) | d[0];
+    if (raw == 0x0550) DS_FAIL(-205);                // 85 °C: вимірювання не відбулось
+    #undef DS_FAIL
+    return t = (raw & ~0x3) / 16.0f;                 // 10 біт: два молодші біти невизначені
+}
+
+void sensorEnd()
+{
+    pinMode(SENS_EN_PIN, OUTPUT);
+    digitalWrite(SENS_EN_PIN, HIGH);
+}
+#endif
 
 #endif

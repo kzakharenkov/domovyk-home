@@ -1,64 +1,68 @@
-# Детектор 230 В з оптронною розв'язкою
+# 230 V detector with optocoupler isolation
 
-Заміна готових модулів DAT226 (A3/A4 контролера). У модулі напругу гасить один потужний резистор на
-кілька міліампер, тому він гріється; далі там міст, стабілітрон, 100 мкФ, індикатор і EL817.
-Тут — та сама функція з шести мініатюрних деталей на мережевому боці, струм ~0,5 мА.
+> Українською: [README.uk.md](README.uk.md)
 
-Стан: **лише принципова схема для перевірки на макеті** (2026-11-23). Після перевірки схему
-переносимо в плату контролера.
+A replacement for the ready-made DAT226 modules (A3/A4 on the controller). In the module the voltage is dropped
+by one power resistor at a few milliamps, so it gets hot; then there is a bridge, a Zener diode, 100 µF, an
+indicator and an EL817. Here the same function takes six tiny parts on the mains side, at ~0.5 mA.
 
-| Файл | Що це |
+Status: **schematic only, for testing on a breadboard** (2026-11-23). After the test the circuit moves into the
+controller board.
+
+| File | What it is |
 |---|---|
-| `mains_detector.kicad_sch` / `.pdf` | схема KiCad 8, 2 канали; ERC 0 |
-| `../gen_mains_detector_sch.py` | генератор схеми (`python hardware/gen_mains_detector_sch.py`; ручні правки перезапише) |
+| `mains_detector.kicad_sch` / `.pdf` | KiCad 8 schematic, 2 channels; ERC 0 |
+| `../gen_mains_detector_sch.py` | schematic generator (`python hardware/gen_mains_detector_sch.py`; overwrites manual edits) |
 
-## Схема (один канал)
+## Circuit (one channel)
 
 ```
-L ──R1──R2──R3──R4──┬──►|── світлодіод U1 (1→2) ──┬── N
-                    └──|◄── D1 (індикатор) ───────┘
-                                     U1: колектор (4) ──┬── OUT → GPIO (INPUT_PULLUP)
-                                                       C1 10 мкФ
-                                         емітер (3) ───┴── GND
+L ──R1──R2──R3──R4──┬──►|── LED of U1 (1→2) ──┬── N
+                    └──|◄── D1 (indicator) ───┘
+                                 U1: collector (4) ──┬── OUT → GPIO (INPUT_PULLUP)
+                                                    C1 10 µF
+                                     emitter (3) ───┴── GND
 ```
 
-| Поз. (канал 1 / 2) | Номінал | Корпус | Навіщо |
+| Ref. (channel 1 / 2) | Value | Package | Why |
 |---|---|---|---|
-| R11–R14 / R21–R24 | 120 к | 0805 | гасять напругу; **чотири** — робоча напруга 0805 ≤ 150 В, амплітуда мережі 325 В |
-| U11 / U21 | EL817C | DIP-4 (макет), EL817CS SMDIP-4 9,53 мм (плата) | розв'язка; «C» — високий CTR (200–400 %) |
-| D11 / D21 | світлодіод | 0805 | індикатор; зустрічно-паралельно світлодіоду оптопари — у від'ємну півхвилю струм іде через нього, зворотна напруга на кожному ≤ 2 В (міст і стабілітрон не потрібні) |
-| C11 / C21 | 10 мкФ 16 В, електроліт | 4 × 5,4 | тримає вихід у LOW між імпульсами 50 Гц |
-| J11 / J21 | клемник 5,0 мм | — | L, N (канал 1 — до УЗО, канал 2 — після) |
-| J10 | штирі 1 × 3 | — | OUT1 (GPIO32), OUT2 (GPIO33), GND |
+| R11–R14 / R21–R24 | 120 k | 0805 | drop the voltage; **four** of them — the 0805 working voltage is ≤ 150 V, the mains peak is 325 V |
+| U11 / U21 | EL817C | DIP-4 (breadboard), EL817CS SMDIP-4 9.53 mm (board) | isolation; "C" — high CTR (200–400 %) |
+| D11 / D21 | LED | 0805 | indicator; anti-parallel to the optocoupler LED — in the negative half-wave the current flows through it, reverse voltage on each ≤ 2 V (no bridge or Zener needed) |
+| C11 / C21 | 10 µF 16 V, electrolytic | 4 × 5.4 | holds the output LOW between the 50 Hz pulses |
+| J11 / J21 | 5.0 mm terminal block | — | L, N (channel 1 — before the RCD, channel 2 — after) |
+| J10 | 1 × 3 header | — | OUT1 (GPIO32), OUT2 (GPIO33), GND |
 
-Зовнішньої підтяжки **немає**: її робить `INPUT_PULLUP` у прошивці (~45 к). Звична 10 к не підійде —
-їй потрібно 0,33 мА, більше, ніж дає оптопара. Вихід, як у модуля: **LOW — напруга є**, прошивка
-(`main/mainsmonitor.cpp`, антидребезг 2 с) без змін.
+There is **no** external pull-up: `INPUT_PULLUP` in the firmware (~45 k) does it. The usual 10 k will not
+work — it needs 0.33 mA, more than the optocoupler gives. The output behaves like the module: **LOW — voltage
+present**; the firmware (`controller_s3/mainsmonitor.cpp`, 2 s debounce) is unchanged.
 
-## Розрахунок
+## Calculation
 
-- 4 × 120 к = 480 к → ~0,48 мА діючий, 0,68 мА в піку; ~110 мВт на ланцюжок, **~28 мВт на резистор**
-  (0805 — 125 мВт): холодні.
-- Оптопара відкривається лише в додатну півхвилю (~8 мс із 20). За цей час вона знімає з C1 ~3 мкКл,
-  підтяжка за паузу доливає ~1,2 мкКл → на виході ~0,2–0,3 В, пульсації ~0,1 В (поріг LOW у ESP32 — 0,8 В).
-- Вихід стає LOW за ~0,2 с після появи напруги, HIGH — за ~0,6 с після зникнення (антидребезг 2 с).
-- Поріг спрацювання — приблизно 80–120 В. Детектор бачить лише «є / немає»; рівень напруги — з лічильників KWS.
+- 4 × 120 k = 480 k → ~0.48 mA RMS, 0.68 mA peak; ~110 mW per chain, **~28 mW per resistor** (0805 is rated
+  125 mW): they stay cold.
+- The optocoupler conducts only in the positive half-wave (~8 ms of 20). In that time it drains ~3 µC from C1,
+  the pull-up adds back ~1.2 µC during the pause → ~0.2–0.3 V at the output, ripple ~0.1 V (the ESP32 LOW
+  threshold is 0.8 V).
+- The output goes LOW ~0.2 s after the voltage appears and HIGH ~0.6 s after it disappears (2 s debounce).
+- The trip point is roughly 80–120 V. The detector only sees "present / absent"; the voltage level comes from
+  the KWS meters.
 
-## Перевірка на макеті
+## Breadboard test
 
-**Мережевий бік (резистори, світлодіоди, вхід оптопари) — під напругою 230 В.** Збирати й перемикати
-лише знеструмленим; макетну плату — в ізольованому місці, без доторків під час вимірювань.
+**The mains side (resistors, LEDs, the optocoupler input) is at 230 V.** Assemble and rewire it only with the
+power off; keep the breadboard in an insulated place and do not touch it while measuring.
 
-1. Вихід до GPIO32/33 контролера (або до ESP з `INPUT_PULLUP`), GND спільна.
-2. 230 В: напруга на OUT — очікується 0,2–0,4 В; D1 ледь світиться.
-3. Через ЛАТР або послідовну лампу — знизити вхідну до ~180 В: OUT має лишатися < 0,8 В
-   (запас за CTR конкретного екземпляра EL817C).
-4. Після 10–15 хв — резистори на дотик не теплі.
-5. Вимкнути 230 В: OUT піднімається до 3,3 В менш ніж за 1 с; у UI — подія «мережа зникла».
+1. Output to GPIO32/33 of the controller (or to any ESP with `INPUT_PULLUP`), common GND.
+2. 230 V: voltage on OUT — expect 0.2–0.4 V; D1 glows faintly.
+3. Through a variac or a series lamp, lower the input to ~180 V: OUT must stay < 0.8 V (margin for the CTR of
+   the particular EL817C).
+4. After 10–15 minutes the resistors are not warm to the touch.
+5. Switch 230 V off: OUT rises to 3.3 V in less than 1 s; the UI shows a "mains lost" event.
 
-## Відкрите
+## Open
 
-- Перенесення в схему й плату контролера: EL817CS + проріз під оптопарою, ланцюжок R — з відстанню
-  між площадками з урахуванням напруги.
-- У реле цей детектор **не ставимо**: там потрібно знати, що навантаження споживає струм, а схема
-  паралельно контактам цього не бачить. Датчик струму — окреме питання (`docs/PROJECT-STATE.md`).
+- Moving it into the controller schematic and board: EL817CS + a slot under the optocoupler, the R chain with
+  pad spacing suitable for the voltage.
+- This detector does **not** go into the relay: there we need to know that the load draws current, and a
+  circuit in parallel with the contacts cannot see that. A current sensor is a separate question.

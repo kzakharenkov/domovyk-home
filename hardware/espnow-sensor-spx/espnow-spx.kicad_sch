@@ -4476,6 +4476,12 @@
 		(uuid "004354af-85cd-427b-8975-358a95f27866")
 	)
 	(junction
+		(at 146.05 49.53)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "2adfa1b1-1c7b-4cbb-8121-7d021fa6d87f")
+	)
+	(junction
 		(at 53.34 110.49)
 		(diameter 0)
 		(color 0 0 0 0)
@@ -5713,13 +5719,23 @@
 	)
 	(wire
 		(pts
-			(xy 123.19 49.53) (xy 133.35 49.53)
+			(xy 123.19 49.53) (xy 146.05 49.53)
 		)
 		(stroke
 			(width 0)
 			(type default)
 		)
 		(uuid "8726405e-839f-41f4-800f-7dbc3131362b")
+	)
+	(wire
+		(pts
+			(xy 146.05 49.53) (xy 148.59 49.53)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "6107e1d1-2c91-480b-964c-29230388e4f1")
 	)
 	(wire
 		(pts
@@ -7265,7 +7281,7 @@
 	)
 	(global_label "schock"
 		(shape input)
-		(at 140.97 49.53 0)
+		(at 156.21 49.53 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -7529,6 +7545,73 @@
 		)
 	)
 	(symbol
+		(lib_id "power:VCC")
+		(at 146.05 41.91 90)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(uuid "d742eb41-66a9-4dbe-b404-1ece47ac0cd7")
+		(property "Reference" "#PWR071"
+			(at 149.86 41.91 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Value" "VCC"
+			(at 142.24 41.91 90)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" ""
+			(at 146.05 41.91 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" ""
+			(at 146.05 41.91 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"VCC\""
+			(at 146.05 41.91 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(pin "1"
+			(uuid "584d659f-7220-4dad-b8de-14ea78ed3e58")
+		)
+		(instances
+			(project "espnow-spx"
+				(path "/f6cfa759-a667-4bfe-b6c3-ae307abd9ac2"
+					(reference "#PWR071")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
 		(lib_id "Device:R")
 		(at 203.2 24.13 180)
 		(unit 1)
@@ -7694,7 +7777,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
+		(property "Footprint" "Package_TO_SOT_SMD:SOT-23_Handsoldering"
 			(at 147.32 132.08 0)
 			(effects
 				(font
@@ -8208,6 +8291,75 @@
 	)
 	(symbol
 		(lib_id "Device:R")
+		(at 146.05 45.72 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp yes)
+		(uuid "13327ab4-f3f4-4728-8c18-ba6b86eee26a")
+		(property "Reference" "R41"
+			(at 148.59 44.45 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "1M"
+			(at 148.59 46.99 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "Resistor_SMD:R_0805_2012Metric_Pad1.20x1.40mm_HandSolder"
+			(at 144.27 45.72 90)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 146.05 45.72 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Resistor"
+			(at 146.05 45.72 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(pin "2"
+			(uuid "01f22a3d-1a5d-4ec3-ae77-1536f9a4fbc2")
+		)
+		(pin "1"
+			(uuid "78b8f50a-7127-4e39-82fd-33fa2ef55889")
+		)
+		(instances
+			(project "espnow-spx"
+				(path "/f6cfa759-a667-4bfe-b6c3-ae307abd9ac2"
+					(reference "R41")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Device:R")
 		(at 40.64 167.64 0)
 		(unit 1)
 		(exclude_from_sim no)
@@ -8433,7 +8585,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
+		(property "Footprint" "Package_TO_SOT_SMD:SOT-23_Handsoldering"
 			(at 243.84 127 0)
 			(effects
 				(font
@@ -8637,7 +8789,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
+		(property "Footprint" "Package_TO_SOT_SMD:SOT-23_Handsoldering"
 			(at 251.46 22.86 0)
 			(effects
 				(font
@@ -8765,7 +8917,7 @@
 				)
 			)
 		)
-		(property "Value" "220K"
+		(property "Value" "22K"
 			(at 115.443 70.104 90)
 			(effects
 				(font
@@ -9042,7 +9194,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
+		(property "Footprint" "Package_TO_SOT_SMD:SOT-23_Handsoldering"
 			(at 223.52 127 0)
 			(effects
 				(font
@@ -9388,7 +9540,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
+		(property "Footprint" "Package_TO_SOT_SMD:SOT-23_Handsoldering"
 			(at 124.46 131.445 0)
 			(effects
 				(font
@@ -10406,7 +10558,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "10 uf"
+		(property "Value" "10uF Ta"
 			(at 74.93 37.2109 0)
 			(effects
 				(font
@@ -10415,7 +10567,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_THT:CP_Radial_D4.0mm_P1.50mm"
+		(property "Footprint" "Capacitor_Tantalum_SMD:CP_EIA-3528-21_Kemet-B_Pad1.50x2.35mm_HandSolder"
 			(at 72.0852 40.64 0)
 			(effects
 				(font
@@ -10482,7 +10634,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
+		(property "Footprint" "Package_TO_SOT_SMD:SOT-23_Handsoldering"
 			(at 129.54 147.32 0)
 			(effects
 				(font
@@ -11706,7 +11858,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "1M"
+		(property "Value" "100K"
 			(at 109.22 76.962 0)
 			(effects
 				(font
@@ -12425,7 +12577,7 @@
 	)
 	(symbol
 		(lib_id "Diode:BAT54W")
-		(at 137.16 49.53 180)
+		(at 152.4 49.53 180)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -12433,7 +12585,7 @@
 		(dnp no)
 		(uuid "b7eedbba-6294-46ea-a7d2-f259f570f259")
 		(property "Reference" "D7"
-			(at 137.16 52.07 0)
+			(at 152.4 52.07 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -12441,15 +12593,15 @@
 			)
 		)
 		(property "Value" "BAT54S"
-			(at 137.16 54.61 0)
+			(at 152.4 54.61 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
 			)
 		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
-			(at 137.16 49.53 0)
+		(property "Footprint" "Package_TO_SOT_SMD:SOT-23_Handsoldering"
+			(at 152.4 49.53 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -12458,7 +12610,7 @@
 			)
 		)
 		(property "Datasheet" "~"
-			(at 137.16 49.53 0)
+			(at 152.4 49.53 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -12467,7 +12619,7 @@
 			)
 		)
 		(property "Description" "BAT54S (SOT-23), використано один діод: 1 - A (GPIO14), 3 - K (schock); вивід 2 не підключено. Замість R26: знеструмлений ESP не тягне schock униз (самоперезапуск U1)"
-			(at 137.16 49.53 0)
+			(at 152.4 49.53 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -12519,7 +12671,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-23-5"
+		(property "Footprint" "Package_TO_SOT_SMD:SOT-23-5_HandSoldering"
 			(at 83.82 85.09 0)
 			(effects
 				(font
@@ -12647,7 +12799,7 @@
 		(exclude_from_sim no)
 		(in_bom yes)
 		(on_board yes)
-		(dnp no)
+		(dnp yes)
 		(uuid "a8475c4b-62e7-423f-9fab-4543ead1706d")
 		(property "Reference" "R34"
 			(at 41.91 157.48 0)
@@ -13342,7 +13494,7 @@
 				(justify right)
 			)
 		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
+		(property "Footprint" "Package_TO_SOT_SMD:SOT-23_Handsoldering"
 			(at 45.72 124.46 0)
 			(effects
 				(font
@@ -13412,7 +13564,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
+		(property "Footprint" "Package_TO_SOT_SMD:SOT-23_Handsoldering"
 			(at 132.08 106.68 0)
 			(effects
 				(font
@@ -13551,7 +13703,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_Tantalum_SMD:CP_EIA-3216-18_Kemet-A_Pad1.58x1.35mm_HandSolder"
+		(property "Footprint" "Capacitor_Tantalum_SMD:CP_EIA-3528-21_Kemet-B_Pad1.50x2.35mm_HandSolder"
 			(at 165.1 100.33 0)
 			(effects
 				(font
@@ -13822,7 +13974,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-23-6"
+		(property "Footprint" "Package_TO_SOT_SMD:SOT-23-6_Handsoldering"
 			(at 73.66 124.46 0)
 			(effects
 				(font
@@ -14309,7 +14461,7 @@
 				(justify right)
 			)
 		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
+		(property "Footprint" "Package_TO_SOT_SMD:SOT-23_Handsoldering"
 			(at 101.6 106.68 0)
 			(effects
 				(font
@@ -14999,7 +15151,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "1M"
+		(property "Value" "75K"
 			(at 87.63 110.49 0)
 			(effects
 				(font
@@ -15415,7 +15567,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
+		(property "Footprint" "Package_TO_SOT_SMD:SOT-23_Handsoldering"
 			(at 73.66 104.14 0)
 			(effects
 				(font

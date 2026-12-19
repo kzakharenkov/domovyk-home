@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 // Сторінка чату-помічника: GET /exec?k=<особистий ключ>.
 // Розгортання анонімне (його ж використовує контролер), тож без дійсного ключа
 // сторінка не віддається. Ключі видає власник на сторінці «Доступ» приватного інтерфейсу.
@@ -21,10 +21,11 @@ function chatPage_(e) {
   const t = HtmlService.createTemplateFromFile('chat');
   t.key = key;
   t.who = who;
+  t.I18N = i18nInlineForChat_();   // мова й словник чату (cloud/i18n.js)
 
   return t.evaluate()
     .setTitle('Будинок — помічник')
-    .setFaviconUrl('https://cdn-icons-png.flaticon.com/512/1946/1946488.png')
+    .setFaviconUrl(DOMOVYK_ICON_URL)
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1')
     .addMetaTag('mobile-web-app-capable', 'yes')
     .addMetaTag('apple-mobile-web-app-capable', 'yes');

@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 // ============================================================
 // Перевірка підпису ECDSA P-256 / SHA-256 на чистому JS (BigInt, V8).
 // Apps Script не вміє перевіряти ECDSA (Utilities лише підписує RSA), тож — власна реалізація:

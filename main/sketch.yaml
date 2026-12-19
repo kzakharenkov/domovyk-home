@@ -1,3 +1,0 @@
-# Параметри збірки для arduino-cli (ті самі, що в меню Tools Arduino IDE).
-# Потрібен ESP32 core esp32:esp32@3.0.7; бібліотеки беруться зі sketchbook.
-default_fqbn: esp32:esp32:esp32:UploadSpeed=921600,CPUFreq=240,FlashFreq=80,FlashMode=qio,FlashSize=4M,PartitionScheme=min_spiffs,DebugLevel=none,PSRAM=disabled,LoopCore=1,EventsCore=1,EraseFlash=none,JTAGAdapter=default,ZigbeeMode=default

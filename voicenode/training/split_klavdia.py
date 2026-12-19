@@ -1,5 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 # Нарізка запису на окремі «Клавдія»: python split.py <запис.wav> <тека> [префікс]
 # Знаходить відрізки мови за енергією, кожен — окремий WAV 16 кГц моно з полями тиші.
 import sys, os, wave

@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #include <ESP8266WiFi.h>
 #include <espnow.h>
 #include "ds.h"
@@ -44,6 +44,8 @@ void setup()
 
 #ifndef VER3  // датчику подій не можна гаяти час одновібратора
     delay(1000);
+#else
+    sensorBegin();   // виносний датчик на J3: живлення й старт вимірювання ще до радіо
 #endif
 #ifdef RELAY_EXIST
     init_relay();
@@ -75,6 +77,13 @@ void setup()
             sendInfo(otaResult);
         }
     }
+
+#ifdef VER1
+    // Реле стартує вимкненим (relayState = true — ВИКЛ, active-low). Стан — одразу, не чекаючи опитування
+    // (до 5 хв): контролер звірить його із заданим і за потреби повторить команду (2026-12-08).
+    // Температура ще не виміряна — NAN, контролер її не запише
+    if (!noconfig) sendState();
+#endif
 }
 
 void loop()
@@ -89,12 +98,15 @@ void loop()
         solarBegin();
 
     solarLoop();
-#elif defined(DS_DEFINED)
+#elif defined(DS_DEFINED) && !defined(VER3)   // датчик подій міряє один раз — sensorTemperature()
     hangleDsSensor();
 #endif
 
 #ifdef VER3  // Датчик подій: надіслати стан і вимкнутись
     sendEvent(getEventState());
+    // Підтвердження нового ключа провізії могло прийти, поки чекали ACK події: provisionMode() його
+    // запише (commitPendingKey) — раніше датчик вимикався й лишався на старому ключі (Encryption error)
+    provisionMode();
     power_off();
 #endif
 }

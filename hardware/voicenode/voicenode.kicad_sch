@@ -1,0 +1,735 @@
+(kicad_sch (version 20231120) (generator "eeschema") (generator_version "8.0")
+(uuid "5a486531-0201-43e0-bd81-d544bb08d0dc")
+(paper "A4")
+(title_block (title "Domovyk — голосовий вузол «Клавдія»") (date "2026-12-04") (rev "1") (company "Domovyk") (comment 1 "Згенеровано: hardware/gen_voicenode_sch.py") (comment 2 "ESP32-S3-DevKitC-1 N16R8 + INMP441 + MAX98357A + SSD1306"))
+(lib_symbols
+(symbol "Cloudless:ESP32-S3-DevKitC-1_N16R8" (pin_names (offset 1.016)) (exclude_from_sim no) (in_bom yes) (on_board yes)
+(property "Reference" "U" (at 0 13.97 0) (effects (font (size 1.27 1.27))))
+(property "Value" "ESP32-S3-DevKitC-1_N16R8" (at 0 -13.97 0) (effects (font (size 1.27 1.27))))
+(property "Footprint" "" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Description" "ESP32-S3-DevKitC-1, модуль ESP32-S3-WROOM-1 N16R8 (16 МБ флеш, 8 МБ PSRAM)" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(symbol "ESP32-S3-DevKitC-1_N16R8_0_1" (rectangle (start -15.24 12.7) (end 15.24 -12.7) (stroke (width 0.254) (type default)) (fill (type background))))
+(symbol "ESP32-S3-DevKitC-1_N16R8_1_1"
+(pin power_out line (at -17.78 10.16 0) (length 2.54) (name "5V" (effects (font (size 1.27 1.27)))) (number "5V" (effects (font (size 1.27 1.27)))))
+(pin power_out line (at -17.78 7.62 0) (length 2.54) (name "3V3" (effects (font (size 1.27 1.27)))) (number "3V3" (effects (font (size 1.27 1.27)))))
+(pin power_out line (at -17.78 5.08 0) (length 2.54) (name "GND" (effects (font (size 1.27 1.27)))) (number "GND" (effects (font (size 1.27 1.27)))))
+(pin output line (at 17.78 10.16 180) (length 2.54) (name "GPIO4" (effects (font (size 1.27 1.27)))) (number "4" (effects (font (size 1.27 1.27)))))
+(pin output line (at 17.78 7.62 180) (length 2.54) (name "GPIO5" (effects (font (size 1.27 1.27)))) (number "5" (effects (font (size 1.27 1.27)))))
+(pin input line (at 17.78 5.08 180) (length 2.54) (name "GPIO6" (effects (font (size 1.27 1.27)))) (number "6" (effects (font (size 1.27 1.27)))))
+(pin bidirectional line (at 17.78 2.54 180) (length 2.54) (name "GPIO8" (effects (font (size 1.27 1.27)))) (number "8" (effects (font (size 1.27 1.27)))))
+(pin output line (at 17.78 0 180) (length 2.54) (name "GPIO9" (effects (font (size 1.27 1.27)))) (number "9" (effects (font (size 1.27 1.27)))))
+(pin output line (at 17.78 -2.54 180) (length 2.54) (name "GPIO15" (effects (font (size 1.27 1.27)))) (number "15" (effects (font (size 1.27 1.27)))))
+(pin output line (at 17.78 -5.08 180) (length 2.54) (name "GPIO16" (effects (font (size 1.27 1.27)))) (number "16" (effects (font (size 1.27 1.27)))))
+(pin output line (at 17.78 -7.62 180) (length 2.54) (name "GPIO17" (effects (font (size 1.27 1.27)))) (number "17" (effects (font (size 1.27 1.27)))))
+(pin output line (at 17.78 -10.16 180) (length 2.54) (name "GPIO18" (effects (font (size 1.27 1.27)))) (number "18" (effects (font (size 1.27 1.27)))))
+))
+(symbol "Cloudless:INMP441_Module" (pin_names (offset 1.016)) (exclude_from_sim no) (in_bom yes) (on_board yes)
+(property "Reference" "A" (at 0 6.35 0) (effects (font (size 1.27 1.27))))
+(property "Value" "INMP441_Module" (at 0 -8.89 0) (effects (font (size 1.27 1.27))))
+(property "Footprint" "" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Description" "Мікрофон I2S INMP441, модуль" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(symbol "INMP441_Module_0_1" (rectangle (start -10.16 5.08) (end 10.16 -7.62) (stroke (width 0.254) (type default)) (fill (type background))))
+(symbol "INMP441_Module_1_1"
+(pin input line (at -12.7 2.54 0) (length 2.54) (name "SCK" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+(pin input line (at -12.7 0 0) (length 2.54) (name "WS" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+(pin output line (at -12.7 -2.54 0) (length 2.54) (name "SD" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
+(pin input line (at -12.7 -5.08 0) (length 2.54) (name "L/R" (effects (font (size 1.27 1.27)))) (number "4" (effects (font (size 1.27 1.27)))))
+(pin power_in line (at 12.7 2.54 180) (length 2.54) (name "VDD" (effects (font (size 1.27 1.27)))) (number "5" (effects (font (size 1.27 1.27)))))
+(pin power_in line (at 12.7 0 180) (length 2.54) (name "GND" (effects (font (size 1.27 1.27)))) (number "6" (effects (font (size 1.27 1.27)))))
+))
+(symbol "Cloudless:MAX98357A_Module" (pin_names (offset 1.016)) (exclude_from_sim no) (in_bom yes) (on_board yes)
+(property "Reference" "A" (at 0 8.89 0) (effects (font (size 1.27 1.27))))
+(property "Value" "MAX98357A_Module" (at 0 -8.89 0) (effects (font (size 1.27 1.27))))
+(property "Footprint" "" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Description" "Підсилювач I2S клас D MAX98357A, модуль" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(symbol "MAX98357A_Module_0_1" (rectangle (start -10.16 7.62) (end 10.16 -7.62) (stroke (width 0.254) (type default)) (fill (type background))))
+(symbol "MAX98357A_Module_1_1"
+(pin input line (at -12.7 5.08 0) (length 2.54) (name "BCLK" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+(pin input line (at -12.7 2.54 0) (length 2.54) (name "LRC" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+(pin input line (at -12.7 0 0) (length 2.54) (name "DIN" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
+(pin input line (at -12.7 -2.54 0) (length 2.54) (name "SD" (effects (font (size 1.27 1.27)))) (number "4" (effects (font (size 1.27 1.27)))))
+(pin input line (at -12.7 -5.08 0) (length 2.54) (name "GAIN" (effects (font (size 1.27 1.27)))) (number "5" (effects (font (size 1.27 1.27)))))
+(pin power_in line (at 12.7 5.08 180) (length 2.54) (name "VIN" (effects (font (size 1.27 1.27)))) (number "6" (effects (font (size 1.27 1.27)))))
+(pin power_in line (at 12.7 2.54 180) (length 2.54) (name "GND" (effects (font (size 1.27 1.27)))) (number "7" (effects (font (size 1.27 1.27)))))
+(pin passive line (at 12.7 0 180) (length 2.54) (name "SPK+" (effects (font (size 1.27 1.27)))) (number "8" (effects (font (size 1.27 1.27)))))
+(pin passive line (at 12.7 -2.54 180) (length 2.54) (name "SPK-" (effects (font (size 1.27 1.27)))) (number "9" (effects (font (size 1.27 1.27)))))
+))
+(symbol "Cloudless:SSD1306_I2C_Module" (pin_names (offset 1.016)) (exclude_from_sim no) (in_bom yes) (on_board yes)
+(property "Reference" "A" (at 0 3.81 0) (effects (font (size 1.27 1.27))))
+(property "Value" "SSD1306_I2C_Module" (at 0 -6.35 0) (effects (font (size 1.27 1.27))))
+(property "Footprint" "" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Description" "Дисплей OLED 128×64 SSD1306, I2C, адреса 0x3C" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(symbol "SSD1306_I2C_Module_0_1" (rectangle (start -10.16 2.54) (end 10.16 -5.08) (stroke (width 0.254) (type default)) (fill (type background))))
+(symbol "SSD1306_I2C_Module_1_1"
+(pin input line (at -12.7 0 0) (length 2.54) (name "SCL" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
+(pin bidirectional line (at -12.7 -2.54 0) (length 2.54) (name "SDA" (effects (font (size 1.27 1.27)))) (number "4" (effects (font (size 1.27 1.27)))))
+(pin power_in line (at 12.7 0 180) (length 2.54) (name "VCC" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+(pin power_in line (at 12.7 -2.54 180) (length 2.54) (name "GND" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+))
+(symbol "Device:Speaker"
+		(pin_names
+			(offset 0) hide)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(property "Reference" "LS"
+			(at 1.27 5.715 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(property "Value" "Speaker"
+			(at 1.27 3.81 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(property "Footprint" ""
+			(at 0 -5.08 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at -0.254 -1.27 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Speaker"
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "ki_keywords" "speaker sound"
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(symbol "Speaker_0_0"
+			(rectangle
+				(start -2.54 1.27)
+				(end 1.016 -3.81)
+				(stroke
+					(width 0.254)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(polyline
+				(pts
+					(xy 1.016 1.27) (xy 3.556 3.81) (xy 3.556 -6.35) (xy 1.016 -3.81)
+				)
+				(stroke
+					(width 0.254)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+		)
+		(symbol "Speaker_1_1"
+			(pin input line
+				(at -5.08 0 0)
+				(length 2.54)
+				(name "1"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "1"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+			(pin input line
+				(at -5.08 -2.54 0)
+				(length 2.54)
+				(name "2"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "2"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+		)
+	)
+(symbol "power:+5V"
+		(power)
+		(pin_numbers hide)
+		(pin_names
+			(offset 0) hide)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(property "Reference" "#PWR"
+			(at 0 -3.81 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Value" "+5V"
+			(at 0 3.556 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" ""
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"+5V\""
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "ki_keywords" "global power"
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(symbol "+5V_0_1"
+			(polyline
+				(pts
+					(xy -0.762 1.27) (xy 0 2.54)
+				)
+				(stroke
+					(width 0)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(polyline
+				(pts
+					(xy 0 0) (xy 0 2.54)
+				)
+				(stroke
+					(width 0)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(polyline
+				(pts
+					(xy 0 2.54) (xy 0.762 1.27)
+				)
+				(stroke
+					(width 0)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+		)
+		(symbol "+5V_1_1"
+			(pin power_in line
+				(at 0 0 90)
+				(length 0)
+				(name "~"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "1"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+		)
+	)
+(symbol "power:+3V3"
+		(power)
+		(pin_numbers hide)
+		(pin_names
+			(offset 0) hide)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(property "Reference" "#PWR"
+			(at 0 -3.81 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Value" "+3V3"
+			(at 0 3.556 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" ""
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"+3V3\""
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "ki_keywords" "global power"
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(symbol "+3V3_0_1"
+			(polyline
+				(pts
+					(xy -0.762 1.27) (xy 0 2.54)
+				)
+				(stroke
+					(width 0)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(polyline
+				(pts
+					(xy 0 0) (xy 0 2.54)
+				)
+				(stroke
+					(width 0)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(polyline
+				(pts
+					(xy 0 2.54) (xy 0.762 1.27)
+				)
+				(stroke
+					(width 0)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+		)
+		(symbol "+3V3_1_1"
+			(pin power_in line
+				(at 0 0 90)
+				(length 0)
+				(name "~"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "1"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+		)
+	)
+(symbol "power:GND"
+		(power)
+		(pin_numbers hide)
+		(pin_names
+			(offset 0) hide)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(property "Reference" "#PWR"
+			(at 0 -6.35 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Value" "GND"
+			(at 0 -3.81 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" ""
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"GND\" , ground"
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "ki_keywords" "global power"
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(symbol "GND_0_1"
+			(polyline
+				(pts
+					(xy 0 0) (xy 0 -1.27) (xy 1.27 -1.27) (xy 0 -2.54) (xy -1.27 -1.27) (xy 0 -1.27)
+				)
+				(stroke
+					(width 0)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+		)
+		(symbol "GND_1_1"
+			(pin power_in line
+				(at 0 0 270)
+				(length 0)
+				(name "~"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "1"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+		)
+	)
+)
+(symbol (lib_id "Cloudless:ESP32-S3-DevKitC-1_N16R8") (at 76.2 116.84 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "2c21a4b6-c51a-4990-b440-b0841534f73a")
+(property "Reference" "U1" (at 66.04 102.87 0) (effects (font (size 1.27 1.27)) (justify left)))
+(property "Value" "ESP32-S3-DevKitC-1 N16R8" (at 66.04 130.81 0) (effects (font (size 1.27 1.27)) (justify left)))
+(property "Footprint" "" (at 76.2 116.84 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 76.2 116.84 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "5V" (uuid "d57b64f7-8728-4717-bd9c-a09719a06ba0"))
+(pin "3V3" (uuid "2d070527-5f3f-4a0c-b426-2e598f6d470d"))
+(pin "GND" (uuid "e15dd35f-55dc-4ef1-a484-f1748d2ab540"))
+(pin "4" (uuid "1376fc15-a0aa-4120-9f27-112a0563b46b"))
+(pin "5" (uuid "5f3d5012-f8a8-402f-97cf-927fe49ba9ed"))
+(pin "6" (uuid "f02891c9-b0ec-431f-a4ff-5cd52e606442"))
+(pin "8" (uuid "77a35c3a-021b-431f-96f6-ebf160890d93"))
+(pin "9" (uuid "6625029a-f578-48ed-8d43-c942802afab2"))
+(pin "15" (uuid "4bfa8822-90ac-47a9-80a1-c69e323b0ef9"))
+(pin "16" (uuid "29aaf9b1-c8f1-40e4-849c-96c4e47be022"))
+(pin "17" (uuid "b5755b6f-92b0-43d3-8b86-70cc7fc5fb8e"))
+(pin "18" (uuid "0463893e-fc6a-40e5-9405-dc3a332b333c"))
+(instances (project "voicenode" (path "/5a486531-0201-43e0-bd81-d544bb08d0dc" (reference "U1") (unit 1)))))
+(symbol (lib_id "power:+5V") (at 55.88 106.68 90) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "fc13609a-f52b-4617-9960-4d41eed966b0")
+(property "Reference" "#PWR01" (at 55.88 106.68 90) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Value" "+5V" (at 55.88 106.68 90) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Footprint" "" (at 55.88 106.68 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 55.88 106.68 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "1" (uuid "30051697-96f2-4acb-935e-320b435354c1"))
+(instances (project "voicenode" (path "/5a486531-0201-43e0-bd81-d544bb08d0dc" (reference "#PWR01") (unit 1)))))
+(text "+5V" (exclude_from_sim no) (at 48.83 107.28 0) (effects (font (size 1.27 1.27) (color 0 132 132 1)) (justify left bottom)) (uuid "8ac606ad-9b6f-4b16-b3ce-e0b663141804"))
+(symbol (lib_id "power:+3V3") (at 55.88 109.22 90) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "21edafa6-388b-4bc5-85a6-eeeffa50595d")
+(property "Reference" "#PWR02" (at 55.88 109.22 90) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Value" "+3V3" (at 55.88 109.22 90) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Footprint" "" (at 55.88 109.22 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 55.88 109.22 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "1" (uuid "117bd4e6-c6d8-46a7-b009-9b6a03e6cc18"))
+(instances (project "voicenode" (path "/5a486531-0201-43e0-bd81-d544bb08d0dc" (reference "#PWR02") (unit 1)))))
+(text "+3V3" (exclude_from_sim no) (at 47.78 109.82 0) (effects (font (size 1.27 1.27) (color 0 132 132 1)) (justify left bottom)) (uuid "3ae35e33-3df8-478a-b320-887f0d8fa442"))
+(symbol (lib_id "power:GND") (at 55.88 111.76 270) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "9d24fbdc-47af-4800-a55c-08b77b458238")
+(property "Reference" "#PWR03" (at 55.88 111.76 270) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Value" "GND" (at 55.88 111.76 270) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Footprint" "" (at 55.88 111.76 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 55.88 111.76 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "1" (uuid "c4298b58-ecb2-4e7e-a820-5af37c9a6a91"))
+(instances (project "voicenode" (path "/5a486531-0201-43e0-bd81-d544bb08d0dc" (reference "#PWR03") (unit 1)))))
+(text "GND" (exclude_from_sim no) (at 49.43 112.36 0) (effects (font (size 1.27 1.27) (color 0 132 132 1)) (justify left bottom)) (uuid "3ba2b94a-bfa4-4c06-accd-3f2800446cf0"))
+(label "MIC_WS" (at 99.06 106.68 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "fedc7b33-2e39-44b1-9aa8-19b8d2114dbb"))
+(label "MIC_SCK" (at 99.06 109.22 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "2f88b732-d761-4e0f-9472-89de824e5a3e"))
+(label "MIC_SD" (at 99.06 111.76 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "d4b6d94f-f23e-41c2-ad64-3c243d66a0c8"))
+(label "I2C_SDA" (at 99.06 114.3 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "974ca429-ae93-4132-8918-d60b1f6a71e8"))
+(label "I2C_SCL" (at 99.06 116.84 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "aa59b064-e6d3-4077-9bfb-bd2a1924fb8a"))
+(label "SPK_BCLK" (at 99.06 119.38 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "ed59bd3a-9fda-495e-a191-7604ffbf5b87"))
+(label "SPK_LRC" (at 99.06 121.92 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "0d6ba23f-a09c-40fa-a300-957faed4914f"))
+(label "SPK_DIN" (at 99.06 124.46 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "bcbb4426-db22-43c5-8f1c-ba7b79bbcb92"))
+(label "SPK_EN" (at 99.06 127 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "8ed67cd1-a5f5-41ca-9449-ac51d724c015"))
+(text "ESP32-S3-DevKitC-1 N16R8. Живлення й прошивка — роз'єм «USB» (вбудований USB Serial/JTAG);\nроз'єм «COM» (CH343) не потрібен. Світлодіод WS2812 — на платі (GPIO48, у v1.1 — GPIO38).\nНе займати: GPIO35–37 (octal PSRAM), 0, 3, 45, 46 (стрепи), 19/20 (USB)." (exclude_from_sim no) (at 30.48 147.32 0) (effects (font (size 1.5 1.5)) (justify left bottom)) (uuid "06227710-3c85-4b1e-8282-e5e194b3b8c4"))
+(symbol (lib_id "Cloudless:INMP441_Module") (at 182.88 50.8 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "e37ac6e8-3a46-4ea5-925a-061146d6a8b2")
+(property "Reference" "A1" (at 172.72 44.45 0) (effects (font (size 1.27 1.27)) (justify left)))
+(property "Value" "INMP441" (at 172.72 59.69 0) (effects (font (size 1.27 1.27)) (justify left)))
+(property "Footprint" "" (at 182.88 50.8 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 182.88 50.8 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "1" (uuid "8efd0337-4559-4614-a980-36be355ca022"))
+(pin "2" (uuid "4787675c-685f-44a1-be23-d41d9340198f"))
+(pin "3" (uuid "2f8fa4ff-cd06-4312-aada-129f3ec8d3fa"))
+(pin "4" (uuid "82d424a9-1cc2-4875-aaac-44fe0c4a5733"))
+(pin "5" (uuid "49b7d618-4f93-4287-97a1-9ff2625c245a"))
+(pin "6" (uuid "f6b2f035-f152-4822-8d9c-269474c3645c"))
+(instances (project "voicenode" (path "/5a486531-0201-43e0-bd81-d544bb08d0dc" (reference "A1") (unit 1)))))
+(label "MIC_SCK" (at 165.1 48.26 180) (effects (font (size 1.27 1.27)) (justify right bottom)) (uuid "f23fc809-c5da-46a8-80b4-d141a68e2b29"))
+(label "MIC_WS" (at 165.1 50.8 180) (effects (font (size 1.27 1.27)) (justify right bottom)) (uuid "af192450-1352-4546-9f33-f63df0b7eb1c"))
+(label "MIC_SD" (at 165.1 53.34 180) (effects (font (size 1.27 1.27)) (justify right bottom)) (uuid "69c6c22f-8fb3-4d80-99cd-8eaba16497b3"))
+(symbol (lib_id "power:GND") (at 167.64 55.88 270) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "6e3c7fa9-5ba4-4b6f-b9e6-7eff61eafdc0")
+(property "Reference" "#PWR04" (at 167.64 55.88 270) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Value" "GND" (at 167.64 55.88 270) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Footprint" "" (at 167.64 55.88 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 167.64 55.88 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "1" (uuid "afc20671-70cf-47ab-ab8c-b00840ab657b"))
+(instances (project "voicenode" (path "/5a486531-0201-43e0-bd81-d544bb08d0dc" (reference "#PWR04") (unit 1)))))
+(text "GND" (exclude_from_sim no) (at 161.19 56.48 0) (effects (font (size 1.27 1.27) (color 0 132 132 1)) (justify left bottom)) (uuid "e912e714-b974-44ff-ac57-bfe8bfe79136"))
+(symbol (lib_id "power:+3V3") (at 198.12 48.26 270) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "f6117d47-f5ee-4d8f-a89f-b1e659a22955")
+(property "Reference" "#PWR05" (at 198.12 48.26 270) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Value" "+3V3" (at 198.12 48.26 270) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Footprint" "" (at 198.12 48.26 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 198.12 48.26 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "1" (uuid "5381f807-9ebf-438a-bede-13b813856565"))
+(instances (project "voicenode" (path "/5a486531-0201-43e0-bd81-d544bb08d0dc" (reference "#PWR05") (unit 1)))))
+(text "+3V3" (exclude_from_sim no) (at 202.02 48.86 0) (effects (font (size 1.27 1.27) (color 0 132 132 1)) (justify left bottom)) (uuid "a3c7e13d-9ee2-47e2-abb8-c842d3ebf5b5"))
+(symbol (lib_id "power:GND") (at 198.12 50.8 90) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "1028ba76-50c4-42ad-828b-aac2d52383f5")
+(property "Reference" "#PWR06" (at 198.12 50.8 90) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Value" "GND" (at 198.12 50.8 90) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Footprint" "" (at 198.12 50.8 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 198.12 50.8 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "1" (uuid "4f8d1501-c5e5-460e-a734-f2da25d83606"))
+(instances (project "voicenode" (path "/5a486531-0201-43e0-bd81-d544bb08d0dc" (reference "#PWR06") (unit 1)))))
+(text "GND" (exclude_from_sim no) (at 201.42 51.4 0) (effects (font (size 1.27 1.27) (color 0 132 132 1)) (justify left bottom)) (uuid "ab1fed62-cb94-4518-a92e-4a1be620c7e2"))
+(text "Мікрофон, I2S0. L/R на GND — лівий канал" (exclude_from_sim no) (at 157.48 35.56 0) (effects (font (size 1.5 1.5)) (justify left bottom)) (uuid "a27a41a9-a5fb-4cb5-b8fa-4fb3e1c69d94"))
+(symbol (lib_id "Cloudless:MAX98357A_Module") (at 182.88 111.76 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "fbb83372-ad2f-4833-b206-7a052ae0238d")
+(property "Reference" "A2" (at 172.72 102.87 0) (effects (font (size 1.27 1.27)) (justify left)))
+(property "Value" "MAX98357A" (at 172.72 120.65 0) (effects (font (size 1.27 1.27)) (justify left)))
+(property "Footprint" "" (at 182.88 111.76 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 182.88 111.76 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "1" (uuid "3681603d-c318-4915-85bf-059e057a4bd1"))
+(pin "2" (uuid "37497f0a-5a4f-4646-8f72-ee267f4af87a"))
+(pin "3" (uuid "698ed15f-1306-4c8b-a2a8-2da3d5ce92ac"))
+(pin "4" (uuid "c119acc3-df5e-45f8-979e-34fdd39fcf73"))
+(pin "5" (uuid "3106812a-773f-4766-a3d5-c813037f4359"))
+(pin "6" (uuid "8cc3f23e-28d4-4113-9ff1-94ce9eccd2a9"))
+(pin "7" (uuid "3acf40c3-0a6c-4235-8e86-4f041d9efd15"))
+(pin "8" (uuid "7eeec9bd-b821-4d07-9193-f27a6d1d10bc"))
+(pin "9" (uuid "b102c37e-070e-4d1b-b500-628d94d7c45c"))
+(instances (project "voicenode" (path "/5a486531-0201-43e0-bd81-d544bb08d0dc" (reference "A2") (unit 1)))))
+(label "SPK_BCLK" (at 165.1 106.68 180) (effects (font (size 1.27 1.27)) (justify right bottom)) (uuid "0f60d266-852a-4b42-9745-b8858604c074"))
+(label "SPK_LRC" (at 165.1 109.22 180) (effects (font (size 1.27 1.27)) (justify right bottom)) (uuid "4c020c73-3906-4139-9f81-02feb2266cd0"))
+(label "SPK_DIN" (at 165.1 111.76 180) (effects (font (size 1.27 1.27)) (justify right bottom)) (uuid "bd420de7-e7d9-4b6e-887e-070ec4d941cf"))
+(label "SPK_EN" (at 165.1 114.3 180) (effects (font (size 1.27 1.27)) (justify right bottom)) (uuid "f5c9d6d8-730a-4fbe-a1d5-3ee2421433bf"))
+(no_connect (at 170.18 116.84) (uuid "b8cb323b-fb6e-4bad-bbec-1fe2b97f6646"))
+(symbol (lib_id "power:+5V") (at 198.12 106.68 270) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "bfd49421-4cfa-4185-b88d-4157a1397e46")
+(property "Reference" "#PWR07" (at 198.12 106.68 270) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Value" "+5V" (at 198.12 106.68 270) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Footprint" "" (at 198.12 106.68 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 198.12 106.68 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "1" (uuid "131b979f-cb93-4958-846f-504ceb968649"))
+(instances (project "voicenode" (path "/5a486531-0201-43e0-bd81-d544bb08d0dc" (reference "#PWR07") (unit 1)))))
+(text "+5V" (exclude_from_sim no) (at 202.02 107.28 0) (effects (font (size 1.27 1.27) (color 0 132 132 1)) (justify left bottom)) (uuid "afd58e3c-42ec-4d19-bc29-b0f594a83042"))
+(symbol (lib_id "power:GND") (at 198.12 109.22 90) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "db93b273-1614-46e3-8d8e-b2951ab66562")
+(property "Reference" "#PWR08" (at 198.12 109.22 90) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Value" "GND" (at 198.12 109.22 90) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Footprint" "" (at 198.12 109.22 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 198.12 109.22 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "1" (uuid "39fc4d32-b0ee-40f6-9469-ef10423d2695"))
+(instances (project "voicenode" (path "/5a486531-0201-43e0-bd81-d544bb08d0dc" (reference "#PWR08") (unit 1)))))
+(text "GND" (exclude_from_sim no) (at 201.42 109.82 0) (effects (font (size 1.27 1.27) (color 0 132 132 1)) (justify left bottom)) (uuid "2657804c-5b16-4c4f-9480-0f3acc4af0c3"))
+(symbol (lib_id "Device:Speaker") (at 215.9 114.3 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "90e3fe20-4436-4888-adce-f153a18d72bc")
+(property "Reference" "LS1" (at 219.9 109.03 0) (effects (font (size 1.27 1.27)) (justify left)))
+(property "Value" "8 Ом 0,5–3 Вт" (at 219.9 111.57 0) (effects (font (size 1.27 1.27)) (justify left)))
+(property "Footprint" "" (at 215.9 114.3 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 215.9 114.3 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "1" (uuid "aa2310eb-0650-48b6-ad4f-627d92f88a67"))
+(pin "2" (uuid "91ca133f-6172-4c39-91d3-8f016c254adc"))
+(instances (project "voicenode" (path "/5a486531-0201-43e0-bd81-d544bb08d0dc" (reference "LS1") (unit 1)))))
+(text "Динамік, I2S1. VIN — саме 5 В (від 3,3 В звук тихий і хрипить).\nSD (GPIO18) вмикає підсилювач лише на час звуку. GAIN не підключати — 9 дБ" (exclude_from_sim no) (at 157.48 88.9 0) (effects (font (size 1.5 1.5)) (justify left bottom)) (uuid "09fff169-4172-4b30-b849-9b92858f71f8"))
+(symbol (lib_id "Cloudless:SSD1306_I2C_Module") (at 182.88 152.4 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "32e6a6e9-fcee-4ab3-bbbf-30c38bfc610b")
+(property "Reference" "A3" (at 172.72 148.59 0) (effects (font (size 1.27 1.27)) (justify left)))
+(property "Value" "SSD1306 128×64" (at 172.72 158.75 0) (effects (font (size 1.27 1.27)) (justify left)))
+(property "Footprint" "" (at 182.88 152.4 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 182.88 152.4 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "3" (uuid "47bdb6d3-946d-4dc5-8b75-b4e3b370dc08"))
+(pin "4" (uuid "cf11263c-0d97-435a-8ae1-f8ed10a58342"))
+(pin "1" (uuid "4e373d08-b821-4635-8bac-bb2115440e78"))
+(pin "2" (uuid "e814f054-0076-4e13-b212-00a71135e87c"))
+(instances (project "voicenode" (path "/5a486531-0201-43e0-bd81-d544bb08d0dc" (reference "A3") (unit 1)))))
+(label "I2C_SCL" (at 165.1 152.4 180) (effects (font (size 1.27 1.27)) (justify right bottom)) (uuid "5a6bac30-2687-437c-9d0a-32d7bde59f78"))
+(label "I2C_SDA" (at 165.1 154.94 180) (effects (font (size 1.27 1.27)) (justify right bottom)) (uuid "f40d3038-76e0-4ff9-86b3-99d4882c0324"))
+(symbol (lib_id "power:+3V3") (at 198.12 152.4 270) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "f9f5e95c-7776-4de9-b504-8c5bb228ce85")
+(property "Reference" "#PWR09" (at 198.12 152.4 270) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Value" "+3V3" (at 198.12 152.4 270) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Footprint" "" (at 198.12 152.4 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 198.12 152.4 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "1" (uuid "68ba49aa-bba8-4bcd-8e31-13ad6484e68a"))
+(instances (project "voicenode" (path "/5a486531-0201-43e0-bd81-d544bb08d0dc" (reference "#PWR09") (unit 1)))))
+(text "+3V3" (exclude_from_sim no) (at 202.02 153 0) (effects (font (size 1.27 1.27) (color 0 132 132 1)) (justify left bottom)) (uuid "839f85ef-a84b-4118-b63d-f3f4dea04c79"))
+(symbol (lib_id "power:GND") (at 198.12 154.94 90) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "0b1629c9-ab0f-4ecd-9a25-2498d1ac845e")
+(property "Reference" "#PWR10" (at 198.12 154.94 90) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Value" "GND" (at 198.12 154.94 90) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Footprint" "" (at 198.12 154.94 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(property "Datasheet" "" (at 198.12 154.94 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "1" (uuid "50efcd10-dff8-48da-8608-67fae5b67110"))
+(instances (project "voicenode" (path "/5a486531-0201-43e0-bd81-d544bb08d0dc" (reference "#PWR10") (unit 1)))))
+(text "GND" (exclude_from_sim no) (at 201.42 155.54 0) (effects (font (size 1.27 1.27) (color 0 132 132 1)) (justify left bottom)) (uuid "c4e9ddc6-c048-4142-95c7-91fc117ece6e"))
+(text "Дисплей-годинник (необов'язковий): без нього вузол працює.\nПідтяжки SDA/SCL — на модулі" (exclude_from_sim no) (at 157.48 137.16 0) (effects (font (size 1.5 1.5)) (justify left bottom)) (uuid "6782d664-1590-404c-ac63-092ec88103f5"))
+(text "Голосовий вузол «Клавдія» — монтажна схема: модулі з'єднуються дротами.\nПрошивка — voicenode/ (ESP-IDF 5.5), підключення — voicenode/README.md" (exclude_from_sim no) (at 30.48 22.86 0) (effects (font (size 2 2)) (justify left bottom)) (uuid "f2957422-0eaf-4e96-9a4a-7aff6785c473"))
+(wire (pts (xy 58.42 106.68) (xy 55.88 106.68)) (stroke (width 0) (type default)) (uuid "59a24345-c2cd-4e96-86b4-dfc78a514bf8"))
+(wire (pts (xy 58.42 109.22) (xy 55.88 109.22)) (stroke (width 0) (type default)) (uuid "b18d2a94-78b7-4025-82b3-1f8c92167f97"))
+(wire (pts (xy 58.42 111.76) (xy 55.88 111.76)) (stroke (width 0) (type default)) (uuid "cc259ead-061f-4840-88ea-768596deaf1c"))
+(wire (pts (xy 93.98 106.68) (xy 99.06 106.68)) (stroke (width 0) (type default)) (uuid "cf67189f-5f5d-40bf-96f2-4b9a5f22e978"))
+(wire (pts (xy 93.98 109.22) (xy 99.06 109.22)) (stroke (width 0) (type default)) (uuid "331364aa-0a75-4e92-a5e0-8782456a930d"))
+(wire (pts (xy 93.98 111.76) (xy 99.06 111.76)) (stroke (width 0) (type default)) (uuid "d3e1676f-c1f7-457d-bdfe-506ce830c3f9"))
+(wire (pts (xy 93.98 114.3) (xy 99.06 114.3)) (stroke (width 0) (type default)) (uuid "cfaecd47-3579-4573-b6d9-421b9b073359"))
+(wire (pts (xy 93.98 116.84) (xy 99.06 116.84)) (stroke (width 0) (type default)) (uuid "b5cb659c-828b-45b1-a371-0896dede99a3"))
+(wire (pts (xy 93.98 119.38) (xy 99.06 119.38)) (stroke (width 0) (type default)) (uuid "d7fe21c5-3716-4142-a395-de54997784fc"))
+(wire (pts (xy 93.98 121.92) (xy 99.06 121.92)) (stroke (width 0) (type default)) (uuid "a17cda02-576d-4dc3-a20b-d8af2100f0e4"))
+(wire (pts (xy 93.98 124.46) (xy 99.06 124.46)) (stroke (width 0) (type default)) (uuid "4a0f4347-2063-4db9-95c9-6938597e354a"))
+(wire (pts (xy 93.98 127) (xy 99.06 127)) (stroke (width 0) (type default)) (uuid "f9d518db-5df6-4900-81b7-3a8d0866540a"))
+(wire (pts (xy 170.18 48.26) (xy 165.1 48.26)) (stroke (width 0) (type default)) (uuid "99b3f459-7639-489d-8eff-aa7ef1954a03"))
+(wire (pts (xy 170.18 50.8) (xy 165.1 50.8)) (stroke (width 0) (type default)) (uuid "1c38bdd1-df8e-4415-bcf9-9dbb60086dce"))
+(wire (pts (xy 170.18 53.34) (xy 165.1 53.34)) (stroke (width 0) (type default)) (uuid "409d120b-134c-4133-9e88-5e3dc9e45882"))
+(wire (pts (xy 170.18 55.88) (xy 167.64 55.88)) (stroke (width 0) (type default)) (uuid "3cff61a6-5c1f-49ee-8c69-78b0abd67e5d"))
+(wire (pts (xy 195.58 48.26) (xy 198.12 48.26)) (stroke (width 0) (type default)) (uuid "bd604459-0ed3-4613-b3bd-4058dc096a9e"))
+(wire (pts (xy 195.58 50.8) (xy 198.12 50.8)) (stroke (width 0) (type default)) (uuid "2bb32709-e745-48ee-8969-0da8caa4da0b"))
+(wire (pts (xy 170.18 106.68) (xy 165.1 106.68)) (stroke (width 0) (type default)) (uuid "75cb4493-b5a0-453b-8254-2adaa7a6d4a3"))
+(wire (pts (xy 170.18 109.22) (xy 165.1 109.22)) (stroke (width 0) (type default)) (uuid "519bb434-4d2e-40f5-b13e-dca262d3d587"))
+(wire (pts (xy 170.18 111.76) (xy 165.1 111.76)) (stroke (width 0) (type default)) (uuid "159f66db-0712-4ae8-9bbd-37dd9ece1aa0"))
+(wire (pts (xy 170.18 114.3) (xy 165.1 114.3)) (stroke (width 0) (type default)) (uuid "e8040d8a-91e5-44c1-8ae3-d1720ab14a96"))
+(wire (pts (xy 195.58 106.68) (xy 198.12 106.68)) (stroke (width 0) (type default)) (uuid "54582571-a9d6-42d0-8302-bd1c3611ce22"))
+(wire (pts (xy 195.58 109.22) (xy 198.12 109.22)) (stroke (width 0) (type default)) (uuid "153829be-09ea-4023-8de6-36775da0a792"))
+(wire (pts (xy 195.58 111.76) (xy 205.74 111.76)) (stroke (width 0) (type default)) (uuid "9c79a217-fca7-4505-83cd-9bb02d99c493"))
+(wire (pts (xy 205.74 111.76) (xy 205.74 114.3)) (stroke (width 0) (type default)) (uuid "3a39373d-15c3-4328-a901-7376ac36ee8a"))
+(wire (pts (xy 205.74 114.3) (xy 210.82 114.3)) (stroke (width 0) (type default)) (uuid "93391668-b8aa-41f0-a2c4-99c9666fe131"))
+(wire (pts (xy 195.58 114.3) (xy 203.2 114.3)) (stroke (width 0) (type default)) (uuid "40c2eb9e-20dd-4189-94a4-5ca37dcde769"))
+(wire (pts (xy 203.2 114.3) (xy 203.2 116.84)) (stroke (width 0) (type default)) (uuid "12faf8f3-8101-4a09-ad3e-7ea3270b3785"))
+(wire (pts (xy 203.2 116.84) (xy 210.82 116.84)) (stroke (width 0) (type default)) (uuid "31afcd57-9fea-45e1-8381-bf519d954979"))
+(wire (pts (xy 170.18 152.4) (xy 165.1 152.4)) (stroke (width 0) (type default)) (uuid "2b37253d-16ef-40bd-8493-5727f3334cfa"))
+(wire (pts (xy 170.18 154.94) (xy 165.1 154.94)) (stroke (width 0) (type default)) (uuid "7aa2cfe9-9daa-4cd5-9f44-3e3b2d0d2d74"))
+(wire (pts (xy 195.58 152.4) (xy 198.12 152.4)) (stroke (width 0) (type default)) (uuid "6400a162-7354-4ba6-99c8-ab7a9786bb4c"))
+(wire (pts (xy 195.58 154.94) (xy 198.12 154.94)) (stroke (width 0) (type default)) (uuid "8c1cc334-a3c3-4e8d-b7cd-36c155cdcb53"))
+(sheet_instances (path "/" (page "1"))))

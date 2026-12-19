@@ -1,50 +1,55 @@
-# apps-script/domovyk/ — хмарна частина для нових користувачів (O5)
+# apps-script/domovyk/ — the optional Google cloud
 
-Рішення — `docs/ONBOARDING-DESIGN.md`, розділ «Хмарна частина». Робочі `cloudless/` і
-`cloudless-private/` поки живуть окремо (на них хмара будинку).
+> Українською: [README.uk.md](README.uk.md)
 
-## Схема: оболонка + підписаний пакет
+Remote pages, Telegram alerts, history in a spreadsheet, the energy manager and the "controller offline"
+watchdog — all running in **your own** Google account, in a copy of the template spreadsheet. Nothing goes
+through our servers.
 
-Apps Script API зсередини скрипта недоступний (прихований Cloud-проєкт скрипта, 25.11), тож код
-не переписує сам себе — **оболонка завантажує й виконує підписаний пакет**:
+## Design: a shell + a signed bundle
 
-| Тека | Що | Куди |
+The Apps Script API is not available from inside a script, so the code does not rewrite itself — **the shell
+downloads and runs a signed bundle**:
+
+| Folder | What | Where it goes |
 |---|---|---|
-| `shell/` | оболонка: `doGet`/`doPost`, `api()` для сторінок, обгортки тригерів, завантажувач, перевірка підпису (`ecdsa.js`), меню й майстер (`setup.js`, `wizard.html`) | `clasp push` у таблицю (`shell/.clasp.json`) |
-| `cloud/` | уся логіка й сторінки (зведено з `cloudless/`, `cloudless-private/`) | `tools/publish/build_cloud_bundle.py` → `domovyk-cloud.js` + `manifest.json` + `manifest.sig.b64` |
+| `shell/` | the shell: `doGet`/`doPost`, `api()` for the pages, trigger wrappers, the loader, signature check (`ecdsa.js`), the menu and the setup wizard (`setup.js`, `wizard.html`) | bound to the template spreadsheet (`clasp push`) |
+| `cloud/` | all the logic and pages | `tools/publish/build_cloud_bundle.py` → `domovyk-cloud.js` + `manifest.json` + `manifest.sig.b64`, attached to the GitHub release |
 
-- **Встановлення / «Оновити»:** маніфест + підпис (ECDSA P-256, офлайн-ключ O7) → пакет → SHA-256 →
-  файл на Диску («Domovyk — хмарна частина»), хеш — у властивостях. Старшу версію не ставить.
-- **Кожен запуск:** пакет з кешу (~0,1 с) або з Диска (~2,3 с), хеш звіряється завжди, далі
-  `new Function(пакет)`. Кеш оновлюється заздалегідь кодом з пам'яті.
-- **Підміна** (Диск чи кеш): змінений код не виконується; та сама версія відновлюється з джерела,
-  тривога в Telegram. Щоденна перевірка тригером і кнопка в майстрі.
-- **«Відкотити»:** перемикає на попередній пакет (лежить на Диску).
-- **Збирач:** `createTemplateFromFile` → `bundleTemplate_` (сторінки з `__HTML`), `include('common')`
-  вбудовується, `google.script.run` → `__gsr` (проксі на `api(name, args)` оболонки).
-- **Розгортання — два, вручну** (крок 3 майстра): «Усі» — контролер і чат за `?k=`; «Лише я» — сторінки.
-  Сторінки віддаються лише власнику (`Session.getActiveUser()`), без входу — лише `assistantChat`/
-  `assistantConfirm`. Зміни **оболонки** потребують нової версії обох розгортань; пакета — ні.
-- **Ключ контролера** `?ck=` (у властивостях SHA-256); прошивка 1.1.79, поле в `settings.html`.
+- **Install / "Update":** manifest + signature (ECDSA P-256, the project's offline key) → bundle → SHA-256 → a
+  file on your Drive ("Domovyk — cloud part"), the hash in the script properties. An older version is never
+  installed over a newer one.
+- **Every run:** the bundle comes from the cache (~0.1 s) or from Drive (~2.3 s), the hash is always checked,
+  then `new Function(bundle)`. The cache is refreshed in advance from the code already in memory.
+- **Tampering** (on Drive or in the cache): changed code is not run; the same version is restored from the
+  source, with an alert in Telegram. A daily check by trigger and a button in the wizard.
+- **"Roll back":** switches to the previous bundle (kept on Drive).
+- **The bundler:** `createTemplateFromFile` → `bundleTemplate_` (pages from `__HTML`), `include('common')` is
+  inlined, `google.script.run` → `__gsr` (a proxy to the shell's `api(name, args)`).
+- **Two deployments, made by hand** (step 3 of the wizard): "Anyone" — for the controller and the chat with
+  `?k=`; "Only me" — for the pages. Pages are served only to the owner (`Session.getActiveUser()`); without a
+  login only `assistantChat`/`assistantConfirm` work. Changes to the **shell** need a new version of both
+  deployments; changes to the bundle do not.
+- **Controller key** `?ck=` (stored as SHA-256 in the properties); firmware 1.1.79+ (any 2.x), the field is in
+  `settings.html`.
 
-Джерело пакета зараз — секретний gist (`BUNDLE_SOURCE` у `shell/shell.js`); у день відкриття —
-реліз на GitHub.
+The bundle source is the latest GitHub release of `kzakharenkov/domovyk-home` (`BUNDLE_SOURCE` in
+`shell/shell.js`).
+
+## For users
+
+Open the template spreadsheet from the site ("Your cloud on Google"), make a copy, run
+"🏠 Domovyk → Set up" and follow the wizard: it installs the bundle, asks for the Telegram bot, and shows the
+address to paste into the controller's settings.
+
+## For developers
 
 ```bash
-python tools/publish/build_cloud_bundle.py <тека> %USERPROFILE%\domovyk-keys\release-signing.pem
-gh gist edit <id> -f domovyk-cloud.js <тека>/domovyk-cloud.js   # і manifest.json, manifest.sig.b64
-cd apps-script/domovyk/shell && npx -y @google/clasp push --force
+python tools/publish/build_cloud_bundle.py <output folder> <release-signing.pem>
+cd apps-script/domovyk/shell && npx -y @google/clasp push --force   # your own test spreadsheet
 ```
 
-**HtmlService:** без `//` у шаблонних рядках JS — див. `docs/WORK-RULES.md` §6.
+To test your own changes, point `BUNDLE_SOURCE` at your fork and sign the bundle with your own key (add your
+public key to `RELEASE_PUBKEYS` in `shell/ecdsa.js`).
 
-## Стан (пробна таблиця «Domovyk — тест»)
-
-- [x] Встановлення з підписом, Telegram, 2 розгортання, сторінки з пакета, ключ, заміри
-- [x] «Оновити» 1.0.0 → 1.0.1, виявлення й відновлення підміни на Диску
-- [ ] «Відкотити»
-- [ ] Конструктор додатків — окремим проєктом (зараз прибрано з пакета: код користувача не має
-      бачити секретів оболонки)
-- [ ] Контролер на новій хмарі (1.1.79 з ключем)
-- [ ] Перенесення хмари будинку з `cloudless` / `cloudless-private`
-- [ ] Шаблон студії, реліз на GitHub замість gist, тест у чистому акаунті
+**HtmlService:** do not use `//` inside JS template literals in the pages — HtmlService breaks them.

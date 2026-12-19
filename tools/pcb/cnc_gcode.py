@@ -1,7 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 # G-код (GRBL, для Candle) з вивантаження cnc_export.py.
-# python cnc_gcode.py <board.json> <out_dir> [double|single]
+# python cnc_gcode.py <board.json> <out_dir> [double|single|single_b]
 # Кожен інструмент — окремий файл (GRBL не знає M6). Z0 — поверхня міді.
 #  double (типово, плата контролера): нуль XY — лівий нижній кут плати; нижній шар і обрізка — дзеркально
 #    відносно вертикальної осі X = W/2: плату перевертають «зліва направо» на штифтах у двох базових отворах.
@@ -58,11 +58,27 @@ if PROFILE == 'single':
     TABS = False           # плата тримається на двосторонньому скотчі
     BLANK = (45.0, 25.0)
 
+# single_b — одношарова з міддю на B.Cu (профіль трасування single; перехідник adapter-s3 — фізично мідь зверху,
+# у KiCad намальований дзеркально): фрезерують бік B.Cu, тож ізоляція, лунки отворів і обрізка — дзеркально; режими різу — як single; заготовка — плата + поля
+# BLANK_MARGIN під затискачі (WORK-RULES.md §5: без скотчу, обрізка з перемичками)
+SIDE_B = PROFILE == 'single_b'
+BLANK_MARGIN = 0.0
+if SIDE_B:
+    ISO_W, ISO_Z, ISO_PASSES, ISO_STEP = 0.22, -0.08, 3, 0.15
+    ISO_FEED, ISO_PLUNGE = 100, 30
+    SPOT_Z = -0.3
+    DEPTHS = [-0.05, -0.08, -0.10, -0.12]
+    MILL_D, MILL_Z, MILL_STEP, MILL_FEED, MILL_PLUNGE = 1.5, -1.7, 0.3, 80, 30
+    TABS = True
+    BLANK_MARGIN = 8.0
+
 d = json.load(open(SRC))
 ex = [p[0] for p in d['edge']]
 ey = [p[1] for p in d['edge']]
 XMIN, XMAX, YMIN, YMAX = min(ex), max(ex), min(ey), max(ey)
 W, H = XMAX - XMIN, YMAX - YMIN
+if BLANK_MARGIN:
+    BLANK = (round(W + 2 * BLANK_MARGIN), round(H + 2 * BLANK_MARGIN))
 OX, OY = ((BLANK[0] - W) / 2, (BLANK[1] - H) / 2) if BLANK else (0.0, 0.0)
 
 
@@ -151,7 +167,7 @@ def isolation(layer, bottom, fname, title, extra=None):
 # ---------------------------------------------------------------- одношарова: підписи й накернення
 def engrave_and_spots(g):
     # штрихи підписів (User.1) — зшиваємо відрізки, що сходяться кінцями, у ламані
-    segs = [[tuple(to_m(x, y, False)) for x, y in s] for s in d.get('engrave', [])]
+    segs = [[tuple(to_m(x, y, SIDE_B)) for x, y in s] for s in d.get('engrave', [])]
     lines = []
     for a, b in segs:
         for ln in lines:
@@ -165,7 +181,7 @@ def engrave_and_spots(g):
         g.path(ln, ISO_Z, ISO_FEED, ISO_PLUNGE)
     # центри отворів — лунка під ручне свердло
     g.lines.append('(nakernennia otvoriv z %s)' % f(SPOT_Z))
-    for (x, y) in nearest_order([to_m(h['x'], h['y'], False) for h in d['holes']], key=lambda p: p):
+    for (x, y) in nearest_order([to_m(h['x'], h['y'], SIDE_B) for h in d['holes']], key=lambda p: p):
         g.lines += ['G0 X%s Y%s' % (f(x), f(y)), 'G1 Z%s F%d' % (f(SPOT_Z), ISO_PLUNGE),
                     'G0 Z%s' % f(Z_SAFE)]
 
@@ -213,6 +229,17 @@ def drills():
         g.save()
         res[bit] = len(pts)
     return res
+
+
+def drills_single_b():
+    # одношарова з міддю на B.Cu: усі отвори одним свердлом ⌀1,0 (і перемички — МГТФ проходить), з того ж нуля
+    # заготовки, до обрізки; потрібна жертовна підкладка під заготовкою (DRILL_Z — наскрізь 1,6 мм + запас)
+    pts = [to_m(h['x'], h['y'], True) for h in d['holes'] if h['d'] < 3]
+    g = G('2_drill_1.0mm.nc', 'Sverdlo 1.0 mm: usi otvory, z %s (pidkladka pid zahotovkoiu)' % f(DRILL_Z))
+    for (x, y) in nearest_order(pts, key=lambda p: p):
+        g.drill(x, y)
+    g.save()
+    return len(pts)
 
 
 # ---------------------------------------------------------------- отвори ⌀3,2 і обрізка (з боку B)
@@ -270,13 +297,16 @@ def mill_cut(name='4_cut_mill_%.1fmm.nc', bottom=True):
 
 os.makedirs(OUT, exist_ok=True)
 print('Плата %.2f × %.2f мм' % (W, H))
-if PROFILE == 'single':
+if PROFILE in ('single', 'single_b'):
     print('Заготовка %g × %g, плата зміщена на X %.2f, Y %.2f' % (BLANK + (OX, OY)))
     depth_test()
-    print('Ізоляція: %d шляхів, %.0f мм' % isolation('F', False, '1_isolation_vbit.nc',
-                                                     'Izoliatsiia, pidpysy, nakernennia - V-freza 30x0.1',
+    print('Ізоляція: %d шляхів, %.0f мм' % isolation('B' if SIDE_B else 'F', SIDE_B, '1_isolation_vbit.nc',
+                                                     'Izoliatsiia, pidpysy, nakernennia - V-freza 30x0.1'
+                                                     + (' (nyzhnii bik B.Cu, dzerkalno)' if SIDE_B else ''),
                                                      engrave_and_spots))
-    mill_cut('2_cut_%.1fmm.nc', bottom=False)
+    if SIDE_B:
+        print('Свердління ⌀1,0: %d отворів' % drills_single_b())
+    mill_cut(('3_cut_%.1fmm.nc' if SIDE_B else '2_cut_%.1fmm.nc'), bottom=SIDE_B)
     print('Обрізка готова')
 else:
     print('F ізоляція: %d шляхів, %.0f мм' % isolation('F', False, '1_top_isolation.nc',

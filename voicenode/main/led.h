@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #pragma once
 
 #include <stdbool.h>
@@ -24,3 +24,4 @@ void ledSet(LedState st);
 // останні 2 с плавно гасне. Діє до кінця часу або до наступного слова активації (LED_LISTEN)
 bool ledNight(uint8_t r, uint8_t g, uint8_t b, int percent, int seconds);
 bool ledNightOn(void);
+void ledNightOff(void);   // погасити нічник зараз (сторінка)

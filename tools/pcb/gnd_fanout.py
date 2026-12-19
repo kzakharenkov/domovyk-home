@@ -1,5 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 # Перехідний GND біля кожної SMD-площадки GND (профіль cnc) — до трасування.
 #   python.exe gnd_fanout.py <in.kicad_pcb> <out.kicad_pcb>
 # На фрезерованій двошаровій платі SMD-площадки GND легко опиняються в острівці заливки, закритому

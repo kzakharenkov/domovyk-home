@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #include "display.h"
 
 #include <stdio.h>
@@ -337,6 +337,18 @@ bool displayIsNight(void) {
     return gIsNight;
 }
 
+static volatile int gNowLevel = -1;     // тимчасова яскравість; -1 — з налаштувань
+static volatile bool gNowNight;         // для якого періоду її задано
+
+void displayBrightNow(int level) {
+    gNowNight = gIsNight;
+    gNowLevel = level < 0 ? 0 : level > 100 ? 100 : level;
+}
+
+int displayBrightCurrent(void) {
+    return gLevel < 0 ? 0 : gLevel;
+}
+
 static bool timeValid(void) {
     return time(NULL) > 1700000000;   // після 2023 — значить, час уже є
 }
@@ -375,6 +387,8 @@ static void displayTask(void *arg) {
         VoiceConfig *c = configLock();
         int level = gIsNight ? c->brightNight : c->brightDay;
         configUnlock(false);
+        if (gNowLevel >= 0 && gNowNight != gIsNight) gNowLevel = -1;   // день чи ніч змінились
+        if (gNowLevel >= 0) level = gNowLevel;
         setLevel(level);
 
         memset(gFb, 0, sizeof(gFb));

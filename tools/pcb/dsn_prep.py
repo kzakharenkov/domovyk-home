@@ -1,5 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 # Підготовка Specctra DSN для Freerouting.
 #   python dsn_prep.py <in.dsn> <out.dsn> [gnd]
 #  - GND не трасується (з'єднують заливки); з 'gnd' — лишається на другий прохід;

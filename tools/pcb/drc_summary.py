@@ -1,5 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 # Короткий підсумок JSON-звіту DRC: лічильники, усі помилки й нерозведені з'єднання.
 #   python drc_summary.py drc.json
 import collections

@@ -1,485 +1,384 @@
-# voicenode — голосовий вузол
+# voicenode — Klavdia, the voice node
 
-ESP32-S3-N16R8 + цифровий мікрофон INMP441. Власне слово активації **«Клавдія»** (microWakeWord,
-натреноване на голосі господаря; запасне — «Hi ESP» з WakeNet9) → фраза в **Groq Whisper** → текст →
-**ШІ** (Groq `gpt-oss-120b`) обирає дії серед застосунків контролера → пристрій перевіряє й виконує їх на
-контролері (`http://domovyk.local`) і **озвучує** коротку відповідь («Увімкнула полив газону.») голосом
-Gemini (Aoede) через MAX98357A. Wi-Fi, ключі API й голосове керування задаються на веб-сторінці
-пристрою (вхід за PIN).
+> Українською, з журналом вимірювань і дотренувань: [README.uk.md](README.uk.md)
 
-## Що з'ясовано на залізі (2026-11-12)
+ESP32-S3-N16R8 + an INMP441 digital microphone. Its own wake word **"Klavdia"** (microWakeWord, trained on the
+owner's voice; the fallback is "Hi ESP" from WakeNet9) → the phrase goes to **Groq Whisper** → text → an **AI**
+(Groq `gpt-oss-120b`) picks actions among the controller's apps → the node checks and executes them on the
+controller (`http://domovyk.local`) and **speaks** a short answer ("Turned the lawn watering on.") in a Gemini
+voice (Aoede) through a MAX98357A. Wi-Fi, API keys and voice control are set on the node's own web page
+(PIN login).
 
-- Мікрофон, I2S, рівні — у нормі (еталонний TTS і живий голос дають однакові результати).
-- **WakeNet «Hi ESP»**: синтезований англійський голос — 6 з 6; живий голос з українською вимовою — лише
-  ~25–30 % (7–8 з 28 на еталонному записі). Допомагають `wakeMode 95` і `wakeThr 0.5`; нижчий поріг — ні.
-- **MultiNet7** (англ.) правильно впізнає англійські команди, але будує граф команд з написання (BPE):
-  українські фрази в трансліті не впізнавав зовсім, фонеми через `esp_mn_commands_phoneme_add` теж не допомогли.
-  Його ймовірності — 0,05–0,25 навіть на чистому звуці, тож поріг 0,3 блокував усе.
-- **MultiNet5q8** (фонемний) з фонемами з української — модель чує групу команд («температура …»), але
-  кінцівки розрізняє погано: ~1 з 8 після WAKE. Тому MultiNet прибрано зовсім (модель і код): фразу
-  розпізнає Groq Whisper, команду — ШІ.
+This is an ESP-IDF project (not Arduino). It is the most experimental part of Domovyk: the wake word model in
+`models/klavdia.tflite` is trained on one family's voices — for your house, record your own samples and
+retrain it (see "Wake word" below).
 
-## Підключення INMP441
+## What we learned on the hardware
+
+- The microphone, I2S and levels are fine (a reference TTS recording and a live voice give the same results).
+- **WakeNet "Hi ESP"**: a synthetic English voice — 6 of 6; a live voice with a Ukrainian accent — only
+  ~25–30 %. That is why there is a custom wake word.
+- **MultiNet** (on-device command recognition) did not understand Ukrainian phrases either in transliteration
+  or in phonemes, so it was removed: Groq Whisper recognises the phrase and the AI understands the command.
+
+## Wiring
+
+The wiring diagram (KiCad, PDF) is in [`hardware/voicenode/`](../hardware/voicenode/); the site has a "Flash Klavdia" button
+(ESP Web Tools) and the voicenode.bin file for updates through the controller.
+
+**INMP441 (microphone)**
 
 | INMP441 | ESP32-S3 |
 |---|---|
 | SCK | GPIO 5 |
 | WS | GPIO 4 |
 | SD | GPIO 6 |
-| L/R | GND (лівий канал) |
+| L/R | GND (left channel) |
 | VDD | 3V3 |
 | GND | GND |
 
-## Підключення MAX98357A (динамік)
+**MAX98357A (speaker)**
 
 | MAX98357A | ESP32-S3 |
 |---|---|
 | BCLK | GPIO 15 |
 | LRC | GPIO 16 |
 | DIN | GPIO 17 |
-| SD | GPIO 18 — підсилювач вмикається лише на час звуку (на клонах без підтяжки SD вільний = вимкнено) |
-| GAIN | не підключати — 9 дБ (на GND — 12 дБ, на VIN — 6 дБ) |
-| VIN | **5 В** (з нестачею 5 В звук тихий і хриплий незалежно від даних) |
+| SD | GPIO 18 — the amplifier is on only while a sound plays (on clones without a pull-up a floating SD = off) |
+| GAIN | leave unconnected — 9 dB (to GND — 12 dB, to VIN — 6 dB) |
+| VIN | **5 V** (without enough 5 V the sound is quiet and hoarse whatever the data) |
 | GND | GND |
 
-Динамік 8 Ом 0,5 Вт при 9 дБ і гучності 100 — чисто; басові частоти нижче 200 Гц прошивка зрізає
-(маленький динамік на них хрипить). Для гучнішого — 4–8 Ом на 2–3 Вт у корпусі.
+An 8 Ω 0.5 W speaker at 9 dB and volume 100 sounds clean; the firmware cuts frequencies below 200 Hz (a small
+speaker rattles on them). For louder sound — a 4–8 Ω 2–3 W speaker in a box.
 
-## Підключення SSD1306 (дисплей-годинник)
+**SSD1306 (clock display, optional)**
 
 | SSD1306 (I2C) | ESP32-S3 |
 |---|---|
 | SDA | GPIO 8 |
 | SCL | GPIO 9 |
-| VCC | 3,3 В |
+| VCC | 3.3 V |
 | GND | GND |
 
-Адреса 0x3C. Немає дисплея — пристрій працює без нього (у журналі «SSD1306 не відповідає»).
+Address 0x3C. Without a display the node works anyway (the log says the SSD1306 does not answer).
 
-GPIO 35–37 на N16R8 зайняті octal PSRAM; пін-перемички конфігурації (0, 3, 45, 46) не використано.
+GPIO 35–37 on the N16R8 are taken by the octal PSRAM; the strapping pins (0, 3, 45, 46) are not used.
 
-## Збірка і прошивка
+## Building and flashing
 
-ESP-IDF **v5.5.6** — `%USERPROFILE%\esp\esp-idf-v5.5`. Збирати по 2 потоки — інакше esp-dl (залежність esp-sr)
-вичерпує пам'ять комп'ютера.
+ESP-IDF **v5.5.6**. Build with 2 jobs — otherwise esp-dl (a dependency of esp-sr) runs the computer out of
+memory.
 
 ```powershell
 & "$env:USERPROFILE\esp\esp-idf-v5.5\export.ps1"
 cd voicenode
-idf.py reconfigure             # перший раз / після зміни sdkconfig.defaults (видаліть sdkconfig)
+idf.py reconfigure             # first time / after changing sdkconfig.defaults (delete sdkconfig)
 ninja -C build -j 2 all
-idf.py -p COMx flash           # роз'єм «USB» (вбудований USB Serial/JTAG) — прошиває без кнопок
-idf.py -p COMx app-flash       # лише прошивка, без моделей
+idf.py -p COMx flash           # the "USB" connector (built-in USB Serial/JTAG) — flashes without buttons
+idf.py -p COMx app-flash       # firmware only, without the models
 ```
 
-Через роз'єм «COM» (CH343) плата на макеті не відповідала — консоль і прошивка йдуть через «USB».
-Перший раз, якщо на платі чужа прошивка: BOOT + RST, тоді з'явиться «USB JTAG/serial debug unit».
+`app-flash` always writes `ota_0`. If the node runs from `ota_1` (after an over-the-air update; console `ota`
+shows the partition), it keeps booting the old image: switch it with
+`python $IDF_PATH/components/app_update/otatool.py -p COMx switch_ota_partition --slot 0`. The version string
+(`version.txt`) is read only at CMake configure time: after raising it run `idf.py reconfigure` before `ninja`.
 
-## Розділи flash (`partitions.csv`)
+Through the "COM" connector (CH343) the board did not respond on our breadboard — the console and flashing go
+through "USB". The first time, if the board has someone else's firmware: BOOT + RST, then the "USB JTAG/serial
+debug unit" appears.
 
-| Розділ | Розмір | Що |
+## Flash partitions (`partitions.csv`)
+
+| Partition | Size | What |
 |---|---|---|
-| nvs | 24 КБ | секрети: Wi-Fi, API-ключ, хеш PIN (простір `net`) |
-| factory | 4 МБ | прошивка (~1,7 МБ) |
-| model | 5 МБ | моделі esp-sr (`srmodels.bin`, ~2,8 МБ) |
-| storage | 1 МБ | LittleFS: `/cfg/config.json` (налаштування, не секрети) |
-| testpcm | 1 МБ | еталонний запис для `selftest`, до ~32 с (пише `tools/write_testpcm.py`) |
-| ttscache | 4 МБ | кеш озвучених фраз (`tts_cache.c`) |
+| nvs | 24 KB | secrets: Wi-Fi, API keys, PIN hash (namespace `net`) |
+| ota_0, ota_1 | 3.5 MB each | two firmware images (~2.2 MB) for over-the-air updates |
+| model | 2 MB | esp-sr models (`srmodels.bin`, ~0.6 MB) |
+| storage | 1 MB | LittleFS: `/cfg/config.json` (settings, not secrets) |
+| testpcm | 1 MB | a reference recording for `selftest`, up to ~32 s (written by `tools/write_testpcm.py`) |
+| ttscache | 4 MB | cache of spoken phrases (`tts_cache.c`) |
+| otadata | 8 KB | which `ota_*` to boot (at the end of flash) |
 
-`idf.py flash` пише прошивку і `model`; `storage`, `nvs` і `testpcm` не чіпає.
+`idf.py flash` writes the firmware and `model`; it does not touch `storage`, `nvs` and `testpcm`.
 
-## Налаштування — `config.json`
+## Over-the-air updates (`fwupdate.c`)
 
-Стартовий — `data/config.json`, вшитий у прошивку; першого запуску копіюється у flash (якщо там лишився
-старий `commands.json` — звідти переносяться слово активації, пороги, мікрофон, STT).
+Like the ESP-NOW nodes, but the node asks the controller itself:
+1. Bump the version in `voicenode/version.txt` (that is how the node sees that the image is new) and
+   `idf.py build`.
+2. Controller → "Update" → **Klavdia**: upload `build/voicenode.bin`, press "Update Klavdia".
+3. Once a minute the node asks `/api/voice/fw/info` (and reports its version and state — they are shown on the
+   page), downloads `/api/voice/fw` into the inactive `ota_*` partition, checks the size and MD5, checks that it
+   is `voicenode` for the ESP32-S3, and restarts.
+4. The new image confirms itself (rollback) as soon as the controller answers, or after 5 minutes of work. If it
+   crashes before that, the bootloader returns to the previous one.
 
-| Поле | Що |
+A second source is the node's own page behind the PIN, the "Firmware" section (`POST /ota`, the body is the
+file). Console: `ota` — version, partitions, state; `ota check` — ask the controller now.
+By voice (since 1.2.7): "What firmware version do you have?" — a phrase with "version"/"firmware" (or the
+Ukrainian words) is answered at once, without the AI; the dots are spoken as words.
+
+## Settings — `config.json`
+
+The initial one is `data/config.json`, built into the firmware; on the first start it is copied to flash.
+
+| Field | What |
 |---|---|
-| `wakeEngine` | `microww` — «Клавдія» (типово); `wakenet` — «Hi ESP» |
-| `microThr` | поріг «Клавдії» 0,5…0,999 (типово 0,97); `cfg set microthr` діє одразу |
-| `wakeThr`, `wakeMode` | поріг WakeNet (0 — типовий 0,63) і режим 90 / 95 (95 — чутливіший, після restart) |
-| `micShift` | зсув відліку INMP441 до 16 біт: 16 — без підсилення, кожна одиниця менше — +6 дБ |
-| `ledPin` | WS2812 (48; DevKitC-1 v1.1 — 38; -1 — немає) |
-| `stt`, `sttUrl`, `sttModel` | розпізнавання фрази (Groq Whisper `whisper-large-v3`) |
-| `llmUrl`, `llmModel` | ШІ, API як в OpenAI `/v1/chat/completions` (типово Groq `openai/gpt-oss-120b`) |
-| `ctrlUrl` | головний контролер (`http://domovyk.local`); інші — з його `/api/controllers` |
-| `ctrlActions` | `true` — виконувати дії; `false` (типово) — лише показати в консолі, що зробила б |
-| `tts`, `ttsModel`, `ttsVoice` | озвучення: Gemini Live `gemini-2.5-flash-native-audio-preview-12-2025`, голос `Aoede` |
-| `volume` | гучність динаміка 0–100 (типово 100); голосом — «гучніше / тихіше / гучність 50» |
+| `wakeEngine` | `microww` — "Klavdia" (default); `wakenet` — "Hi ESP" |
+| `microThr` | "Klavdia" threshold 0.5…0.999 (default 0.97); `cfg set microthr` takes effect at once |
+| `wakeThr`, `wakeMode` | WakeNet threshold (0 — default 0.63) and mode 90 / 95 (95 — more sensitive, after restart) |
+| `micShift` | INMP441 sample shift to 16 bits: 16 — no gain, each unit less — +6 dB |
+| `ledPin` | WS2812 (48; DevKitC-1 v1.1 — 38; -1 — none) |
+| `stt`, `sttUrl`, `sttModel` | phrase recognition (Groq Whisper `whisper-large-v3`) |
+| `llmUrl`, `llmModel`, `llmFallback` | the AI, an OpenAI-style `/v1/chat/completions` API (default Groq `openai/gpt-oss-120b`, fallback `openai/gpt-oss-20b`) |
+| `ctrlUrl` | the main controller (`http://domovyk.local`); others — from its `/api/controllers`, since 1.2.9 by name `http://<host>.local` (IP only when there is no name) |
+| `ctrlActions` | `true` — execute actions; `false` (default) — only show in the console what it would do |
+| `tts`, `ttsModel`, `ttsVoice` | speech: Gemini Live `gemini-2.5-flash-native-audio-preview-12-2025`, voice `Aoede` |
+| `volume` | speaker volume 0–100 (default 100); by voice — "louder / quieter / volume 50" |
+| `unsureBeep` | (1.2.11) the "didn't hear" beep after the wake word with no phrase — usually a false wake on a sharp sound; off by default (the LED and the false-wake log stay) |
+| `newsUrls`, `newsMin`, `newsTopics`, `newsBrief` | news (1.2.8): up to 3 RSS/Atom URLs, one per line (default — Ukrainska Pravda), refresh period in minutes (60), what counts as important, 2–3 top items in the morning briefing (on) |
+| `replyLang` | `uk` or `en` — the language of answers (see below) |
 
-## Консоль (USB, 115200)
+## Console (USB, 115200)
 
-Кирилицю консоль у «тупому» терміналі не пропускає — в `ask` її можна передати %-кодуванням UTF-8
-(`ask %D1%83%D0%B2…`) або писати латиницею (ШІ тоді розуміє гірше).
+A "dumb" terminal does not pass Cyrillic — for `ask` send it percent-encoded UTF-8 (`ask %D1%83%D0%B2…`).
 
 ```
-cfg list | set <поле> <значення> | save | reload | reset | json   — налаштування (cfg help)
-ask <фраза>            — фраза одразу до ШІ, без голосу й Whisper (перевірка ланцюжка)
-ctrl                   — що бачить ШІ: застосунки a1…, розклади s1…, стан
-say <текст>            — озвучити текст (кирилиця — %-кодуванням; рядок консолі ≤1024, буфер USB ~256 Б)
-cache                  — кеш озвучених фраз
-rem                    — нагадування (додати чи прибрати — голосом або ask)
-tone [swap] [32]       — діагностика динаміка: тон 440 Гц (BCLK↔LRC, 32-бітні слоти)
-status                 — слово активації, рівень мікрофона
-net                    — Wi-Fi, IP, чи задано API-ключ (самих секретів не показує)
-pin reset              — новий випадковий PIN веб-сторінки
-rec <с>                — записати мікрофон і передати в лог рядками «PCM <base64>» (до ~40 с)
-selftest [дБ]          — подати еталон з розділу testpcm замість мікрофона
+cfg list | set <field> <value> | save | reload | reset | json   — settings (cfg help)
+ask <phrase>           — the phrase straight to the AI, without voice and Whisper (checks the chain)
+ctrl                   — what the AI sees: apps a1…, schedules s1…, state
+say <text>             — speak the text
+cache                  — the cache of spoken phrases
+rem                    — reminders
+notes                  — memory notes ("remember…"; also the Notes tab of the page)
+alarm                  — alarms (alarm ring / alarm stop)
+tone [swap] [32]       — speaker diagnostics: a 440 Hz tone
+status                 — wake word, microphone level, memory
+net                    — Wi-Fi, IP, whether the API keys are set (never prints the secrets)
+pin reset              — a new random PIN for the web page
+rec <s>                — record the microphone into the log as "PCM <base64>" lines (up to ~40 s)
+selftest [dB]          — feed the reference from the testpcm partition instead of the microphone
+fw / fw dump <n|all> / fw clear — saved false wakes
 restart
 ```
 
-## Веб-сторінка налаштувань
+## Settings web page
 
-- У домашній мережі — `http://voicenode.local` (або IP з `net`).
-- Якщо Wi-Fi не задано або мережа недоступна довше 30 с — відкрита точка доступу `voicenode-XXXX`,
-  сторінка `http://192.168.4.1`; після підключення до мережі точка вимикається.
-- Вхід за PIN: випадковий 6-значний генерується першого старту й друкується в консоль USB (у чат / лог не
-  виносити); новий — `pin reset`. 5 невдалих спроб — блокування на 60 с; сесія — cookie на 30 хв.
-- Пароль Wi-Fi і ключ сторінка назад не показує (лише «задано (…abcd)»); порожнє поле — не змінювати.
-- «Голосове керування»: адреса контролера, модель і адреса ШІ, «Керувати контролером» (вимкнено — лише
-  показ у консолі).
-- «Що бачить Клавдія» (`/see`, з 2026-11-20): для кожного застосунку й розкладу контролера — «не бачить» (немає в
-  запиті до ШІ), «бачить» (стан і історія, без дій; спроба дії — відмова) або «керує»; галочка «Прогноз погоди».
-  Файл `/cfg/see.json` (ключ — FNV номера контролера й id). Поки сторінку жодного разу не зберегли — усе «керує»;
-  після — нове на контролері за замовчуванням «бачить». Модуль `main/see.c`.
-- HTTP без шифрування — як і сторінки контролера; лише для домашньої мережі.
+- On the home network — `http://voicenode.local` (or the IP from `net`).
+- If Wi-Fi is not set or the network is unavailable for more than 30 s — an open access point
+  `voicenode-XXXX`, page `http://192.168.4.1`; it switches off once the node joins the network.
+- PIN login: a random 6-digit PIN is generated on the first start and printed to the USB console; a new one —
+  `pin reset`. 5 failed attempts — locked for 60 s; the session is a 30-minute cookie.
+- Since 1.2.6 it is one page with tabs (`main/www/index.html`, embedded in the firmware), Ukrainian and English
+  (the EN/УКР switch in the header, remembered by the browser). Data comes from `GET /api/state` (JSON); settings
+  are saved with one "Save" bar at the bottom (`POST /api/save`, only the changed fields); quick actions,
+  alarms, notes and system actions apply at once. Old addresses `/see` and `/notes` open the matching tab.
+- **Overview:** problems (AI on the fallback model, controller not answering, missing keys), the last
+  5 conversations (phrase and reply, RAM only, `talk.c`), today (next alarm, reminders ahead, notes, controller
+  alarms by app name), quick: volume, display brightness until the next day/night switch, night light
+  (white / warm / red, 10 min), "say aloud".
+- **Notes:** notes (add, edit in place, delete one or the ticked ones, search) and reminders (delete).
+- **Alarms:** up to 5 — time, weekdays (none — once), on/off without deleting (`"off":true` in
+  `/cfg/config.json`); alarm volume; "morning summary after 'enough'" (`alarmBrief`, off — just "Okay").
+- **What she sees:** for each app and schedule of the controller — "hidden" (not in the AI request), "sees"
+  (state and history, no actions) or "controls"; a "Weather forecast" switch. Stored in `/cfg/see.json`. Until
+  it is saved for the first time everything is "controls"; after that new items default to "sees".
+- **Settings:** voice, reply language, volume, day/night brightness, controller address, "Control the
+  controller", AI model and fallback model, AI address and recognition model, wake-word sensitivity (low /
+  medium / high = `microThr` 0.985 / 0.97 / 0.95).
+- **Connection:** Wi-Fi and the Groq / Google AI Studio keys. The page never shows the password or keys back
+  (only the last 4 characters); an empty field means "do not change".
+- **System:** firmware version and update with a file (`POST /ota`), false-wake recordings (count, erase),
+  PIN change, sign out, uptime, free memory, restart.
+- Plain HTTP, like the controller pages — for the home network only.
 
-## Що друкується
+## Phrase recognition (Groq Whisper)
 
-```
-READY (скажіть «Клавдія»)
-WAKE klavdia p=0.987                         ← microww; з WakeNet — «WAKE wn9_hiesp»
-STT "увімкни полив газону" (2.5 с звуку, відповідь 0.8 с, з'єднання вже було)
-LLM 0.6 с (з'єднання вже було), токенів: запит 2562 (з кешу 0), відповідь 53; залишок 996 запитів/добу, 4478 токенів/хв
-ДІЯ ✓ «Полив газону» увімкнено             ← ✗ — відхилено перевіркою або контролер не прийняв
-ВІДПОВІДЬ «Увімкнула полив газону.»
-MWW макс 0.012  AFE fetch=63 feed=63 fail=0 мова=40 wn=0 гучн=-22.9 dBFS буфер вільний≥100%   ← щодві секунди
-MIC rms … пік … DC … Гц, парні/непарні … повтори …                                 ← перші 20 с
-NET MyWiFi: IP 192.168.0.x — http://voicenode.local
-```
+- After WAKE only the LED changes (a beep got into the recording and spoiled commands said without a pause).
+- **Pre-roll:** the recogniser keeps the last 1.2 s in a ring buffer; the wake word fires late, so if speech
+  started within 0.4 s after WAKE, the phrase is sent together with the pre-roll ("Klavdia, what time is it").
+- Speech = the voice activity detector **and** loudness not more than 26 dB below the phrase peak (background
+  voices and the TV are otherwise counted as speech). The end of the phrase — 2 s of silence after speech; no
+  speech at all — 7 s; at most 15 s.
+- TLS to Groq, the controller state and the Gemini session are opened right after WAKE, while the person is
+  speaking.
+- **Continuation:** if there was no speech, or Whisper "heard" a typical hallucination ("Thanks for watching"),
+  or there was no command, the node listens once more for 6 s without the wake word.
+- An "answer" in which at least two comma-separated pieces repeat the prompt (the app names) is dropped: on
+  unclear sound Whisper sometimes returned the prompt itself, and the AI executed it as a command.
+- Numbers and times are turned into words before speaking ("08:15", "21.1", "-3.5") — Gemini read digits
+  unreliably.
+- Groq limits: on a per-minute 429 (wait ≤ 15 s) the node waits and repeats; on a daily limit it switches to
+  `llmFallback` until the time Groq names and says so once. Free Groq limits (2026): 20 requests/min,
+  2000/day, 8 h of audio per day. Turn on Zero Data Retention in Groq.
 
-## Хмарне розпізнавання фрази (Groq Whisper)
+Hardware AES is disabled (`CONFIG_MBEDTLS_HARDWARE_AES=n`): it needs a DMA buffer in internal memory, which is
+short after the esp-sr models.
 
-Після WAKE — лише світлодіод (звуковий сигнал прибрано: він потрапляв у запис і команда, сказана
-одразу після «Клавдія», без паузи, не розпізнавалась). **Передзапис**: розпізнавач тримає в кільці останні
-1,2 с виходу AFE; слово активації спрацьовує із запізненням, тож якщо мова почалась у перші 0,4 с після WAKE,
-фраза йде разом із передзаписом (Whisper чує «Клавдія, котра година»), інакше передзапис відкидається.
-Мова в момент WAKE одразу вважається початком фрази (не чекаючи 250 мс поспіль): при швидкій мові слово
-спрацьовує наприкінці «Клавдія котра година», після WAKE лишається 0,2–0,3 с, і передзапис з усією командою
-відкидався («мови не було», червоний світлодіод). Мова, що скінчилась до 0,7 с після WAKE (хвіст слова чи кінець
-швидкої команди), не скидається: кінець фрази тоді — після 2 с тиші (а не 1,3 с) — продовжили після паузи —
-одна фраза, ні — у Whisper іде все з передзаписом.
-Мовою для фрази вважається VAD **і** гучність не нижче піку цієї фрази на 20 dB — фонові голоси й телевізор
-VAD теж вважав мовою, і фраза тяглась до 8 с. Пристрій пише фразу (вихід AFE) у PSRAM: перші 100 мс — хвіст слова активації, мовою не
-вважаються; мова — відрізок ≥ 250 мс поспіль; кінець — 1,3 с тиші після мови, без мови — 7 с, найдовше — 8 с
-мови (тиша до її початку обрізається до 0,5 с). TLS, стан контролера й сесія Gemini відкриваються одразу
-після WAKE, поки людина говорить. **Продовження**: якщо мови не було, Whisper «почув» коротку
-вигадку («Дякую», «Угу»…) або фраза без команди (`"listen":true`: лише «Клавдія» — «Слухаю.» одразу, без
-запиту до ШІ; незрозумілі слова, напр. «Клавдія Кістопада», — ШІ відповідає «Не почула, повторіть.»), пристрій один
-раз слухає ще 6 с без слова активації. Відкидається й «відповідь», де щонайменше два відрізки між комами
-дослівно є в підказці (назви застосунків): на нерозбірливому звуці Whisper повертав саму підказку, і ШІ
-виконувало її як команду (так одного разу ввімкнулась зарядка машини). Час для ШІ — з годинника ноди, а
-перед озвученням «08:15» стає «вісім годин п'ятнадцять хвилин», «21.1» — «двадцять одна ціла одна десята»,
-«-3.5» — «мінус три цілих п'ять десятих», «98.0» — «98» (цифри Gemini читав ненадійно: «сім точка»,
-«двадцять одна ціла одна градуса»). Дати з крапкою («16.11») теж прочитались би як дріб — ШІ їх так не пише. Хвилинний
-ліміт Groq (429 з очікуванням ≤ 15 с) — пристрій чекає і повторює запит. Інший 429 — з тексту помилки Groq
-(«…tokens per day (TPD)… try again in 22m44s») пристрій бере, який ліміт вичерпано (денний/хвилинний, токенів/запитів)
-і коли відновиться, та переходить на запасну модель `llmFallback` (типово `openai/gpt-oss-20b`, свої ліміти;
-`cfg set llmfallback <модель|->`). Про перехід Клавдія каже один раз: «Вичерпано денний ліміт токенів основної
-моделі, відновиться о 15:57, поки відповідаю запасною.» До того часу запити йдуть одразу запасній. Вичерпано й
-її — «Вичерпано ліміти обох моделей: основна відновиться о …, запасна — о …».
-Менше 0,4 с мови — запиту немає. Запис іде окремою задачею на `sttUrl` (типово
-`https://api.groq.com/openai/v1/audio/transcriptions`, API як в OpenAI — можна свій Whisper) з
-`model` (`whisper-large-v3`), `language=uk` і `prompt` з назвами застосунків контролера. Вивід — `STT "…"`.
-Типові вигадки Whisper на тиші («Дякую за перегляд», «Субтитри…») відкидаються. Не більше 10 запитів
-на хвилину (захист від циклів); `401` — ключ, `429` — ліміт Groq (`retry-after`).
+## WS2812 LED
 
-Ліміти Groq (безкоштовно, 2026): 20 запитів/хв, 2000/добу, 8 год звуку на добу; кожен запит рахується
-щонайменше як 10 с. Ключ — на веб-сторінці; у Groq — увімкнути Zero Data Retention.
+Blue — waiting for the phrase after WAKE; yellow — Whisper, AI and the controller; a green flash — done / there
+is an answer; red — no speech, an error, an action refused or a limit.
 
-Апаратний AES вимкнено (`CONFIG_MBEDTLS_HARDWARE_AES=n`): йому потрібен DMA-буфер у внутрішній пам'яті,
-якої після моделей esp-sr бракує.
+**Night light** — "turn on the night light": `{"do":"light","color","brightness","seconds"}` — white by
+default, full brightness, 30 s (up to 10 min), ten named colours, perceptual brightness. The next wake word
+switches it off. Only the light — no spoken answer (at night a voice wakes the others).
 
-## Світлодіод WS2812
+## Self-test on a reference recording
 
-`ledPin` (типово 48; DevKitC-1 v1.1 — 38; -1 — немає). Синій — після WAKE чекає фразу; жовтий — Whisper,
-ШІ й контролер; зелений спалах — дії виконано / відповідь є; червоний — мови не було, помилка, дію
-відхилено чи ліміт.
+`tools/write_testpcm.py <recording.wav> -p COMx` writes a WAV (16 kHz, mono) into the `testpcm` partition; the
+`selftest` console command feeds it into the pipeline instead of the microphone. So the same phrase can be
+replayed with different thresholds without a person. Record a reference from the microphone — `rec <s>`.
 
-**Нічник** (2026-11-21) — «увімкни підсвітку / нічник» (ключові слова «підсвіт», «нічник», «ліхтарик», «світлодіод»
-додають ШІ опис дії): `{"do":"light","color","brightness","seconds"}` (`assistant.c` `doLight`, `led.c` `ledNight`).
-Типово білий на повну, 30 с; колір — білий, теплий білий, червоний, помаранчевий, жовтий, зелений, блакитний, синій,
-фіолетовий, рожевий (інші ШІ зводить до найближчого; невідомий — білий і Клавдія про це каже); яскравість 1–100 %
-за сприйняттям (гама 2,2: 10 % червоного — 2 з 255); час — до 10 хв. Останні 2 с плавно гасне. Поки світить, стани
-розпізнавання не показуються; наступне слово активації (синій) гасить нічник. Лише нічник — відповідь мовчки, без
-сигналу (вночі голос будить інших).
+## Wake word "Klavdia" (microWakeWord)
 
-## Самоперевірка на еталоні
+`main/microww.cc`: raw microphone sound → **microfrontend** (40 bands every 10 ms; `components/microfrontend`
+— the same C files as in `pymicro-features`, used to compute the training spectrograms) → a streaming TFLite
+Micro model (`models/klavdia.tflite`, 62 KB, built into the firmware; input [1,3,40] int8, arena ~26 KB in
+PSRAM) → the mean of 5 calls > `microThr` → WAKE. During the command window the word is not listened for.
 
-`tools/write_testpcm.py <запис.wav> -p COMx` пише WAV (16 кГц, моно) у розділ `testpcm`, консольна
-`selftest` подає його в конвеєр замість мікрофона. Так одну й ту саму фразу можна проганяти з різними
-порогами й фонемами без участі людини. Записати еталон з мікрофона — `rec <с>`.
+**Training** (`training/train_klavdia.py`, ~15 minutes per 10,000 steps on an ordinary PC without a GPU):
+- ~100 "Klavdia" samples from the node's microphone (`rec`, cut by energy) ×25 with augmentation + 3000
+  synthetic ones (Ukrainian Piper voices) + recordings of your own speech without the word as negatives + the
+  ready microWakeWord negative sets (speech, "party", silence); noise — MIT RIR, AudioSet, FMA (personal
+  non-commercial use only).
+- Environment — a Python 3.10 venv (`datasets<4`). Voice recordings stay on your PC, never in git.
+- `training/stream_test.py model.tflite recording.wav` — a streaming run on the PC exactly as on the device; the
+  numbers match the console (`WAKE … p=`).
 
-## Слово активації «Клавдія» (microWakeWord)
+**False wakes** (`wakelog.c`): for every WAKE that did not lead to a command, the 1.2 s pre-roll is saved to
+LittleFS `/cfg/fw/<n>.raw` (up to 16) with a line in `/cfg/fw/index.txt` (time, probability, reason, what
+Whisper heard). On the PC: `training/fetch_false_wakes.py [COMx] [--clear]` → WAV files. Listen to them
+before retraining — only real false wakes go into the negatives. Retraining:
+`MWW_STEPS=5000 train_klavdia.py features config train export` on top of the previous model, own negatives with
+weight 10 (`MWW_NEGW`) and ×5 augmentation (`MWW_NEGREP`). Typical result after a few rounds: 95 of 96 own
+samples ≥ 0.97, the collected false wakes ≤ 0.04.
 
-`main/microww.cc`: сирий звук мікрофона (той самий, що йде в AFE, і еталон `selftest`) → **microfrontend**
-(40 смуг кожні 10 мс; `components/microfrontend` — ті самі C-файли, що в `pymicro-features`, яким
-рахувались тренувальні спектрограми) → потокова модель TFLite Micro (`models/klavdia.tflite`, 62 КБ, вшита
-в прошивку; вхід [1,3,40] int8, арена ~26 КБ у PSRAM) → середнє з 5 викликів > `microThr` → WAKE. На час
-вікна для команди слово не слухається; після нього ~1,2 с «глухоти».
+## Voice control (Whisper → AI → controller)
 
-Пам'ять: внутрішньої після esp-sr, Wi-Fi і TFLite Micro лишалось ~17 КБ (без MultiNet — ~42 КБ) — стеки
-`detect`, `microww`, `stt`, `ctrl` у PSRAM (ці задачі не пишуть flash; ключ API — у RAM), cJSON — у PSRAM, створення задач перевіряється (без цього задача мовчки не стартувала, AFE писав «Ringbuffer full»,
-а консоль падала на старті).
+- **Controller state** (`ctrl.c`, HTTP on the home network, no PIN — like the index page): right after WAKE —
+  `/api/apps/status`, `/api/apps/ctrlcache`, `/api/apps/list`, `/api/scheduler/list`; every 10 minutes —
+  `/api/controllers` and `/api/apps/catalog`. If it does not answer, the previous snapshot is used. While the
+  controller is busy with the cloud (up to ~15 s, 429), requests are retried for up to 12 s.
+- **The AI request** (`assistant.c`): the fixed part first — the instruction, apps `a1…` with allowed operations
+  and settings, schedules `s1…`; then the state and the phrase. Parts of the instruction (actions, alarms,
+  history, weather, reminders) are added only when the phrase is about them — questions cost ~1,800–2,300
+  tokens instead of ~4,000. The answer is JSON `{"actions":[…],"reply":"…"}`.
+- **Actions** are checked and executed by `ctrlExecute`: only the issued `aN`/`sN` and their allowed operations;
+  `on/off` → `/api/controls/set`; `set` → `/api/settings/set` or `/api/apps/add`; `target` (thermostat);
+  `airing` → `/api/thermostat/airing`; `warm` ("I'm cold") → `/api/thermostat/warm`; `schedule` →
+  `/api/scheduler/save`. Limits: thermostat 10–28 °C, timer 1–240 min, SOC 0–100 %. A failed action replaces
+  the AI's answer ("Could not: …").
+- **Models:** `gpt-oss-20b` confused and refused commands in tests; `gpt-oss-120b` gets them right at the same
+  speed (0.5–0.7 s with an open connection).
 
-**Тренування** (`training/train_klavdia.py`, на звичайному ПК без GPU ~15 хв на 10 000 кроків):
-- 96 «Клавдій» з мікрофона пристрою (`rec`, нарізка за енергією) ×25 з аугментацією + 3000 синтетичних
-  (7 українських голосів Piper) + 80 с власної мови без слова як негатив + готові негативні набори
-  microWakeWord (мова, «вечірка», тиша); шум — MIT RIR, AudioSet, FMA (лише особисте некомерційне використання).
-- Середовище — `%USERPROFILE%\mww_train` (venv Python 3.10, `datasets<4` — 5.x вимагає torchcodec/FFmpeg;
-  записи голосу — там же, у git не йдуть). Набір перевірки «вечірки» урізано до чверті — повний на
-  перевірці займав 5–6 ГБ ОЗП.
-- Англійський генератор Piper (`.pt`, вантажиться через pickle) вимкнено; увімкнути — `MWW_EN=1`.
-- `training/stream_test.py model.tflite запис.wav` — потоковий прогін на ПК так само, як на пристрої;
-  числа збігаються з консоллю (`WAKE … p=`), це перевірка, що ознаки на пристрої = тренувальні.
+## Speech output (Gemini Live → MAX98357A)
 
-**Збір хибних спрацювань** (`wakelog.c`): на кожен WAKE передзапис (1,2 с до спрацювання) тримається в
-PSRAM; якщо ні фраза після WAKE, ні продовження без слова активації не дали команди (тиша, вигадка Whisper,
-«Слухаю» без команди) — він пишеться в LittleFS `/cfg/fw/<n>.raw` (до 16, найстаріші витісняються) з рядком
-`n|час|p|причина|що почув Whisper` в `/cfg/fw/index.txt`. Була команда хоч у продовженні — запис забувається.
-Пише задача запису кешу озвучення (`ttsCacheRunJob`) — вона ж зберігає й налаштування (`configSaveLater`):
-кожна окрема задача з внутрішнім стеком (3–4 КБ) забирала пам'ять, без якої не створювалась задача
-websocket озвучення (`Error create websocket task`) — пристрій слухав, думав, але мовчав.
+- **Synthesis** (`tts.c`): Gemini Live over WebSocket (a Google AI Studio key, separate from Groq). The "native
+  audio" model is free without a request limit. The instruction says "read verbatim"; the transcript of what was
+  spoken is printed. Sound — 24 kHz PCM, played as it arrives.
+- **No "thinking"** (1.2.8, `thinkingConfig.thinkingBudget = 0` in the session setup): the native-audio model
+  used to think before reading (~110 tokens) — the first sound came after 7–10 s and the server itself cut long text
+  mid-word. Now the first sound arrives in ~1.6–2.3 s. The model still sometimes skips part of a word (about 1 in 5
+  long phrases); `temperature 0` and a trailing " …" reduce it but do not remove it.
+- **One phrase — one session**: a session remembers previous turns and sometimes "continued" them. A new session
+  is opened on WAKE while the person is speaking.
+- **Cache** (`tts_cache.c`, 4 MB partition): phrases without digits, a ring of sectors — flash wear is not a
+  concern. A phrase is cached only if the transcript matches the text.
+- **Speaker** (`speaker.c`): I2S1, a 200 Hz high-pass filter, software volume, 300 ms buffering. Short
+  synthesised chimes for "done", "did not hear" and "error".
+- **False wakes in silence**: the word is accepted only if the voice activity detector heard speech in the last
+  1.5 s.
+- **Not hearing itself**: while the speaker plays and 0.3 s after, the model does not listen; then the buffer is
+  cleared.
 
-**Websocket озвучення — стек у PSRAM** (2026-11-17): внутрішньої пам'яті після старту ~15,7 КБ, але
-фрагментована — найбільший блок 3,5–6,6 КБ залежно від порядку подій при запуску, а задачі websocket потрібно
-6 КБ суцільно. Після дрібних змін у `ctrl.c` блок став 3,5 КБ — і Клавдія відповідала, але мовчала завжди.
-Тому `components/esp_websocket_client/` — локальна копія `espressif/esp_websocket_client` 1.8.0 (перекриває
-керовану, IDF пише «Using component placed at …»), змінено лише створення задачі:
-`xTaskCreatePinnedToCoreWithCaps(…, MALLOC_CAP_SPIRAM)` і `vTaskDeleteWithCaps(NULL)` (позначки «voicenode»).
-Перевірено: 8 сеансів поспіль, внутрішня пам'ять коливається 12,0–12,3 КБ без витоку. Консоль `status`
-тепер друкує внутрішню пам'ять (вільно, найбільший блок, мінімум) і PSRAM; невдалий старт озвучення — теж.
-Консоль: `fw` / `fw dump <n|all>` / `fw clear`. На ПК: `training/fetch_false_wakes.py [COM6] [--clear]` →
-WAV у `%USERPROFILE%\mww_train\false_wakes\` (не в git). Справжні «Клавдії» без команди туди теж потрапляють —
-перед дотренуванням записи переслуховуються, у негатив ідуть лише хибні. Якщо Whisper у першій фразі почув саме
-«Клавдію» — спрацювання справжнє, запис не зберігається.
-Наприкінці кожної фрази — рядок `STT кадри: … VAD мова … відсік пік … гучн макс … пік …`: чому команду не
-почуто (детектор мови мовчав чи поріг гучності фрази відсік), і покадровий `STT слід` (32 мс/кадр: «.» — VAD
-мовчить, A/B/C/D — мова гучністю >−20/−30/−40/нижче dBFS, мала літера — відсічено порогом), а перед запитом —
-`STT буфер … надсилаю …–… мс`. Файли `fetch_false_wakes.py` — `<дата>_<ГГХХ>_<n>.wav` (номери на ноді після
-`fw clear` знову з 1 — за самою датою нові записи перезаписували старі).
+## Value history ("what was the temperature yesterday at noon")
 
-Дотренування 2026-11-16 (`MWW_STEPS=5000 … train_klavdia.py features config train export`, поверх попередньої
-моделі): +10 живих хибних спрацювань у `my_data/negative/` (розмова поруч, тихий фон, на який Whisper «чув»
-«Дякую!»). На них стара модель — 0,76–1,00 (8 з 10 ≥ 0,97), нова — 0,01; справжні «Клавдії» — 0,996 в обох,
-власні записи — 95 з 96 ≥ 0,97 в обох. На синтетичних голосах тест погіршився (0,97: пропуск 10,25 %,
-2,0 хибних/год) — стежити за голосами інших членів родини; попередня модель — `mww_train/klavdia_model_20261113/`.
+The AI action `{"do":"history","app":"aN","stat":"at|min|max|avg","from":"YYYY-MM-DD HH:MM","to":…}`: the
+node reads the needed days from `GET /api/apps/history` (the controller log, a point every ~10 min, ~5 days)
+and computes the value at a moment (±30 min) or the min / max / average over a period. The AI writes the answer
+with `{v}` and `{t}`, the node substitutes the number and time. "At night" — the house's last night (limits from
+the controller).
 
-Дотренування 2026-11-17: +5 хибних (розмова поруч, тихий фон, глухий удар посуду на кухні). З вагою власних
-негативів 3 модель їх майже не придушила (удар — 1,00 і далі, одна справжня «Клавдія» ослабла) — відхилено.
-Тепер власні негативи — вага 10 (`MWW_NEGW`) і кожен ×5 з аугментацією (`MWW_NEGREP`: шум, відлуння, гучність —
-модель вчить тип звуку, а не файл). Результат: 5 нових хибних — 0,00–0,02 (було 0,51–1,00), 10 попередніх —
-≤ 0,04, власні записи — 95 з 96 ≥ 0,97; синтетичний тест — поріг 0,95: пропуск 8,25 %, 0 хибних/год. На пристрої:
-5 з 5 «Клавдій» 0,983–0,996, між ними максимум 0,022. Попередня модель — `mww_train/klavdia_model_20261116/`.
+## Weather forecast ("will it rain tomorrow")
 
-Дотренування 2026-11-20: +22 хибні (телевізор, розмови, відео; вивантажено з ноди 18–19.11, усі переслухано
-за розшифровкою Whisper — «Клавдії» в жодному немає). Ті самі параметри (`MWW_STEPS=5000`, вага 10, ×5). Поточна
-модель на 23 хибних — 10 з ≥ 0,97, нова — 0 (максимум 0,003…); власні «Клавдії» (з 1 с тиші з боків) — 94 з 96
-≥ 0,97 (було 95; одна — 0,963). Синтетичний тест гірший: без хибних — пропуск 10 % при порозі 0,76 (було 8,25 %
-при 0,95) — стежити за голосами родини. Попередня модель — `mww_train/klavdia_model_20261117/`. Записи на ноді
-не стерто (`fw clear` — після підтвердження, що нова модель чує добре).
+Coordinates come from the controller's `GET /api/info`, the forecast from Open-Meteo without a key (3 days,
+hourly and daily). Refreshed every 30 minutes. The AI gets a short text (now, each of 3 days, parts of the day)
+only for phrases about the weather (~550 tokens). Rule: chance ≥ 60 % — "will", 30–59 % — "may", < 30 % —
+"unlikely".
 
-Результат тесту після тренування: поріг 0,99 — пропуск 6 %, 0,75 хибних/год; 0,97 — 4,75 % і 1,5/год.
-На еталоні пристрій і ПК: 0,987 / 0,995 і 0,995 / 0,995.
+## Alarm and briefing
 
-**Фонемний шлях не спрацював:** «Клавдія» як команда MultiNet5 у фонемах `KLnWDmYn` на 9 записаних
-«Клавдіях» не дала жодного кандидата навіть з порогом 0,01 (і «hi esp» теж).
+`alarm.c`: up to 5 alarms on the node itself (time, weekdays, one-off), by the node's clock. A synthesised
+harp-and-chimes melody, volume rising from 5 % to `alarmVolume` over 90 s, silence after 2 minutes without a
+reaction. While it rings, "Klavdia" is heard even during the melody; a phrase with "off", "enough", "stop",
+"I'm up" switches it off without the AI, followed by the **briefing**: greeting, time, outdoor temperature,
+today's forecast, inverter battery, active alarms, up to 3 reminders for today.
 
-## Голосове керування (Whisper → ШІ → контролер)
+## Reminders ("remind me at 13:00 to call the plumber")
 
-- **Стан контролера** (`ctrl.c`, HTTP у домашній мережі, без PIN — як сторінка index): після WAKE, поки
-  людина говорить, — `/api/apps/status`, `/api/apps/ctrlcache` (увімкнено/вимкнено), `/api/apps/list`
-  (налаштування `preset`), `/api/scheduler/list`; раз на 10 хв — `/api/controllers` і каталог типів
-  `/api/apps/catalog` (назви налаштувань). Не відповів — лишається попередній знімок.
-- **Запит до ШІ** (`assistant.c`): спершу незмінне — інструкція, легенда назв налаштувань, застосунки
-  `a1…` (що можна: on/off, target, airing, warm, set) з поточними налаштуваннями, розклади `s1…`; потім стан
-  (увімкнено, показники, тривоги, час) і фраза. ~2,5 тис. токенів (кирилиця дорога) → ~3 команди на
-  хвилину і ~75 на добу в безкоштовному ліміті 8 тис./хв і 200 тис./добу; кеш Groq спрацьовує зрідка.
-  `reasoning_effort=medium` (на `low` модель брала зарядку «Інвертор» без даних замість датчика «Батарея
-  інвертора» 71 %), відповідь — JSON `{"actions":[…],"reply":"…"}`. У стані число йде першим, текст
-  тривоги — у дужках («a14 71% (Значення в нормі)»); раніше датчики з тривогою давали лише текст.
-- **Дії** перевіряє й виконує `ctrlExecute`: лише видані `aN`/`sN` і дозволені для них операції;
-  `on/off` → `/api/controls/set`; `set` → `/api/settings/set` (`user_defined`, зарядка) або свіжий
-  застосунок з `/api/apps/list` зі зміненим `preset` → `/api/apps/add`; `target` (термостат) — у ручному
-  режимі межі день/ніч навколо цілі зі збереженням ширини, у погодному — зсув «бази» (вночі — «на скільки
-  нижче»); `airing` → `/api/thermostat/airing`; `warm` («мені холодно») → `/api/thermostat/warm`; `schedule` — свіжий список, змінені поля, `/api/scheduler/save`.
-  Межі: термостат 10–28 °C (налаштування 5–30), таймер 1–240 хв, SOC 0–100 %, інші — не далі ніж на
-  max(|поточне|, 5). Невдала дія замінює відповідь ШІ («Не вдалося: …»).
-- **Моделі:** `gpt-oss-20b` на тестах плутала й відмовляла («постав полив газону на 7 ранку по буднях» →
-  «нові розклади не створюються», «заряди машину» → «немає пристрою»); `gpt-oss-120b` — правильно, так само
-  швидко (0,5–0,7 с з відкритим з'єднанням) і з тими самими лімітами. 429 з `retry-after` ≤ 5 с — одна
-  повторна спроба.
-- Whisper і ШІ — одне HTTPS-з'єднання (`https.c`, keep-alive 30 с), відкривається на WAKE.
-- Знайдено на контролері: кнопки зарядки index шлють на неіснуючі `/api/charge/*` (BUG-34),
-  `/controllers.json` на SD побітово зіпсований (BUG-35) — вузол тоді працює лише з головним.
+`remind.c`: up to 30 one-off reminders on the node (`/cfg/reminders.json`). Set, move, delete and list them by
+voice; the confirmation is built by the node from what was actually saved. When it is time — three chimes and the
+phrase at alarm volume, repeated after 10 s. The phrase is synthesised **in advance** into the speech cache (a
+separate Gemini TTS model over HTTPS), so it plays even without the internet. Missed by more than 2 minutes —
+"Missed reminder at 13:00: …". The text scrolls on the display for 5 minutes.
 
-**Токени (2026-11-20).** Запит був ~4 070 токенів (інструкція ~11 КБ + усі застосунки з налаштуваннями) — уже
-третій запит за хвилину впирався в ліміт 8 тис./хв. Тепер інструкція — частинами: основа завжди; дії з
-застосунками — лише для команди (запитання: закінчується «?» або питальне слово, і немає наказових «увімкни»,
-«постав»…); будильник/бріф, історія, погода, гучність/яскравість/циферблат, нагадування — лише коли фраза про
-них. На запитання ШІ не отримує переліку «можна» й налаштувань. `reasoning_effort` low — для простих запитань;
-medium — для команд, історії й погоди (на low модель не викликала history і називала дощ 80 % «можливим»).
-Виміряно: запитання 1 810–2 310 токенів (було ~4 070), відповідь ~50–90 замість ~180.
+## Notes ("remember: I lent the dictionary to Oleg", 1.2.5)
 
-**Кінець фрази (2026-11-20).** Тиша до кінця — 2,0 с (було 1,3), після «хвоста» слова активації — 2,5 с; найдовша
-фраза — 15 с (було 8); поріг «тихіше за пік фрази» — 26 дБ (було 20: губився тихий кінець повільної фрази).
+`notes.c`: entries without a time — who has what, where things are. Up to 50 in `/cfg/notes.json` (id `mN`,
+date written, up to 128 bytes); they never play and never expire. With a time or day it is a reminder;
+"remember", "write down" without one — a note; "remind me" without a time still asks "when?". Reminders and notes
+have a **separate memory request**: their instructions (`kRemind`, `kNotes`), the full reminder list with the
+calendar and all notes — without the controller's apps and state. An obvious phrase (`notesAbout`) goes straight
+there; any other goes to the main request, which carries only the short `kMemoHook` instead of ~600 tokens of
+reminder rules: if the phrase is about them ("where is my passport?") the AI answers `{"do":"memo"}` and the node
+repeats the phrase as a memory request (that one answers `{"do":"home"}` if it is about the house after all; never
+a third request). The main request and the briefing only know how many reminders there are today. "Who has my dictionary?" — one sentence and when it was noted; "what might I have
+forgotten" — the list. "The dictionary came back" removes the matching note. The node builds the confirmation
+from what was actually stored. "Clear all notes" — the node asks back and listens without the wake word; "yes"
+within 30 s clears, "no" cancels (`notesClearReply`, no AI call). The Notes tab of the page, console `notes`.
 
-## Голосовий вивід (Gemini Live → MAX98357A)
+## News ("what's new?", 1.2.8)
 
-- **Синтез** (`tts.c`): Gemini Live по WebSocket (`wss://generativelanguage.googleapis.com/…BidiGenerateContent`,
-  ключ Google AI Studio — окремий від Groq, у NVS). Безкоштовно для «рідного голосу» —
-  без обмеження кількості запитів (1 млн токенів/хв); звичайні TTS-моделі Gemini — лише 10 запитів/добу.
-  Модель розмовна — інструкція «прочитай дослівно», `outputAudioTranscription` друкує, що озвучено
-  (на тестах — слово в слово). Звук — PCM 24 кГц шматками base64, грає по мірі надходження.
-- **Одна фраза — одна сесія**: сесія пам'ятає попередні ходи й інколи «договорювала» їх. Нова сесія
-  відкривається на WAKE (~1,6–2 с), поки людина говорить і працюють Whisper та ШІ.
-- **Кеш** (`tts_cache.c`, розділ `ttscache` 4 МБ): фрази без цифр, ключ «голос|текст»; записи по колу
-  з початку сектора, кожен сектор стирається раз за оберт (≈40 фраз) — знос flash не загрожує.
-  Фразу, яку от-от перезапише голова кола, при вживанні переписує наперед (витісняються найдавніше
-  вживані). Пише окрема задача з внутрішнім стеком (задачі зі стеком у PSRAM писати flash не можуть).
-  У кеш — лише якщо розшифровка сказаного збігається з текстом (≥ 60 % слів, не вдвічі довша): Live-модель
-  розмовна й на «Не почула, повторіть.» відповіла «Будь ласка, надішліть текст…» — це закешувалось і звучало
-  щоразу (2026-11-20). Інструкція тепер прямо каже, що такі репліки — текст для читання. Консоль
-  `cache del <фраза>` (%-кодування) прибирає фразу з кешу (magic → 0, без стирання сектора).
-- **Динамік** (`speaker.c`): I2S1 стерео (той самий відлік в обидва слоти), фільтр верхніх частот
-  200 Гц, програмна гучність (лінійна), накопичення 150 мс перед стартом. Сигнали — синтезовані
-  дзвіночки (рахуються на старті): «готово» (після дії без голосу) — висхідне арпеджіо, «не почула» — два вниз, помилка —
-  три низькі вниз; якщо голос недоступний — замість нього сигнал.
-- **Хибні спрацювання в тиші**: слово приймається, лише якщо детектор мови AFE (vadnet) чув голос
-  за останні 1,5 с (`WAKE_VAD_MS`); інакше в консолі `WAKE проігноровано — мови не було (p=…)`.
-- **Щоб Клавдія не чула себе**: поки грає динамік і 0,3 с після — модель слова не слухає, потім буфер
-  звуку очищається, обробник скидається. Знайдено: коли процесор зайнятий озвученням, буфер для
-  моделі переповнювався, а частковий запис непарної довжини зсував усі відліки на байт — модель
-  «глухла» назавжди. Тепер шматок пишеться цілим або відкидається.
-- **Гучність голосом** — дія ШІ `volume` (`value` або `change`), зберігається у фоні (`configSaveLater`).
+`news.c`: up to 3 RSS or Atom feeds (the "News" card on the Settings tab) are fetched by a lowest-priority background
+task every `newsMin` minutes, only while Klavdia is idle. Items (title, lead, time) for the last 24 h live in PSRAM, not
+in flash. A **separate news request** (like the memory request) carries only what the user cares about
+(`newsTopics`) and the fresh headlines of the last 12 h — about 1.1k prompt tokens for 20 items; it is chosen by the
+words of the phrase, so ordinary commands cost nothing extra. The AI returns `said` and the node marks those items as
+spoken; for 3 minutes afterwards "more" and "tell me more about the second one" go to the news request too. The
+morning briefing (`newsBrief`) adds 2–3 top unspoken items. Console: `news`, `news fetch`.
 
-## Історія значень («яка температура була вчора опівдні»)
+When the main model ran out of quota, the "answering with the fallback model" notice used to be lost if the same
+answer needed a second request (memo/home hook, briefing); since 1.2.8 it is prepended to the final answer.
 
-Дія ШІ `{"do":"history","app":"aN","stat":"at|min|max|avg","from":"РРРР-ММ-ДД ГГ:ХХ","to":…}`:
-`ctrlHistory` бере потрібні дні з `GET /api/apps/history?key=…&date=today|ДДММРР` (журнал контролера, точка
-кожні ~10 хв, ~7 КБ на датчик за добу, зберігається ~5 діб), рахує значення на момент (±30 хв) чи
-мінімум / максимум / середнє за проміжок. ШІ пише відповідь з `{v}` і `{t}`, пристрій підставляє число
-(до десятих) і час. Ключ значення — `key` застосунку (у термостата — перший `meta` з ключем).
-«Вночі» — остання ніч будинку (межі з контролера): у стані готовим рядком «Остання ніч: …», а якщо у
-фразі є «ніч» — пристрій підставляє ці межі сам. Перевірено: «вчора опівдні» 6.4 (контролер 6.405 о 12:01),
-«мінімум уночі» 4.5 о 23:02 (4.47, 54 точки).
+## Controller alerts out loud (1.2.3–1.2.4)
 
-Правило для ШІ: мінімум/максимум/середнє чи «яка була» — завжди `history` (у стані лише поточні значення);
-місце не назване — вуличний датчик; період не названий — від 00:00 сьогодні. Запасна модель (`gpt-oss-20b`)
-вписувала число сама (і хибне) — якщо у відповіді немає `{v}`, речення складає пристрій («Назва: найнижче
-значення 3.4 градуса о 06:21.»). Журнал за день — очікування до 12 с (контролер читає з SD).
+An app on the controller with "Klavdia" ticked under "Where to play" gets `say:true` in `/api/apps/status`
+(night filter applied there). The node speaks only OK↔WARN changes — `alertText` / `normalText`, `{name}` = app
+name — with the reminder chime; alerts already active at boot are shown on the display only. `POST /say`
+(form field `text`, up to ~200 letters, no PIN, at most once per 3 s) speaks a phrase the same way — the ▶ button on
+the controller's app page uses it to preview the alert text.
 
-**Контролер зайнятий хмарою**: раз на хвилину він шле знімок у Google і на цей час (до ~15 с,
-`wifiClientBusy`) відповідає 429 або не приймає з'єднання. `getJsonT` тоді чекає (2 с після 429, 0,5 с після
-невдалого з'єднання) і повторює — разом до 12 с; раніше такий запит давав «Контролер не відповідає» чи
-«немає даних». Невдалі GET до контролера — в лозі: `GET /api/… — невдало (помилка, статус, мс)` (лише шлях,
-без параметрів; https-адреси, де буває ключ, не друкуються).
+## Clock display (SSD1306 128×64)
 
-## Прогноз погоди («чи буде завтра дощ»)
+`display.c`: time from SNTP (Kyiv time zone; until NTP — the controller's time), large segment digits in the blue
+part; in the yellow strip — 12×12 icons of the controller's active alarms (from `/api/apps/status` every 30 s)
+and a microphone while Klavdia is listening. Brightness 0–100 separately for day and night (by voice too), a
+1 px shift every minute against burn-in.
 
-`ctrl.c` (`refreshWeather`): ключ WeatherAPI і координати — з `GET /api/info` контролера (як на index; ключ
-лише в ОЗП, не логується), далі `api.weatherapi.com/v1/forecast.json?days=3&lang=uk` (~55 КБ, TLS із задачі
-`ctrl`, стек 10 КБ у PSRAM). Раз на 30 хв (помилка — повтор за 5 хв), після знімка стану — ШІ не чекає.
-ШІ отримує стислий текст: «Зараз» (умови, вітер м/с, вологість), на кожен із 3 днів — мін…макс, умови,
-ненульові шанси дощу/снігу, опади, вітер; частини доби (ніч/ранок/день/вечір) — сьогодні ті, що попереду,
-і завтра; «На пізніші дні прогнозу немає». Поточна температура надворі — з вуличного датчика.
-Прогноз — ~550 токенів, тож додається лише до фраз про погоду (`ctrlAboutWeather`: дощ, сніг, погода,
-завтра, дні тижня…; без «вітр», «град», «сонячн» — провітрювання, градуси, сонячна станція).
-Правило ШІ: шанс ≥60 % — «буде», 30–59 % — «можливий», <30 % — «навряд».
-Перевірено: «чи буде завтра дощ» (23 %) → «Завтра дощу навряд чи буде.»; решту питань — ще ні
-(вичерпано добовий ліміт токенів Groq).
+## English answers (`replyLang`)
 
-## Будильник і бріф
+The "Answer in English" setting (node page, `cfg set lang uk|en`) or by voice: "switch to English" /
+"speak Ukrainian". With `en`: Whisper uses `language=en`, the AI answers in English, Klavdia's own phrases,
+reminders and speech are in English.
 
-`alarm.c`: до 5 будильників на самій ноді (`alarms` у `/cfg/config.json`: час, дні тижня — порожньо = разовий,
-`last` — коли дзвонив), за годинником ноди. Пропущений через перезавантаження — дзвонить, якщо запізнення
-≤ 10 хв; разовий після спрацювання видаляється. Звук синтезується у фоні на старті (~1,4 с, рекурсивні
-осцилятори): глісандо арфи з акордом і мелодія дзвіночків по черзі, фразами з паузами 3 с; гучність 5 % → `alarmVolume` (80) за 90 с; без реакції — тиша через 2 хв.
-Поки дзвонить, «Клавдія» слухає й під час мелодії (звичайно динамік вимикає слово активації, щоб Клавдія не
-чула саму себе; у мелодії мови немає, а вкласти слово в паузу майже не вдавалось). Після WAKE мелодія
-обривається одразу; поки Клавдія слухає чи відповідає, будильник чекає.
-- Голосом (ШІ): `alarm_set` (ГГ:ХХ, дні), `alarm_in` (через N хв), `alarm_off`, `alarm_snooze` (типово 10 хв),
-  `alarm_volume`; список будильників — у стані для ШІ.
-- **Вимкнення без ШІ**: поки дзвонить, фраза з «вимкн», «досить», «встаю», «стоп», «тихо»… (без «відклад»)
-  вимикає будильник на ноді — ШІ на тестах то забувало бріф, то не розуміло, що вимикати. Далі — бріф.
-- **Бріф** («короткий бріф», «зведення» і після вимкнення будильника): привітання за порою доби, час,
-  температура надворі, прогноз на сьогодні, заряд батареї інвертора, активні тривоги, до 3 найближчих
-  нагадувань на сьогодні («і ще N»).
-- Дисплей: дзвіночок 7×8 над двокрапкою — не в жовтій смузі.
-- Консоль: `alarm` — список, `alarm ring` — задзвонити зараз, `alarm stop`.
+## Memory notes
 
-Запит до ШІ тепер ~3 700 токенів (погода чи бріф — ~4 100): добового ліміту Groq (200 тис.) — на ~50 команд.
-
-## Нагадування («нагадай о 13:00 подзвонити Михайлу»)
-
-`remind.c`: до 30 разових нагадувань на самій ноді у `/cfg/reminders.json` (id `rN` не зсуваються, час UTC,
-`fired`); запис — задачею кешу озвучення, як `configSaveLater`.
-- **Голосом** (ШІ): `remind_set` (`time` ГГ:ХХ, `date` — лише якщо день названо; без дати й час сьогодні минув —
-  завтра), `remind_in` (через N хв), `remind_off` (`rN`, `all` або всі на `date`); перенесення — `off` + `set`.
-  Підтвердження складає пристрій з того, що справді записано: «Записала: завтра о 09:00 — Оплатити рахунок.»
-  («Перенесла: …», якщо в тому ж запиті було `remind_off`).
-- **Перелік** («що я сьогодні мав зробити», «мої справи», «які нагадування на завтра»): ШІ перелічує з рядка
-  «Нагадування» стану — «О 10:54 було — …; о 15:00 буде — …».
-- **Токени**: інструкція про нагадування (~600 токенів) і повний список з календарем на 8 днів (для «у п'ятницю»)
-  йдуть у запит лише тоді, коли у фразі є «нагад», «справ», «план», «запиш», «перенес», «видал», «зробит»…
-  (`remindAbout`, стеми без першої літери — фраза починається з великої). Інакше — лише «Нагадувань на
-  сьогодні: N». Запит про нагадування ~4 550 токенів, звичайний ~4 050.
-- **Спрацювання**: три дзвіночки (`alarmChime`) і «Нагадування: Подзвонити Михайлу.» гучністю будильника,
-  через 10 с ще раз (не повторює, якщо між повтореннями людина заговорила до Клавдії). Озвучує задача `stt`
-  (`sttRemind`) — не перетинається з відповідями. Поки Клавдія слухає чи відповідає або дзвонить будильник —
-  чекає. Запізнилось > 2 хв (було зайнято, перезавантаження) — «Пропущене нагадування о 13:00: …»; пропущене в
-  інший день — не звучить.
-- **Наперед у кеш**: коли нода вільна, фраза найближчого нагадування синтезується без звуку (`ttsRender`) і
-  кладеться в кеш озвучення (й з цифрами в тексті) — о 13:00 звучить з кешу, і без інтернету. Не вдалось —
-  повтор через 5 хв; в останню мить — синтез наживо.
-- **Окрема TTS-модель**: фрази нагадувань синтезує не Gemini Live, а `gemini-2.5-flash-preview-tts` звичайним
-  HTTPS-запитом (`restSynth` у `tts.c`, ключ — заголовком `x-goog-api-key`, не в URL), увесь звук однією
-  відповіддю (~9 с на фразу — для синтезу наперед байдуже). Live віддає першу пачку звуку рівно 0,96 с, і що
-  модель встигла згенерувати понад це, пропадає: «Нагадування: Подзвонити Михайлу» звучало «Нагадування…
-  Михайлу» (розшифровка сервера при цьому повна). У звичайних відповідях цього не помічено. Записи такої
-  моделі в кеші мають ключ `голос#tts|текст` — старі неповні записи Live для нагадувань не знаходяться.
-- **Зберігання**: ті, що прозвучали, — до кінця наступного дня, потім видаляються самі.
-- **Дисплей**: текст нагадування 5 хв біжить у жовтій смузі замість значків тривог (шрифт `font_ua.h` 13 px —
-  Arial з кирилицею, генерує `tools/gen_font.py`; оновлення кадру тоді 10 разів на секунду); аркуш 7×8 під
-  двокрапкою — на сьогодні є нагадування попереду (дзвіночок — уже будильник).
-- Консоль: `rem` — список.
-
-## Дисплей-годинник (SSD1306 128×64)
-
-`display.c`: драйвер `esp_lcd` SSD1306 по I2C, власний буфер кадру (рідний формат сторінок), оновлення
-двічі на секунду.
-- **Час** — SNTP `pool.ntp.org`, пояс Києва з переходом літо/зима (`EET-2EEST,M3.5.0/3,M10.5.0/4`);
-  поки NTP немає — час контролера (`localtime.ts`); немає жодного — риски.
-- **Двоколірний модуль**: верхні 48 рядків кадру — сині, нижні 16 — жовті. Годинник — лише в синій
-  частині, тривоги — у жовтій смузі (`BLUE_H`, `ALERT_Y` у `display.c`).
-- **Циферблат** — цифровий: сегментні цифри 22×40 по центру синьої частини, двокрапка постійна (нічого не
-  блимає вночі). Аналоговий прибрано 2026-11-21: на 128×64 він нечитабельний.
-- **Жовта смуга** (рядки 50–61) — значки 12×12 тривог: застосунки хедера index (не картки й не «погода») зі
-  статусом `WARN` на зв'язку, як червоні іконки index; значки намальовані для 13 іконок FontAwesome
-  будинку, незнайома — «!», не вміщаються — «+N»; ліворуч мікрофон, поки Клавдія слухає.
-  Стан тривог — `/api/apps/status` раз на 30 с (`ctrl.c`).
-- **Яскравість** 0–100 окремо вдень і вночі (`brightDay` 100 / `brightNight` 0): веб, `cfg set bday|bnight`,
-  голосом — дія `brightness` (рівень поточного періоду або названого «вдень»/«вночі»; «яскравіше/тьмяніше»
-  ±20). Ніч — межі з контролера (`night_start`/`night_end`, типово 23–8). Заряд пікселя (pre-charge) і VCOMH —
-  трьома рівними щаблями (0–33 найтемніший, 34–66, 67–100), контраст усередині щабля — від 0x08 до 0xFF
-  (раніше найтемніший щабель був лише при 0, і 1–49 % світили однаково). Перевірено на залізі (2026-11-19):
-  мінімально видимий рівень — 8 %, максимум — 100 %, 0 — дисплей фактично вимкнено; користувача влаштовує.
-- **Проти вигорання** — раз на хвилину зсув зображення на 1 px по колу з 9 положень.
-
-## Далі
-
-- (зроблено) відповідь Groq ~0,9 с: TLS відкривається одразу після WAKE, надсилається лише мова ±0,25 с.
-- (зроблено) власне слово «Клавдія»; живі хибні спрацювання — дописати в негатив (`rec`) і дотренувати.
-- (зроблено) розбір команди ШІ і дії на контролері; увімкнути `ctrlActions` після живої перевірки.
-- (зроблено) озвучення відповіді: Gemini Live + MAX98357A, кеш фраз.
-- Голосові оголошення тривог контролера (двері, 220 В) з тихими годинами.
+Internal RAM after esp-sr, Wi-Fi and TFLite Micro is ~15–20 KB and fragmented. So: new tasks get their stacks in
+PSRAM; large static arrays live in PSRAM (`heap_caps_calloc`), not in `.bss`; cJSON allocates in PSRAM. Tasks
+with a PSRAM stack cannot write flash — flash writes go through the speech cache writer task
+(`configSaveLater`). `components/esp_websocket_client/` is a local copy of `espressif/esp_websocket_client` 1.8.0
+whose only change is creating its task with a PSRAM stack (`xTaskCreatePinnedToCoreWithCaps`, marked
+"voicenode") — the stock one needs 6 KB of contiguous internal RAM, and without it Klavdia listened and thought
+but stayed silent.

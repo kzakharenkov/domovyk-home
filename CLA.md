@@ -1,12 +1,13 @@
 # Domovyk Individual Contributor License Agreement
 
-> **Draft — to be reviewed by a lawyer before the repository goes public.**
+Version 1.0, 1 December 2026.
 
 By signing this agreement (via the CLA Assistant check on your pull request) you, the contributor, agree to
 the following terms for every contribution you submit to the Domovyk project
 (https://github.com/kzakharenkov/domovyk-home), now or in the future.
 
-1. **Definitions.** "We" means Kirill Zakharenkov, the copyright holder and maintainer of Domovyk.
+1. **Definitions.** "We" means Kirill Zakharenkov and Mykhailo Virych, the joint copyright holders and maintainers of
+   Domovyk, acting together or each on behalf of both.
    "Contribution" means any code, design, documentation or other material you submit to the project.
 
 2. **You keep your copyright.** You retain all rights to your Contribution and may use it in any way.

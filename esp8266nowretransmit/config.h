@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #ifndef CONF
 #define CONF
 
@@ -29,14 +29,18 @@
   #define PROVISION_BUTTON 0
   #define RELAY_EXIST
   #define DS_PIN 3
-  #define DEVICE_TYPE 2
+  // Тип у HELLO (device_types.json): 3 — «ESP Relay». Було 2 — це «KWS Meter» (RS-485): майстер показував реле
+  // як лічильник і додав би з параметрами лічильника (2026-12-08)
+  #define DEVICE_TYPE 3
 #endif
 
 #ifdef VER3  // Датчик дверей
-  #define RELAY_PIN 2
+  // GPIO2 — SENS_EN: живлення виносного датчика на J3 через Q8 AO3403 (LOW — увімкнено). Раніше тут лишався
+  // «реле» зі старого варіанта (HIGH на старті) — Q8 був закритий, DS18B20 на J3 без живлення (2026-12-07)
+  #define SENS_EN_PIN 2
   #define PROVISION_BUTTON 16
-  #define RELAY_EXIST
   #define DS_PIN 13
+  #define DS_CONV_10BIT 200   // мс: вимір DS18B20 з 10-бітною точністю (0,25 °C), за даташитом 187,5
 
   #define POWER_PIN 12        // DONE U1 TPL5110; HIGH через D3 тримає EN U5 (провізія)
   #define CONTACT_PIN 14
@@ -45,7 +49,11 @@
   // Що підключено до контакту. Поки тип не читається з R36/R37 (SDA/SCL) — задається тут
   #define SENSOR_DOOR  1      // контакт дверей J2: шле стан контакту
   #define SENSOR_SHOCK 2      // датчик струсу SW5 («кіт»): шле лише факт події
+  // Можна задати й ззовні (-DSENSOR_KIND=1 при збірці). Образ для сайту — SENSOR_DOOR: детектор подій
+  // контролера (appdetector) зважає лише на факт пакета, тож той самий образ годиться і для «кота»
+  #ifndef SENSOR_KIND
   #define SENSOR_KIND SENSOR_SHOCK
+  #endif
 
   // Напруга батареї: дільник R24/R25 (1 М / 220 к) на ADC. З рев. E від 2026-11-11 він живиться
   // від EN — є лише, поки модуль увімкнений (у провізії EN тримає D3 від GPIO12 — там ~3,0 В)

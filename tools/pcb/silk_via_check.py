@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 """Шовкографія над перехідними отворами — DRC KiCad цього не ловить (перехідні під маскою).
     "C:\\Program Files\\KiCad\\8.0\\bin\\python.exe" tools/pcb/silk_via_check.py <плата.kicad_pcb> [запас_мм=0.1]
 

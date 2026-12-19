@@ -1,0 +1,52 @@
+# Авторство й ліцензії файлів без власного заголовка (специфікація REUSE 3.2, https://reuse.software).
+# Файли коду мають заголовок SPDX самі (tools/publish/add_spdx.py у приватному репозиторії) — він важливіший.
+# Перевірка: `reuse lint` у корені репозиторію.
+version = 1
+
+# Прошивки, веб-інтерфейс, інструменти: сторінки, конфіги, CMake, шрифти й модель слова активації
+[[annotations]]
+path = ["controller_s3/**", "WebPages/**", "esp8266nowretransmit/**", "voicenode/**", "tools/**", "sd-template/**/*.json", "sd-template/README.md", "sd-template/README.uk.md"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Kirill Zakharenkov, Mykhailo Virych"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# Сторонні компоненти голосового вузла — під власними ліцензіями (заголовки й LICENSE у їхніх теках)
+[[annotations]]
+path = ["voicenode/components/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "Espressif Systems (Shanghai) Co. Ltd. and The TensorFlow Authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ["voicenode/components/microfrontend/kissfft/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2003-2010 Mark Borgerding"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+# Font Awesome Free 6.5.0 на сторінках контролера: шрифт solid без змін, стилі й перелік для пошуку — з його метаданих
+[[annotations]]
+path = ["WebPages/fa.css", "WebPages/fa-solid.woff2", "WebPages/fa-search.js", "WebPages/fa-LICENSE.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "2023 Fonticons, Inc."
+SPDX-License-Identifier = "CC-BY-4.0 AND OFL-1.1 AND MIT"
+
+# Хмарна частина (Google Apps Script)
+[[annotations]]
+path = ["apps-script/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Kirill Zakharenkov, Mykhailo Virych"
+SPDX-License-Identifier = "AGPL-3.0-or-later"
+
+# Плати й схеми
+[[annotations]]
+path = ["hardware/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Kirill Zakharenkov, Mykhailo Virych"
+SPDX-License-Identifier = "CERN-OHL-S-2.0"
+
+# Документація, звуки, зображення, тексти в корені
+[[annotations]]
+path = ["docs/**", "sd-template/audio/**", "README.md", "CONTRIBUTING.md", "CLA.md", "TRADEMARK.md", "NOTICE", "LICENSE", "REUSE.toml", "CITATION.cff", ".github/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Kirill Zakharenkov, Mykhailo Virych"
+SPDX-License-Identifier = "CC-BY-SA-4.0"

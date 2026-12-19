@@ -1,17 +1,19 @@
-# Шаблон SD-карти
+# Controller file template
 
-Чисті конфігурації для нового контролера (без даних конкретного будинку). Разом із веб-сторінками
-(`WebPages/` → `web/`) і звуками (`audio/`) з них збирається архів SD-карти релізу.
+> Українською: [README.uk.md](README.uk.md)
 
-| Файл | Що в ньому |
+Clean configs for a new controller (no data of any particular house). Together with the web pages
+(`WebPages/` → `web/`) and the sounds (`audio/`) they make up a release's file set (`sd/` in the release, signed
+manifest): an empty controller downloads it by itself into its flash (LittleFS) after the first start.
+
+| File | Contents |
 |---|---|
-| `settings.json` | нічний / денний режим, широта й довгота (типово — Київ; змініть на свої для прогнозу сонця) |
-| `security_settings.json` | Wi-Fi, PIN, токени Telegram / Google / погоди — **порожні**; Wi-Fi задається при прошивці з браузера, PIN — при першому вході |
-| `apps.json`, `devices.json`, `controls.json`, `scheduler.json`, `provision.json`, `controllers.json`, `solar.json` | порожні списки; системні пристрої (детектори мережі тощо) контролер створює сам |
-| `apps_catalog.json`, `device_types.json` | каталоги типів застосунків і пристроїв — копії з робочого контролера |
-| `debug_settings.json` | журнал на SD, лише тег CORE |
+| `settings.json` | night / day mode, latitude and longitude (Kyiv by default; set your own for the solar forecast — the first-login wizard does it) |
+| `security_settings.json` | Wi-Fi, PIN, Telegram and Google tokens — **empty**; Wi-Fi is set when flashing from the browser, the PIN at the first login |
+| `apps.json`, `devices.json`, `controls.json`, `scheduler.json`, `provision.json`, `controllers.json`, `solar.json` | empty lists; the controller creates the system devices (mains detectors, etc.) by itself |
+| `apps_catalog.json`, `device_types.json` | catalogues of app and device types |
+| `debug_settings.json` | log to a file in flash, CORE tag only |
 
-Карта — FAT32; файли — у корінь. Конфіги з цієї теки контролер **ніколи не перезаписує** під час
-автовідновлення файлів, лише створює, якщо файлу немає.
-
-Оновлювати каталоги: `apps_catalog.json` і `device_types.json` — копіювати з `SD card/` після змін у каталозі.
+The files go to the root of the file system. When repairing files from a release, the controller **never
+overwrites** these configs — it only creates them if a file is missing. (The folder name is historical: the
+earlier ESP32 controller kept these files on an SD card; the ESP32-S3 has none.)

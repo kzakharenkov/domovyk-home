@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #pragma once
 
 #include <stdbool.h>
@@ -13,6 +13,10 @@
 
 #define CFG_URL_MAX        128
 #define CFG_MODEL_MAX      48
+#define NEWS_URLS_MAX      3
+#define NEWS_URLS_LEN      (NEWS_URLS_MAX * CFG_URL_MAX + 8)
+#define NEWS_TOPICS_DEF    "безпека й війна, енергетика й відключення світла, економіка й ціни, важливі рішення влади; " \
+                           "без кримінальної хроніки, спорту й світських новин"
 
 typedef enum {
     WAKE_WAKENET = 0,   // WakeNet9 «Hi ESP»
@@ -25,6 +29,7 @@ typedef enum {
 // видаляється). last — коли востаннє дзвонив (UTC): після перезавантаження не дзвонити вдруге
 typedef struct {
     bool         used;
+    bool         off;          // вимкнено на сторінці (лишається в переліку, не дзвонить)
     uint8_t      hour, min;
     uint8_t      days;
     int64_t      last;
@@ -54,6 +59,12 @@ typedef struct {
     int          brightNight;          // яскравість дисплея вночі 0–100 (0 — ледь світиться)
     AlarmCfg     alarms[ALARM_MAX];
     int          alarmVolume;          // гучність будильника наприкінці наростання, 0–100
+    bool         alarmBrief;           // після «досить» — ранкове зведення (false — лише «Добре»)
+    bool         unsureBeep;           // сигнал «не почула» після слова без фрази (хибні спрацювання дзенькали)
+    char         newsUrls[NEWS_URLS_LEN];  // RSS/Atom, до NEWS_URLS_MAX адрес через пробіл чи новий рядок; "" — без новин
+    int          newsMin;              // як часто забирати стрічки, хв
+    char         newsTopics[512];      // що вважати важливим (для ШІ); кирилиця — 2 байти на літеру
+    bool         newsBrief;            // 2–3 головні новини в ранковому зведенні
 } VoiceConfig;
 
 // Монтує LittleFS і читає файл (або стартовий). Помилка ФС — працюємо на стартовому.

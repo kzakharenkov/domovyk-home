@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #pragma once
 
 #include <stdbool.h>
@@ -54,6 +54,11 @@ void ctrlPrint(void);
 // «fa-» (car, door-open…). Повертає кількість (може бути більше за max — заповнено перші max)
 #define CTRL_ICON_MAX 32
 int ctrlAlerts(char icons[][CTRL_ICON_MAX], int max);
+// Ті самі тривоги назвами застосунків (сторінка Клавдії; під блокуванням знімка)
+typedef void (*CtrlAlertCb)(void *ctx, const char *label);
+void ctrlAlertList(CtrlAlertCb cb, void *ctx);
+// Головний контролер відповідав за останні ~1,5 хв
+bool ctrlOnline(void);
 
 // Час і межі ночі з контролера (localtime); false — ще немає знімка
 bool ctrlLocalTime(int64_t *utc, int *nightStart, int *nightEnd);

@@ -1,5 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 # Тренування слова активації «Клавдія» (microWakeWord) на звичайному комп'ютері, без Colab.
 # Та сама схема, що й у klavdia_microwakeword.ipynb. Кожен етап пропускається, якщо вже зроблений,
 # тож після збою досить запустити скрипт ще раз.

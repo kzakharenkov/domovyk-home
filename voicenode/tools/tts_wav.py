@@ -1,5 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 # Звук голосом Клавдії у WAV: нода озвучує фрази (консоль «say -r» — окрема TTS-модель Gemini, повний
 # звук), розділ ttscache вичитується через USB (esptool, ~1 хв, нода після цього перезавантажується),
 # записи фраз → WAV моно 16 біт (типово 16 кГц, як «SD card/audio/*.wav»; --rate 24000 — без

@@ -100,12 +100,21 @@ button {
 <body>
 
 <header>
-  <button class="header-back" onclick="history.back()">
+  <button class="header-back" onclick="goHome()">
     <i class="fas fa-arrow-left"></i>
   </button>
   <i class="fas fa-bolt"></i>
   Енергоменеджер
+  <span data-i18n-slot></span>
 </header>
+<script>
+// «Назад» — на дешборд: сторінки хмари відкриваються повним переходом у фреймі Google, тож
+// history.back() там нікуди не веде. Усі сторінки на один рівень нижче дешборда
+function goHome() {
+  const u = <?!= JSON.stringify(APP_URL).split('/').join('\\/') ?>;
+  try { top.location.href = u; } catch (e) { location.href = u; }
+}
+</script>
 
 <div class="container container-narrow">
   <div class="card">
@@ -164,6 +173,21 @@ button {
   <div class="setting-row">
     <label>Батарея «повна» (для калібрування), %</label>
     <input id="fullSocPercent" type="number" step="1" min="50" max="100">
+  </div>
+
+  <div class="setting-row">
+    <label>Аварійний резерв, % (нижче — заряд удень за денним тарифом)</label>
+    <input id="hardReservePercent" type="number" step="1" min="0" max="100">
+  </div>
+
+  <div class="setting-row">
+    <label>Тариф удень, грн/кВт·год</label>
+    <input id="tariffDay" type="number" step="0.01" min="0">
+  </div>
+
+  <div class="setting-row">
+    <label>Тариф уночі, грн/кВт·год</label>
+    <input id="tariffNight" type="number" step="0.01" min="0">
   </div>
 
   <button onclick="saveConfig()">
@@ -371,7 +395,16 @@ async function saveConfig()
       Number(document.getElementById('reserveSocPercent').value),
 
     fullSocPercent:
-      Number(document.getElementById('fullSocPercent').value)
+      Number(document.getElementById('fullSocPercent').value),
+
+    hardReservePercent:
+      Number(document.getElementById('hardReservePercent').value),
+
+    tariffDay:
+      Number(document.getElementById('tariffDay').value),
+
+    tariffNight:
+      Number(document.getElementById('tariffNight').value)
   };
 
   // потужність змінили — старі масиви з нахилом/азимутом більше не діють
@@ -443,6 +476,15 @@ async function init()
 
     document.getElementById('fullSocPercent').value =
       cfg.fullSocPercent ?? 98;
+
+    document.getElementById('hardReservePercent').value =
+      cfg.hardReservePercent ?? 20;
+
+    document.getElementById('tariffDay').value =
+      cfg.tariffDay ?? 5.12;
+
+    document.getElementById('tariffNight').value =
+      cfg.tariffNight ?? 2.56;
 
 
     renderDecisionPanel(status);

@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #include <Arduino.h>
 #include <ESP8266WiFi.h>
 #include <espnow.h>
@@ -107,6 +107,13 @@ void sendState()
     pkt.nodeId = cfg.nodeId;
     pkt.value = relayState;
     pkt.fvalue[0] = temperature;
+#ifdef VER3
+    // ті самі поля, що й у події: стан контакту, батарея, температура J3
+    pkt.value = getEventState();
+    pkt.fvalue[0] = pkt.value;
+    pkt.fvalue[1] = batteryVoltage();
+    pkt.fvalue[2] = sensorTemperature();
+#endif
 #ifdef SOLAR
     // Ті самі поля, що й у старій прошивці esp8266solar: прив'язки val0..val2
     // у devices.json вузла лишаються чинними
@@ -178,6 +185,7 @@ void sendEvent(uint8_t state)
     pkt.fvalue[0] = (float)state;
 #ifdef VER3
     pkt.fvalue[1] = batteryVoltage();   // напруга батареї, В (R24/R25 на ADC) → параметр val1
+    pkt.fvalue[2] = sensorTemperature();   // виносний DS18B20 на J3, °C → val2; NAN — сенсора немає
 #endif
 
     sendPacketV3(broadcastMac, pkt);

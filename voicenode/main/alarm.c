@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #include "alarm.h"
 
 #include <math.h>
@@ -241,8 +241,9 @@ static void alarmTask(void *arg) {
             time_t occ = lastOccurrence(al, now);
             if (!occ || occ <= al->last) continue;      // уже дзвонив (або заведено пізніше)
             al->last = occ;
-            if (!al->days) al->used = false;            // разовий — один раз
             changed = true;
+            if (al->off) continue;                      // вимкнений: час іде, але не дзвонить
+            if (!al->days) al->used = false;            // разовий — один раз
             if (now - occ <= ALARM_LATE_S) due = i;
             else printf("БУДИЛЬНИК %02d:%02d пропущено (запізнення %lld хв)\n", al->hour, al->min,
                         (long long)(now - occ) / 60);
@@ -278,9 +279,41 @@ bool alarmRinging(void) {
 bool alarmAnyEnabled(void) {
     bool any = gSnoozeDue != 0;
     VoiceConfig *c = configLock();
-    for (int i = 0; i < ALARM_MAX && !any; i++) any = c->alarms[i].used;
+    for (int i = 0; i < ALARM_MAX && !any; i++) any = c->alarms[i].used && !c->alarms[i].off;
     configUnlock(false);
     return any;
+}
+
+// Наступний момент дзвінка будильника > now (UTC); 0 — немає
+static time_t nextOccurrence(const AlarmCfg *al, time_t now) {
+    struct tm t;
+    localtime_r(&now, &t);
+    t.tm_hour = al->hour;
+    t.tm_min = al->min;
+    t.tm_sec = 0;
+    t.tm_isdst = -1;
+    for (int ahead = 0; ahead < 8; ahead++) {
+        struct tm c = t;
+        c.tm_mday += ahead;
+        time_t occ = mktime(&c);
+        if (occ <= now) continue;
+        if (!al->days || (al->days & (1 << c.tm_wday))) return occ;
+    }
+    return 0;
+}
+
+time_t alarmNext(void) {
+    time_t now = time(NULL), best = gSnoozeDue;
+    if (now < 1700000000) return 0;
+    VoiceConfig *c = configLock();
+    for (int i = 0; i < ALARM_MAX; i++) {
+        const AlarmCfg *al = &c->alarms[i];
+        if (!al->used || al->off) continue;
+        time_t occ = nextOccurrence(al, now);
+        if (occ && (!best || occ < best)) best = occ;
+    }
+    configUnlock(false);
+    return best;
 }
 
 void alarmDescribe(char *out, size_t size) {
@@ -292,8 +325,8 @@ void alarmDescribe(char *out, size_t size) {
         if (!al->used) continue;
         char d[48];
         daysText(al->days, d, sizeof(d));
-        o += snprintf(out + o, o < size ? size - o : 0, "%sb%d %02d:%02d %s", o ? "; " : "Будильники: ", i + 1,
-                      al->hour, al->min, d);
+        o += snprintf(out + o, o < size ? size - o : 0, "%sb%d %02d:%02d %s%s", o ? "; " : "Будильники: ", i + 1,
+                      al->hour, al->min, d, al->off ? " (вимкнено на сторінці)" : "");
     }
     int vol = c->alarmVolume;
     configUnlock(false);
@@ -389,6 +422,7 @@ bool alarmAction(const cJSON *a, bool *handled, char *msg, size_t msgSize) {
         if (slot >= 0) {
             AlarmCfg *al = &c->alarms[slot];
             al->used = true;
+            al->off = false;
             al->hour = h;
             al->min = m;
             al->days = days;

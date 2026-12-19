@@ -104,21 +104,54 @@
   font-size: .8em;
 }
 
+.schedule-src {
+  color: #00796b;
+}
+
+.schedule-offline {
+  border-left-color: #e0a800;
+}
+
+.schedule-error {
+  background: #fdecea;
+  color: #b71c1c;
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+}
+
 @media (max-height: 700px) {
   .modal { max-height: 95vh; }
 }
 
+.field-hint {
+  font-size: 12px;
+  color: #6d4c41;
+  background: #fff3e0;
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-top: 6px;
+}
 </style>
 </head>
 <body>
 
 <header>
-  <button class="header-back" onclick="history.back()">
+  <button class="header-back" onclick="goHome()">
     <i class="fas fa-arrow-left"></i>
   </button>
   <i class="fas fa-calendar-days"></i>
   Планувальник
+  <span data-i18n-slot></span>
 </header>
+<script>
+// «Назад» — на дешборд: сторінки хмари відкриваються повним переходом у фреймі Google, тож
+// history.back() там нікуди не веде. Усі сторінки на один рівень нижче дешборда
+function goHome() {
+  const u = <?!= JSON.stringify(APP_URL).split('/').join('\\/') ?>;
+  try { top.location.href = u; } catch (e) { location.href = u; }
+}
+</script>
 
 <div class="container">
 
@@ -128,6 +161,8 @@
       Додати подію
     </button>
   </div>
+
+  <div id="scheduleError" class="schedule-error" style="display:none"></div>
 
   <div id="scheduleList" class="schedule-list"></div>
 
@@ -150,6 +185,33 @@
   </label>
 </div>
 
+    <div id="controllerField" class="field" style="display:none">
+      <label>Контролер</label>
+      <select id="eventController" onchange="onControllerChange()"></select>
+    </div>
+
+    <div class="field">
+      <label>Що робить</label>
+      <select id="eventKind" onchange="updateKind()">
+        <option value="relay">Перемикач (контрол)</option>
+        <option value="thermo">Термостат: задана температура</option>
+      </select>
+      <div id="kindHint" class="field-hint" style="display:none">На цьому контролері немає термостатів — лише перемикачі.</div>
+    </div>
+
+    <div id="thermoFields" style="display:none">
+      <div class="field">
+        <label>Кімната (термостат)</label>
+        <select id="eventRoom"></select>
+      </div>
+      <div class="field">
+        <label>Температура, °C</label>
+        <input id="eventTemp" type="number" min="5" max="30" step="0.5" value="21">
+        <div class="field-hint">На цей час замість заданої вдень / вночі. 5 °C — не гріти. Морозна надбавка компенсації додається. Після кінця — знову день / ніч.</div>
+      </div>
+    </div>
+
+    <div id="relayFields">
     <div class="field">
       <label>Контрол</label>
       <select id="eventControl"></select>
@@ -169,6 +231,7 @@
         <option value="0">Виключити</option>
         <option value="1">Включити</option>
       </select>
+    </div>
     </div>
 
     <div class="field">
@@ -226,6 +289,8 @@
       </div>
     </div>
 
+    <div id="editorError" style="display:none;color:#c62828;font-weight:600;margin:4px 0 8px"></div>
+
     <div class="modal-actions">
       <button class="btn btn-secondary" onclick="closeEditor()">
         Скасувати
@@ -272,20 +337,77 @@
 
 <script>
 
-const CONTROLLER_ID =
-  <?!= JSON.stringify(controllerId) ?>;
+// Розклади всіх контролерів хмари одним списком з міткою контролера. Нова подія — на вибраному контролері,
+// керування — лише його; контролер наявної події не змінюється. Збереження — командою в чергу того
+// контролера (застосує з наступним обміном). Контролер, що мовчить понад 10 хв, — рядком, без подій:
+// зміни до нього не дійдуть.
+const STALE_MIN = 10;
 
-let schedules = [];
-let controls = [];
-let editIndex = -1;
-let pendingDeleteIndex = -1;
+let sources = [];          // {id, name, ok, ageMin, controls:[], events:[]}
+let editSrc = -1;
+let editId = null;
+let editOrig = null;
+let pendingDelete = null;
+
+function gs(fn, ...args) {
+  return new Promise((resolve, reject) => {
+    google.script.run
+      .withSuccessHandler(resolve)
+      .withFailureHandler(reject)
+      [fn](...args);
+  });
+}
+
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function staleAgo(min) {
+  if (min < 60) return min + ' хв';
+  if (min < 48 * 60) return Math.round(min / 60) + ' год';
+  return Math.round(min / 1440) + ' дн';
+}
+
+async function loadData() {
+
+  let list = [];
+  try { list = await gs('serverGetControllers') || []; } catch (e) { console.error(e); }
+
+  sources = list.map(c => ({
+    id: c.id, name: c.name || c.id, ageMin: c.ageMin,
+    ok: !(c.ageMin != null && c.ageMin > STALE_MIN),
+    controls: [], thermos: [], events: []
+  }));
+
+  await Promise.all(sources.filter(s => s.ok).map(async src => {
+    try {
+      const data = await gs('serverGetSchedulerData', src.id);
+      src.controls = data.controls || [];
+      src.thermos = data.thermos || [];
+      src.events = data.events || [];
+    } catch (e) {
+      console.error(e);
+      src.ok = false;
+    }
+  }));
+
+  fillControllerSelect();
+  renderSchedules();
+}
 
 function renderSchedules() {
 
   const list = document.getElementById('scheduleList');
   list.innerHTML = '';
 
-  schedules.forEach((ev, index) => {
+  const multi = sources.length > 1;
+
+  const items = [];
+  sources.forEach((src, si) => { if (src.ok) src.events.forEach(ev => items.push({ si, ev })); });
+  items.sort((a, b) => String(a.ev.startTime || '').localeCompare(String(b.ev.startTime || '')));
+
+  items.forEach(({ si, ev }) => {
 
     const card = document.createElement('div');
     card.className = 'schedule-card';
@@ -300,35 +422,31 @@ function renderSchedules() {
       ? `${ev.durationMinutes} хв`
       : ev.endTime;
 
-const enabledBadge = ev.enabled !== false
-  ? '<span style="color:#2e7d32"><i class="fas fa-check-circle"></i> Активна</span>'
-  : '<span style="color:#999"><i class="fas fa-pause-circle"></i> Вимкнена</span>';
+    const enabledBadge = ev.enabled !== false
+      ? '<span style="color:#2e7d32"><i class="fas fa-check-circle"></i> Активна</span>'
+      : '<span style="color:#999"><i class="fas fa-pause-circle"></i> Вимкнена</span>';
 
     card.innerHTML = `
-    <div class="schedule-row">
-    ${enabledBadge}
-  </div>
+      <div class="schedule-row">
+        ${enabledBadge}
+      </div>
 
-<div class="schedule-header">
+      <div class="schedule-header">
 
-  <div class="schedule-title">
-    ${ev.name}
-  </div>
+        <div class="schedule-title" data-i18n-skip>
+          ${escapeHtml(ev.name)}
+        </div>
 
-  <label class="switch">
-    <input
-      type="checkbox"
-      ${ev.enabled !== false ? 'checked' : ''}
-      onchange="toggleEventEnabled(${index}, this.checked)"
-    >
-    <span class="slider"></span>
-  </label>
+        <label class="switch">
+          <input type="checkbox" ${ev.enabled !== false ? 'checked' : ''}>
+          <span class="slider"></span>
+        </label>
 
-</div>
+      </div>
 
       <div class="schedule-row">
         <i class="fas fa-clock"></i>
-        ${ev.startTime} → ${endText}
+        ${escapeHtml(ev.startTime)} → ${escapeHtml(endText)}
       </div>
 
       <div class="schedule-row">
@@ -336,29 +454,39 @@ const enabledBadge = ev.enabled !== false
         ${daysText}
       </div>
 
-      <div class="schedule-row">
+      ${ev.kind === 'thermo' ? `<div class="schedule-row">
+        <i class="fas fa-temperature-half" style="color:#e65100"></i>
+        <span data-i18n-skip>${escapeHtml(ev.appLabel || ev.app)}</span> →
+        ${Number(ev.temp) <= 5 ? 'не гріти' : escapeHtml(String(ev.temp).replace('.', ',')) + ' °C'}
+      </div>` : `<div class="schedule-row" data-i18n-skip>
         <i class="fas fa-power-off"></i>
-        ${ev.controlLabel}
-      </div>
+        ${escapeHtml(ev.controlLabel)}
+      </div>`}
+
+      ${multi ? `<div class="schedule-row schedule-src" data-i18n-skip>
+        <i class="fas fa-server"></i>
+        ${escapeHtml(sources[si].name)}
+      </div>` : ''}
 
       <div class="schedule-actions">
 
-        <button class="btn btn-primary"
-          onclick="editEvent(${index})">
+        <button class="btn btn-primary">
           <i class="fas fa-pen"></i>
         </button>
 
-        <button class="btn btn-danger"
-          onclick="deleteEvent(${index})">
+        <button class="btn btn-danger">
           <i class="fas fa-trash"></i>
         </button>
 
       </div>
     `;
 
-     // ===== DISABLED STYLE =====
-    if (ev.enabled === false) {
+    card.querySelector('.switch input').onchange = e => toggleEventEnabled(si, ev, e.target.checked);
+    card.querySelector('.btn-primary').onclick = () => editEvent(si, ev);
+    card.querySelector('.btn-danger').onclick = () => deleteEvent(si, ev);
 
+    // ===== DISABLED STYLE =====
+    if (ev.enabled === false) {
       card.style.opacity = '0.55';
       card.style.filter = 'grayscale(0.15)';
     }
@@ -366,14 +494,116 @@ const enabledBadge = ev.enabled !== false
     list.appendChild(card);
   });
 
+  // контролери без зв'язку — рядком, без подій
+  sources.forEach(src => {
+    if (src.ok) return;
+    const card = document.createElement('div');
+    card.className = 'schedule-card schedule-offline';
+    const row = document.createElement('div');
+    row.className = 'schedule-row';
+    const name = document.createElement('b');
+    name.setAttribute('data-i18n-skip', '');
+    name.textContent = src.name;
+    const text = document.createElement('span');
+    text.textContent = src.ageMin != null ? 'немає зв\'язку ' + staleAgo(src.ageMin) : 'немає зв\'язку';
+    row.append('Контролер ', name, ' — ', text);
+    card.appendChild(row);
+    list.appendChild(card);
+  });
+}
+
+function fillControllerSelect() {
+
+  const select = document.getElementById('eventController');
+  select.innerHTML = '';
+
+  sources.forEach((src, si) => {
+    if (!src.ok) return;
+    const option = document.createElement('option');
+    option.value = si;
+    option.textContent = src.name;
+    option.setAttribute('data-i18n-skip', '');
+    select.appendChild(option);
+  });
+
+  document.getElementById('controllerField').style.display =
+    sources.filter(s => s.ok).length > 1 ? 'block' : 'none';
+}
+
+function fillControls(si) {
+
+  const select = document.getElementById('eventControl');
+  select.innerHTML = '';
+
+  (sources[si]?.controls || []).forEach(ctrl => {
+    const option = document.createElement('option');
+    option.value = ctrl.key;
+    option.textContent = ctrl.label;
+    select.appendChild(option);
+  });
+}
+
+function onControllerChange() {
+  editSrc = Number(document.getElementById('eventController').value);
+  fillControls(editSrc);
+  fillKinds(editSrc, document.getElementById('eventKind').value);
+}
+
+// «Термостат: задана температура» — лише на контролері, що її приймає (S3 з 2.0.1): кімнати — застосунки з base
+function fillKinds(si, kind) {
+  const thermos = sources[si]?.thermos || [];
+  const sel = document.getElementById('eventKind');
+  sel.querySelector('option[value="thermo"]').disabled = !thermos.length;
+  sel.querySelector('option[value="thermo"]').hidden = !thermos.length;
+  sel.value = kind === 'thermo' && thermos.length ? 'thermo' : (kind || sel.value);
+  if (sel.value === 'thermo' && !thermos.length) sel.value = 'relay';
+  document.getElementById('kindHint').style.display = thermos.length ? 'none' : 'block';
+
+  const room = document.getElementById('eventRoom');
+  room.innerHTML = '';
+  thermos.forEach(t => {
+    const o = document.createElement('option');
+    o.value = t.id;
+    o.textContent = t.label;
+    o.setAttribute('data-i18n-skip', '');
+    room.appendChild(o);
+  });
+  updateKind();
+}
+
+function updateKind() {
+  const thermo = document.getElementById('eventKind').value === 'thermo';
+  document.getElementById('thermoFields').style.display = thermo ? 'block' : 'none';
+  document.getElementById('relayFields').style.display = thermo ? 'none' : 'block';
+}
+
+function showError(text) {
+  const el = document.getElementById('scheduleError');
+  el.textContent = text;
+  el.style.display = text ? 'block' : 'none';
 }
 
 function openEditor() {
 
-  editIndex = -1;
+  const firstOk = sources.findIndex(s => s.ok);
+  if (firstOk < 0) {
+    showError('Немає контролерів на зв\'язку');
+    return;
+  }
+
+  editSrc = firstOk;
+  editId = null;
+  editOrig = null;
 
   document.getElementById('editorTitle').textContent =
     'Нова подія';
+
+  const sel = document.getElementById('eventController');
+  sel.disabled = false;
+  sel.value = String(firstOk);
+  fillControls(firstOk);
+  fillKinds(firstOk, 'relay');
+  document.getElementById('editorError').style.display = 'none';
 
   document.getElementById('eventEnabled').checked = true;
   document.getElementById('eventName').value = '';
@@ -414,21 +644,46 @@ function getSelectedDays() {
     .map(el => Number(el.dataset.day));
 }
 
+function sameEvent(e, id, orig) {
+  return id != null ? e.id === id : JSON.stringify(e) === orig;
+}
+
+// Зміна розкладу одного контролера: локальна копія → черга команд. Знімок контролера оновлюється лише
+// з наступним обміном, тож наступні зміни будуються на локальній копії, а не на старому знімку
+async function mutateSchedule(si, change) {
+
+  const src = sources[si];
+  const events = change(src.events.map(e => Object.assign({}, e)));
+
+  try {
+    await gs('serverqueueSaveScheduler', src.id, events);
+    src.events = events;
+    showError('');
+    return true;
+  } catch (e) {
+    console.error(e);
+    showError('Не вдалося зберегти розклад');
+    return false;
+  }
+}
+
 async function saveEvent() {
+
+  const si = editSrc;
+  const src = sources[si];
+  if (!src) return;
 
   const controlKey = Number(
     document.getElementById('eventControl').value
   );
 
-  const controlObj = controls.find(c => c.key == controlKey);
+  const controlObj = src.controls.find(c => c.key == controlKey);
 
   const event = {
 
-    id: editIndex >= 0
-      ? schedules[editIndex].id
-      : Date.now(),
+    id: editId ?? Date.now(),
 
-  enabled: document.getElementById('eventEnabled').checked,
+    enabled: document.getElementById('eventEnabled').checked,
     name: document.getElementById('eventName').value,
 
     controlKey,
@@ -462,33 +717,83 @@ async function saveEvent() {
     days: getSelectedDays()
   };
 
-  if (editIndex >= 0)
-    schedules[editIndex] = event;
-  else
-    schedules.push(event);
+  // «Термостат: задана температура»: замість контролу — кімната й температура
+  if (document.getElementById('eventKind').value === 'thermo') {
+    const room = document.getElementById('eventRoom');
+    const temp = parseFloat(String(document.getElementById('eventTemp').value).replace(',', '.'));
+    const err = document.getElementById('editorError');
+    err.style.display = 'block';
+    if (!room.value) { err.textContent = 'Оберіть кімнату'; return; }
+    if (isNaN(temp) || temp < 5 || temp > 30) { err.textContent = 'Температура — від 5 до 30 °C'; return; }
+    err.style.display = 'none';
+    ['controlKey', 'controlLabel', 'startAction', 'endAction'].forEach(k => delete event[k]);
+    event.kind = 'thermo';
+    event.app = room.value;
+    event.appLabel = room.selectedOptions[0]?.textContent || room.value;
+    event.temp = temp;
+  }
 
-  await saveSchedulesToServer();
+  const editing = editId != null || editOrig != null;
+  const id = editId, orig = editOrig;
+
+  const ok = await mutateSchedule(si, events => {
+    if (!editing) return events.concat([event]);
+    const i = events.findIndex(e => sameEvent(e, id, orig));
+    if (i >= 0) events[i] = event;
+    else events.push(event);
+    return events;
+  });
+
+  if (!ok) return;
 
   closeEditor();
   renderSchedules();
 }
 
-function editEvent(index) {
+function editEvent(si, ev) {
 
-  const ev = schedules[index];
+  editSrc = si;
+  editId = ev.id ?? null;
+  editOrig = ev.id == null ? JSON.stringify(ev) : null;
 
-  editIndex = index;
+  // контролер наявної події не змінюється: керування — лише його
+  const sel = document.getElementById('eventController');
+  sel.value = String(si);
+  sel.disabled = true;
+  fillControls(si);
+  fillKinds(si, ev.kind === 'thermo' ? 'thermo' : 'relay');
+  document.getElementById('editorError').style.display = 'none';
+  if (ev.kind === 'thermo') {
+    // кімнати, якої вже немає в знімку, — показати як є, щоб збереження її не загубило
+    const room = document.getElementById('eventRoom');
+    if (![...room.options].some(o => o.value === ev.app)) {
+      const o = document.createElement('option');
+      o.value = ev.app; o.textContent = ev.appLabel || ev.app;
+      room.appendChild(o);
+    }
+    room.value = ev.app;
+    document.getElementById('eventTemp').value = ev.temp;
+    // подія термостата лишається подією термостата, навіть якщо у знімку кімнат зараз немає
+    const kindSel = document.getElementById('eventKind');
+    const opt = kindSel.querySelector('option[value="thermo"]');
+    opt.disabled = false; opt.hidden = false;
+    kindSel.value = 'thermo';
+    document.getElementById('kindHint').style.display = 'none';
+    updateKind();
+  }
 
   document.getElementById('eventEnabled').checked =
-   ev.enabled !== false;
+    ev.enabled !== false;
 
   document.getElementById('editorTitle').textContent =
     'Редагування';
 
   document.getElementById('eventName').value = ev.name;
-  document.getElementById('eventControl').value = ev.controlKey;
-  document.getElementById('eventStartAction').value = ev.startAction;
-  document.getElementById('eventEndAction').value = ev.endAction;
+  if (ev.kind !== 'thermo') {
+    document.getElementById('eventControl').value = ev.controlKey;
+    document.getElementById('eventStartAction').value = ev.startAction;
+    document.getElementById('eventEndAction').value = ev.endAction;
+  }
   document.getElementById('startTime').value = ev.startTime;
   document.getElementById('timeMode').value = ev.timeMode;
   document.getElementById('endTime').value = ev.endTime || '00:00';
@@ -521,19 +826,23 @@ function editEvent(index) {
     .classList.add('show');
 }
 
-function deleteEvent(index) {
+function deleteEvent(si, ev) {
 
-  pendingDeleteIndex = index;
+  pendingDelete = { si, id: ev.id ?? null, orig: ev.id == null ? JSON.stringify(ev) : null };
 
   document.getElementById('confirmDeleteModal')
     .classList.add('show');
 }
 
-async function toggleEventEnabled(index, enabled) {
+async function toggleEventEnabled(si, ev, enabled) {
 
-  schedules[index].enabled = enabled;
+  const id = ev.id ?? null, orig = ev.id == null ? JSON.stringify(ev) : null;
 
-  await saveSchedulesToServer();
+  await mutateSchedule(si, events => {
+    const e = events.find(x => sameEvent(x, id, orig));
+    if (e) e.enabled = enabled;
+    return events;
+  });
 
   renderSchedules();
 }
@@ -543,36 +852,21 @@ function closeDeleteModal() {
   document.getElementById('confirmDeleteModal')
     .classList.remove('show');
 
-  pendingDeleteIndex = -1;
+  pendingDelete = null;
 }
 
 async function confirmDeleteEvent() {
 
-  if (pendingDeleteIndex < 0)
+  if (!pendingDelete)
     return;
 
-  schedules.splice(pendingDeleteIndex, 1);
+  const { si, id, orig } = pendingDelete;
 
-  await saveSchedulesToServer();
+  await mutateSchedule(si, events => events.filter(e => !sameEvent(e, id, orig)));
 
   renderSchedules();
 
   closeDeleteModal();
-}
-
-async function saveSchedulesToServer()
-{
-  return new Promise((resolve, reject) => {
-
-    google.script.run
-      .withSuccessHandler(resolve)
-      .withFailureHandler(reject)
-      .serverqueueSaveScheduler(
-        CONTROLLER_ID,
-        schedules
-      );
-
-  });
 }
 
 function formatDays(days) {
@@ -602,69 +896,10 @@ window.onclick = e => {
 
   if (e.target.id === 'editorModal')
     closeEditor();
- if (e.target.id === 'confirmDeleteModal')
-  closeDeleteModal();
+  if (e.target.id === 'confirmDeleteModal')
+    closeDeleteModal();
 };
 
-async function loadData()
-{
-  try
-  {
-    const data =
-      await new Promise((resolve, reject) => {
-
-        google.script.run
-          .withSuccessHandler(resolve)
-          .withFailureHandler(reject)
-          .serverGetSchedulerData(
-            CONTROLLER_ID
-          );
-
-      });
-
-    controls =
-      data.controls || [];
-
-    schedules =
-      data.events || [];
-
-    fillControls();
-    renderSchedules();
-  }
-  catch(err)
-  {
-    console.error(err);
-
-    controls = [];
-    schedules = [];
-
-    renderSchedules();
-  }
-}
-
-function fillControls() {
-
-  const select =
-    document.getElementById('eventControl');
-
-  select.innerHTML = '';
-
-  controls.forEach(ctrl => {
-
-    const option =
-      document.createElement('option');
-
-    option.value =
-      ctrl.key;
-
-    option.textContent =
-      ctrl.label;
-
-    select.appendChild(option);
-
-  });
-
-}
 loadData();
 </script>
 

@@ -1,5 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 # Вивантаження фрезерованої плати для генератора G-коду (cnc_gcode.py).
 # "C:/Program Files/KiCad/8.0/bin/python.exe" cnc_export.py <board.kicad_pcb> <out.json>
 # Мідь кожного шару — полігони в мм (з перезаливкою зон), отвори (центр, ⌀) і контур Edge.Cuts.

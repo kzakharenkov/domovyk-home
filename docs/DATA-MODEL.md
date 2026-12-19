@@ -1,43 +1,49 @@
-# Модель даних
+# Data model
 
-## 0. Принцип: SD-карта як сховище, ОЗП — лише робочий кеш
+> Українською: [uk/DATA-MODEL.md](uk/DATA-MODEL.md)
 
-Оперативної пам'яті на ESP32 **дуже мало** (вільного суцільного heap — десятки КБ,
-і він фрагментується). Тому модель даних побудована так:
+> **Controller: ESP32-S3, firmware 2.x (`controller_s3/`).** There is no SD card: configs, web pages, sounds
+> and logs live in LittleFS in the module's flash (7.9 MB partition). Many names still say "SD" for historical
+> reasons (`sd_manager`, `SdLock`, `sdReplaceFile`, `/api/sdfill/*`) — read them as "the file system".
+> Version numbers 1.1.x below refer to the earlier ESP32 firmware the 2.x line grew from.
 
-| Живе на SD (файли) | Живе в ОЗП (постійно) |
+## 0. Principle: files are the storage, RAM is only a working cache
+
+The ESP32-S3 has **little internal RAM** (tens of KB of free contiguous heap, and it fragments). So the data model
+is built like this:
+
+| Lives in files (LittleFS) | Lives in RAM (permanently) |
 |---|---|
-| Реєстри пристроїв, типи, ESP-NOW-вузли, кандидати провізії | `ValueEntry cache[100]` — значення датчиків |
-| Застосунки (`apps.json`), каталог, розклад | `ControlEntry` — бажаний стан керувань |
-| Усі конфіги, безпекові налаштування | Розпарсені ключі застосунків: `std::vector<*State>` + прапорці `*Dirty` |
-| Історія / діагностичні логи (CSV) | Черги: Telegram (5), аудіо (3), ESP-NOW Rx (5), кандидати |
+| Device registries, types, ESP-NOW nodes, provisioning candidates | `ValueEntry cache[100]` — sensor values |
+| Apps (`apps.json`), catalogue, schedule | `ControlEntry` — desired control state |
+| All configs, security settings | Parsed app keys: `std::vector<*State>` + `*Dirty` flags |
+| History / diagnostic logs (CSV) | Queues: Telegram (5), audio (3), ESP-NOW Rx (5), candidates |
 
-Правила для коду:
+Rules for the code:
 
-- Великі файли (`apps.json`, `devices.json`, `scheduler.json`) **не завантажувати
-  цілком** у `JsonDocument`. Обробляти поелементно через `parseJsonArrayFromFile()`.
-- `StaticJsonDocument` — малий (≤ 2048 байт), на **один** елемент, не на файл;
-  перевіряти `.overflowed()`.
-- Відповіді API — потоково у `Print&` (хелпери в `server_applications.h`).
-- Запис — атомарний: `*.tmp` → `SD.remove` + `rename`.
+- Large files (`apps.json`, `devices.json`, `scheduler.json`) are **never loaded whole** into a
+  `JsonDocument`. Process them element by element with `parseJsonArrayFromFile()`.
+- `StaticJsonDocument` — small (≤ 2048 bytes), for **one** element, not for a file; check `.overflowed()`.
+- API responses are streamed into a `Print&` (helpers in `server_applications.h`).
+- Writes are atomic: `*.tmp` → `sdReplaceFile(tmp, path)`; a read → rewrite → replace cycle runs under
+  `SdLock`.
 
 ### `parseJsonArrayFromFile(path, key, callback)`
 
-`main/sd_manager.cpp`. Знаходить у файлі масив за ключем (`"apps"`, `"devices"`,
-`"events"`, …) і викликає `callback(const String& objJson)` **для кожного об'єкта
-масиву окремо** — у пам'яті одночасно лише один невеликий елемент замість усього
-файлу та всього розпарсеного документа. Це основний спосіб читання конфігів у
-проєкті.
+`controller_s3/sd_manager.cpp`. Finds an array in the file by key (`"apps"`, `"devices"`, `"events"`, …) and calls
+`callback(const String& objJson)` **for each array object separately** — only one small element is in
+memory at a time instead of the whole file and the whole parsed document. This is the main way configs are
+read in the project.
 
-> **Компроміс:** реалізація читає файл побайтово (`file.read()`) і збирає об'єкт
-> через `String +=`, тож при частих викликах (щосекунди / на кожен ESP-NOW-пакет)
-> навантажує SPI і фрагментує heap. У гарячих шляхах кешувати розпарсене в RAM
-> (як у модулях `app*`), а не перечитувати файл щоітерації.
+> **Trade-off:** the implementation reads the file byte by byte (`file.read()`) and builds the object with
+> `String +=`, so frequent calls (every second / on every ESP-NOW packet) load the SPI bus and fragment the
+> heap. In hot paths, cache the parsed data in RAM (as the `app*` modules do) instead of re-reading the file
+> on every iteration.
 
-## 1. Система ключів
+## 1. Keys
 
-Усі значення датчиків і керувань адресуються 32-бітними ключами. Ключі
-**детерміновані** й **захардкоджені** у збережених `*.json` — алгоритми змінювати не можна.
+All sensor values and controls are addressed by 32-bit keys. The keys are **deterministic** and
+**hard-coded** in the saved `*.json` files — the algorithms must not change.
 
 ### `hash32(str)` — djb2
 ```c
@@ -45,111 +51,106 @@ uint32_t h = 5381;
 while (*str) h = ((h << 5) + h) + (uint8_t)(*str);   // h*33 + c
 ```
 
-### `makeDataKey(interface, addr)` — ключ пристрою
-- Для `interface == "ESP"` адреса нормалізується (`normalizeMac`), далі djb2 по рядку.
-- Приклади в `devices.json`: `"kws_1"` → `devkey: 3981579151`.
+### `makeDataKey(interface, addr)` — device key
+- For `interface == "ESP"` the address is normalised (`normalizeMac`), then djb2 over the string.
+- Example in `devices.json`: `"kws_1"` → `devkey: 3981579151`.
 
-### `makeKey(deviceKey, paramName)` — ключ параметра
+### `makeKey(deviceKey, paramName)` — parameter key
 ```c
 uint32_t h = hash32(paramName);
 return deviceKey ^ (h + 0x9e3779b9 + (deviceKey << 6) + (deviceKey >> 2));
 ```
-Приклад: `kws_1` + `"voltage"` → `1521133756` (див. `devices.json → params.voltage`).
+Example: `kws_1` + `"voltage"` → `1521133756` (see `devices.json → params.voltage`).
 
-### `appIdHash(app["id"])` — ключ застосунку
-djb2 по рядку `id` застосунку (напр. `"charger_1779971210690"`). Використовується як
-ключ для збереження **обчислених** застосунком значень (напр. потужність панелей,
-прогноз SOC) назад у кеш через `setValue(appHash, value)`.
+### `appIdHash(app["id"])` — app key
+djb2 over the app's `id` string (e.g. `"charger_1779971210690"`). Used as the key for storing values
+**computed** by the app (e.g. panel power, SOC forecast) back into the cache with `setValue(appHash, value)`.
 
 ---
 
-## 2. Кеш у ОЗП
+## 2. RAM caches
 
 ### `ValueEntry cache[MAX_VALUES = 100]` (`data.h`)
-| Поле | Тип | Опис |
+| Field | Type | Description |
 |---|---|---|
-| `key` | `uint32_t` | ключ параметра |
-| `value` | `float` | останнє значення |
-| `valid` | `bool` | чи було хоч одне валідне значення |
-| `changes` | `bool` | значення змінилось із минулого читання |
-| `online` | `bool` | джерело зараз «живе» |
-| `failCount` | `uint8_t` | послідовні невдалі опитування |
-| `lastSuccessTs` | `uint32_t` | `millis()` останнього успіху |
+| `key` | `uint32_t` | parameter key |
+| `value` | `float` | last value |
+| `valid` | `bool` | at least one valid value has been received |
+| `changes` | `bool` | the value changed since the last read |
+| `online` | `bool` | the source is alive right now |
+| `failCount` | `uint8_t` | consecutive failed polls |
+| `lastSuccessTs` | `uint32_t` | `millis()` of the last success |
 
-API: `getOrCreateEntry`, `getEntry`, `setValue`, `getValue`, `markFail`,
-`processValueTimeout`, `clearAllCache`, `hasChanges`/`clearChanges`.
+API: `getOrCreateEntry`, `getEntry`, `setValue`, `getValue`, `markFail`, `processValueTimeout`,
+`clearAllCache`, `hasChanges`/`clearChanges`.
 
-Слоти (`memory_status.cpp`): кожен параметр із `params` пристрою в `devices.json` і кожен
-застосунок `solar_state` (пише під `appHash`) займає один запис. Зарезервовано = їхня сума,
-але не менше реально зайнятих. `/api/provision/add` не додає пристрій, якщо вільних слотів
-менше, ніж параметрів у його типі (507). Переповнення `getOrCreateEntry` пишеться в лог `CORE`
-раз на 10 хв (раніше параметр мовчки пропадав).
+Slots (`memory_status.cpp`): every parameter in a device's `params` in `devices.json` and every
+`solar_state` app (it writes under `appHash`) takes one entry. Reserved = their sum, but not less than the
+entries actually used. `/api/provision/add` refuses to add a device if there are fewer free slots than
+parameters in its type (507). An overflow in `getOrCreateEntry` is written to the `CORE` log once every
+10 minutes (earlier the parameter silently disappeared).
 
-### `ControlEntry` — кеш керувань
-| Поле | Опис |
+### `ControlEntry` — control cache
+| Field | Description |
 |---|---|
-| `key` | ключ керування (з `devices.json → controls.*`) |
-| `value` | бажаний стан (`0`/`1`, …) |
-| `failCount` | невдалі спроби доставки |
-| `lastSuccessTs` | час підтвердження |
+| `key` | control key (from `devices.json → controls.*`) |
+| `value` | desired state (`0`/`1`, …) |
+| `failCount` | failed delivery attempts |
+| `lastSuccessTs` | time of confirmation |
 
-API: `setControlValue`, `getControlValue`, `getControlEntry`,
-`incrementControlFail`, `clearControlEntry`, `acknowledgeControl`, `HandleControlsCache`.
-Персистенція — `/controls.json` (`saveControl`, `loadControl`, `parseControl`,
-`deleteControl`).
+API: `setControlValue`, `getControlValue`, `getControlEntry`, `incrementControlFail`, `clearControlEntry`,
+`acknowledgeControl`, `HandleControlsCache`. Persistence — `/controls.json` (`saveControl`, `loadControl`,
+`parseControl`, `deleteControl`).
 
 ### `ParamType` (`data.h`)
-| Значення | Тип параметра |
+| Value | Parameter type |
 |---|---|
-| 1 | температура |
-| 2 | напруга |
-| 3 | струм |
-| 4 | потужність |
-| 5 | перемикач (0/1) |
-| 6 | відсоток |
+| 1 | temperature |
+| 2 | voltage |
+| 3 | current |
+| 4 | power |
+| 5 | switch (0/1) |
+| 6 | percent |
 
 ---
 
-## 3. Файли SD-карти
+## 3. Files
 
-> Коренева тека SD ≙ теці `SD card/` у репозиторії.
+> The file system root corresponds to `sd-template/` in the repository (clean configs for a new controller).
 
-Розкладка картки (з прошивки 1.1.30):
+Card layout (since firmware 1.1.30):
 
-| Тека | Вміст |
+| Folder | Contents |
 |---|---|
-| `/` | лише конфіги `*.json` |
-| `/web/` | сторінки `*.html` і `common.css` — корінь сайту |
-| `/audio/` | звуки `*.wav` |
-| `/logs/` | усі `*.csv` |
+| `/` | `*.json` configs only |
+| `/web/` | `*.html` pages and `common.css` — the site root |
+| `/audio/` | `*.wav` sounds |
+| `/logs/` | all `*.csv` |
 
-При кожному старті `organizeSdFiles()` (`sd_manager.cpp`) створює ці теки й переносить
-у них файли з кореня за розширенням (`.wav` → `/audio`, `.html`/`.css` → `/web`,
-`.csv` → `/logs`). Якщо файл є і в корені, і в теці — перемагає кореневий. Тож картку зі
-старою пласкою розкладкою прошивка мігрує сама, а сторінку, залиту в корінь, підбере
-після перезавантаження.
+On every start `organizeSdFiles()` (`sd_manager.cpp`) creates these folders and moves files from the root
+into them by extension (`.wav` → `/audio`, `.html`/`.css` → `/web`, `.csv` → `/logs`). If a file exists
+both in the root and in the folder, the root one wins. So the firmware migrates a card with the old flat
+layout by itself, and a page uploaded to the root is picked up after a reboot.
 
-### 3.1. Веб-інтерфейс (`/web/`)
-`index.html`, `application.html`, `chart.html`, `scheduler.html`, `settings.html`,
-`provisioning.html`, `logs.html`, `diagnostics.html`, `json-editor.html`,
-`charge_schedule.html`, `ftp.html`, `update.html`, `common.css`.
-`WebPages/` — робоче джерело (пласка тека); тримати синхронним із `SD card/web/` вручну.
-URL у браузері не містять `/web/`: `http://domovyk.local/index.html`.
+### 3.1. Web interface (`/web/`)
+`index.html`, `application.html`, `chart.html`, `scheduler.html`, `settings.html`, `provisioning.html`,
+`logs.html`, `diagnostics.html`, `json-editor.html`, `charge_schedule.html`, `ftp.html`, `update.html`,
+`common.css`, `iconpicker.js`; icons without internet — `fa.css`, `fa-solid.woff2`, `fa-search.js`, `fa-LICENSE.txt` (Font Awesome Free 6.5.0 solid, generated by `tools/icons/build_fa.py`, since 1.1.108). The source is `WebPages/` (a flat folder). URLs in the browser do not contain `/web/`:
+`http://domovyk.local/index.html`.
 
-### 3.2. Аудіо-сповіщення (`/audio/*.wav`)
-`BOOT.wav`, `MAINS_RECOVER.wav`, `NOTIFY_NO_MAINS.wav`, `NOTIFY_UZO.wav`,
-`NOTIFY_BAT_LOW.wav`, `NOTIFY_BOILER_TEMP_HIGH.wav`, `NOTIFY_BOILER_PRESSURE_LOW.wav`,
-`NOTIFY_PUMP_OVERRUN.wav`, `NOTIFY_CAT.wav`, `carhome.wav`, `car_complete.wav`,
-`charge_complete.wav`, `AIRING_DONE.wav` (кінець провітрювання, голос Клавдії —
-`voicenode/tools/tts_wav.py`). Формат — WAV моно 16 біт 16 кГц. На картці застосунку
-(`application.html`) файл обирається зі списку `/audio/*.wav` (`GET /api/audio/list`), ▶ —
-програти на контролері. Шляхи вказуються в `apps.json → alert.alertAudio / normalAudio`
-у вигляді `/audio/NOTIFY_UZO.wav`. Прошивка (`audioEnqueue`) бере з цього значення лише
-ім'я файлу й завжди шукає його в `/audio/`, тому старі записи `/NOTIFY_UZO.wav` теж працюють.
+### 3.2. Audio notifications (`/audio/*.wav`)
+`BOOT.wav`, `MAINS_RECOVER.wav`, `NOTIFY_NO_MAINS.wav`, `NOTIFY_UZO.wav`, `NOTIFY_BAT_LOW.wav`,
+`NOTIFY_BOILER_TEMP_HIGH.wav`, `NOTIFY_BOILER_PRESSURE_LOW.wav`, `NOTIFY_PUMP_OVERRUN.wav`, `NOTIFY_CAT.wav`,
+`carhome.wav`, `car_complete.wav`, `charge_complete.wav`, `AIRING_DONE.wav` (end of airing, Klavdia's voice —
+`voicenode/tools/tts_wav.py`). Format — WAV mono 16-bit 16 kHz. On the app card (`application.html`) the
+file is chosen from the `/audio/*.wav` list (`GET /api/audio/list`), ▶ plays it on the controller. Paths are
+set in `apps.json → alert.alertAudio / normalAudio` as `/audio/NOTIFY_UZO.wav`. The firmware
+(`audioEnqueue`) takes only the file name from this value and always looks for it in `/audio/`, so old
+entries like `/NOTIFY_UZO.wav` work too.
 
-### 3.3. Реєстр пристроїв
+### 3.3. Device registry
 
-#### `device_types.json` — шаблони типів
+#### `device_types.json` — type templates
 ```jsonc
 {
   "id": 2, "type": "KWS Meter", "interface": "RS485", "pollInterval": 60000,
@@ -157,13 +158,13 @@ URL у браузері не містять `/web/`: `http://domovyk.local/index
   "controls": [ { "name": "pswitch" } ]
 }
 ```
-Інтерфейси: `DS`, `RS485`, `ESP`, `REST`, `GPIO`, `BLE`.
-Системні типи (`"system": true`): `100 Rest server`, `101 Mains monitor`.
-Інші: `102 BMS_monitor` (`SOC`, `temp` — температура батареї), `103 BLETag`, `104 LYWSD` (Xiaomi темп./вологість),
-`105 REST device` (зовнішній REST-пристрій, доданий через провізію; параметрів у типі немає —
-їх обирають на `rest.html`).
+Interfaces: `DS`, `RS485`, `ESP`, `REST`, `GPIO`, `BLE`.
+System types (`"system": true`): `100 Rest server`, `101 Mains monitor`.
+Others: `102 BMS_monitor` (`SOC`, `temp` — battery temperature), `103 BLETag`, `104 LYWSD` (Xiaomi
+temperature/humidity), `105 REST device` (an external REST device added through provisioning; the type has
+no parameters — they are chosen on `rest.html`).
 
-#### `devices.json` — провізовані пристрої
+#### `devices.json` — provisioned devices
 ```jsonc
 {
   "id": "kws_1", "interface": "RS485", "devicetype": 2, "addr": "1",
@@ -173,63 +174,65 @@ URL у браузері не містять `/web/`: `http://domovyk.local/index
   "application": 0
 }
 ```
-Для ESP-вузлів додатково: `nodeid`, `viaId` (ретранслятор, 0 — напряму), `lmk` (hex-ключ
-шифрування — **секрет**).
+ESP nodes also have `nodeid`, `viaId` (repeater, 0 — direct) and `lmk` (hex encryption key — **a
+secret**).
 
-Якість зв'язку (RSSI, коли чули, пропущені опитування) у файли не пишеться — лише ОЗП
-(`linkstat`, до 40 пристроїв, ~32 Б на кожен), `/api/link/stats`.
-Для BLE-міток присутності (`devicetype` 103) — необов'язковий `absentMin`: скільки хвилин
-мітку не чути, перш ніж лічильник присутності `status` (3 → 0) почне згасати; немає або 0 —
-згасає одразу (крок раз на `pollInterval`, типово 15 с). Задається в картці пристрою на
-`provisioning.html`.
-Для REST-пристроїв (`interface` `REST`) — необов'язковий `token` (до 32 символів): пакети на
-`/api/data` без нього відхиляються (401). Немає — приймаються будь-які (вразливо). Їхні
-`params` формуються не з типу, а з вибору на `rest.html` (ключ — `makeKey(devkey, name)`).
-Запис пристрою мусить вміщатися в `StaticJsonDocument<1024>` — так його читають
-`HandleControlsCache`, `/api/values/list` тощо; `/api/rest/map` це перевіряє.
+Link quality (RSSI, when last heard, missed polls) is not written to files — RAM only (`linkstat`, up to 40
+devices, ~32 bytes each), `/api/link/stats`.
+BLE presence tags (`devicetype` 103) have an optional `absentMin`: how many minutes the tag may be silent
+before the presence counter `status` (3 → 0) starts to drop; missing or 0 — it drops at once (one step per
+`pollInterval`, 15 s by default). It is set on the device card in `provisioning.html`.
+Battery sensors (1.1.98) have an optional `battThr` (replacement threshold, V) and `battChem` (battery type for the page:
+`alk3` 3.80 V, `li3` 4.00 V, `nimh3` 3.45 V, `custom`). The node sends its voltage as `val1`; below the threshold
+`battmon.cpp` sends a Telegram message once a day (again after a replacement) and counts the device in `/api/info → battLow`.
+REST devices (`interface` `REST`) have an optional `token` (up to 32 characters): packets to `/api/data`
+without it are rejected (401). Without a token any packet is accepted (insecure). Their `params` come not
+from the type but from the choice on `rest.html` (key — `makeKey(devkey, name)`).
+A device entry must fit into `StaticJsonDocument<1024>` — that is how `HandleControlsCache`,
+`/api/values/list`, etc. read it; `/api/rest/map` checks this.
 
-#### `rest_map.json` — обрані параметри REST-пристроїв
+#### `rest_map.json` — chosen parameters of REST devices
 ```jsonc
 { "map": [
-  { "dev": "REST_100", "name": "HeatingT",   "path": "boiler.temp", "label": "Температура котла", "type": 1 },
-  { "dev": "REST_100", "name": "t_workshop", "path": "temps[6]",    "label": "Майстерня", "type": 1, "err": 400 }
+  { "dev": "REST_100", "name": "HeatingT",   "path": "boiler.temp", "label": "Boiler temperature", "type": 1 },
+  { "dev": "REST_100", "name": "t_workshop", "path": "temps[6]",    "label": "Workshop", "type": 1, "err": 400 }
 ] }
 ```
-`path` — шлях у JSON пакета (`a.b`, `a[2]`, `a.b[0].c`, до 39 символів); `name` — ім'я
-параметра (латиниця, цифри, `_`, до 23), від нього ключ — **перейменування ламає прив'язку
-застосунків**; `type` — `ParamType` (для `/api/values/list`); `err` — значення «датчик не
-відповів»: воно не записується, і параметр стає offline за тайм-аутом (`pollInterval × 3`).
-Записи видаленого пристрою ігноруються. Якщо файлу немає, а REST_100 є, при старті він
-створюється з дев'ятьма параметрами, які раніше розбиралися в коді (ті самі імена й ключі).
-Кешується в ОЗП (`restParams`, до 24), перечитується після змін.
+`path` — the path in the packet JSON (`a.b`, `a[2]`, `a.b[0].c`, up to 39 characters); `name` — the
+parameter name (Latin letters, digits, `_`, up to 23); the key is derived from it, so **renaming breaks the
+apps bound to it**; `type` — `ParamType` (for `/api/values/list`); `err` — the "sensor did not answer"
+value: it is not stored, and the parameter goes offline by timeout (`pollInterval × 3`). Entries of a
+deleted device are ignored. If the file does not exist but REST_100 does, it is created on start with the
+nine parameters that used to be parsed in code (same names and keys). Cached in RAM (`restParams`, up to
+24), re-read after changes.
 
-#### `rest_sample_<addr>.json` — зразок пакета
-Перший пакет пристрою (і наступний після «Оновити зразок») — як є, для вибору параметрів
-на `rest.html`. Під час інших пакетів картка не пишеться.
+#### `rest_sample_<addr>.json` — packet sample
+The device's first packet (and the next one after "Refresh sample") as is, for choosing parameters on
+`rest.html`. Other packets do not touch the card.
 
-#### `espnow_nodes.json` — застарілий, не використовується
-Колишня таблиця ESP-NOW-вузлів. Прошивка її не читає й не пише (останній читач —
-`/api/nodes` — прибрано в 1.1.52). Усе про вузли — у `devices.json` (`nodeid`, `viaId`,
-`lmk`, `pollInterval`). Файл на картці можна видалити; у ньому старі LMK-ключі — **секрет**.
+#### `espnow_nodes.json` — obsolete, not used
+The former ESP-NOW node table. The firmware neither reads nor writes it (the last reader, `/api/nodes`, was
+removed in 1.1.52). Everything about nodes is in `devices.json` (`nodeid`, `viaId`, `lmk`, `pollInterval`).
+The file can be deleted from the card; it holds old LMK keys — **a secret**.
 
-#### `provision.json` — кандидати на додавання
-Тимчасовий список виявлених, але ще не підтверджених пристроїв (переважно BLE-мітки).
+#### `provision.json` — candidates to add
+A temporary list of discovered but not yet confirmed devices (mostly BLE tags).
 
-### 3.4. Застосунки
+### 3.4. Apps
 
-#### `devices.json` → `fw` (ESP-вузли)
-Пише контролер на `MSG_INFO` (опитування / після OTA):
+#### `devices.json` → `fw` (ESP nodes)
+Written by the controller on `MSG_INFO` (a poll / after OTA):
 `"fw": { "variant": "catsensor", "ver": "1.0.0", "flash": 1024, "free": 700, "ts": 1781234567, "ota": "ok" }`.
-`ota` — підсумок останнього оновлення: `ok`, `err:1` (Wi-Fi), `err:2` (HTTP),
-`err:3` (MD5/місце), `err:timeout`. Прошивки вузлів лежать у `/fw/node_<id>.bin`.
+`ota` — the result of the last update: `ok`, `err:1` (Wi-Fi), `err:2` (HTTP), `err:3` (MD5/space),
+`err:timeout`. Node firmware images live in `/fw/node_<id>.bin`.
 
-#### `apps_catalog.json` — каталог типів застосунків
-Описує для кожного `typeId`: `icon`, `unit`, `view` (`alert`/`card`/`icon`/`value`/`weather`),
-`inputs[]` (потрібні параметри), `controls[]` (потрібні керування; `"optional": true` —
-у випадному списку з'являється «— Відсутній —», у `apps.json` тоді ключ `0`, як-от клапан
-термостата), `preset[]` (налаштовувані пороги зі значеннями за замовчуванням), шаблон `alert`.
+#### `apps_catalog.json` — catalogue of app types
+For each `typeId` describes: `icon`, `unit`, `view` (`alert`/`card`/`icon`/`value`/`weather`), `inputs[]`
+(required parameters), `controls[]` (required controls; `"optional": true` adds "— None —" to the drop-down,
+and `apps.json` then gets key `0`, like the thermostat valve), `preset[]` (adjustable thresholds with
+default values), the `alert` template.
 
-#### `apps.json` — налаштовані автоматизації
+#### `apps.json` — configured automations
 ```jsonc
 {
   "id": "charger_1779971210690", "typeId": "charger", "enabled": true,
@@ -238,77 +241,98 @@ URL у браузері не містять `/web/`: `http://domovyk.local/index
   "preset":   { "battery": 18.5 },
   "alert": {
     "id": "1779969167",
-    "alertText": "⛽ Заряд розпочався", "normalText": "⛽ Заряд завершено",
+    "alertText": "⛽ Charging started", "normalText": "⛽ Charging finished",
     "alertAudio": "", "normalAudio": "/audio/charge_complete.wav", "night": false
   },
-  "name": "Зарядка 1.3 кВт"
+  "name": "Charger 1.3 kW"
 }
 ```
-`inputs`/`controls` містять **готові ключі** кешу (обчислені під час провізії).
-`alert.id` — унікальний ідентифікатор для автомата сповіщень. Порожній `alertText` / `normalText`
-у Telegram не надсилається (лише звук, якщо заданий); `{name}` у тексті — назва застосунку.
-Термостат (`thermostat`) має `alert` для провітрювання: «тривога» — іде провітрювання (типово без
-тексту й звуку), нормалізація — 15 хв спливли самі (типово «🪟 Провітрювання завершено: {name}…» і
-`/audio/AIRING_DONE.wav`, `night: true`); скасоване вручну — без сповіщення.
+`inputs`/`controls` hold **ready cache keys** (computed during provisioning). `alert.id` — a unique id for
+the notification state machine. An empty `alertText` / `normalText` is not sent to Telegram (only the sound,
+if set); `{name}` in the text is the app name.
+"Where to play" (since 1.1.109): `here` — this controller (absent = yes), `remote[]` — mDNS names of other
+controllers (they get only the file name on their `/api/audio/play` and play their own copy at their own volume),
+`klavdia` — Klavdia speaks `alertText` / `normalText` (`say` in `/api/apps/status`).
+The thermostat (`thermostat`) has an `alert` for airing: "alarm" — airing is in progress (no text or sound
+by default), back to normal — the 15 minutes ran out by themselves (by default "🪟 Airing finished: {name}…"
+and `/audio/AIRING_DONE.wav`, `night: true`); cancelled by hand — no notification.
 
-`value_control`: межі `preset.hlimit/llimit` — поза ними тривога (`alert`). Необов'язковий вихід
-`controls.output` (з 1.1.68; 0 або немає — без виходу) повторює тривогу: поза межами — 1, у межах — 0,
-з `preset.invert: 1` — навпаки. Команда йде лише на зміну «тривога ↔ норма», тож ручна команда
-(застосунок «Керування пристроєм») тримається до наступної зміни; після старту реле не чіпаємо, доки
-не прийде дійсне значення. Приклад — датчик потопу (VER3 «двері», 1 = вода) з `hlimit 0.5` і виходом
-на реле дренажного насоса. У каталозі налаштування з `"type": "bool"` форма показує галочкою (1/0).
+`value_control` (conditions since 1.1.110): `conds` — up to 4 conditions `{"key", "op", "v", "n", "src"?}`:
+the input key, the comparison (`<`, `<=`, `>`, `>=`, `=`, `!=`; `=`/`!=` with a 0.01 tolerance), the threshold,
+the input name for the card and `"src": "ctrl"` when the input is an output state (0/1 from the controls cache);
+ESP32-S3 (2.0.1+): `"h"` — hysteresis for `<`, `<=`, `>`, `>=`: a condition that is true holds until the value
+moves `h` past the threshold (`< -0.5`, `h 1.5` — normal from `+1`);
+`mode` — `"all"` (AND) or `"any"` (OR). `inputs.any` keeps the first measured input (log, chart, voice node).
+`preset.dOn` / `preset.dOff` — how many seconds the result must hold before alarm / normal (0 — at once, 5 s step);
+`preset.noData: 1` — a separate Telegram message when an input has had no data for 5 min. While an input has no
+data, the state, the alarm and the output stay as they were. The old format (`preset.hlimit/llimit`, no `conds`)
+is still read as `any` of `> hlimit`, `< llimit`; the page writes the new format on save. An optional output
+`controls.output` (since 1.1.68; 0 or missing — no output) mirrors the alarm: alarm — 1, normal
+— 0, with `preset.invert: 1` — the opposite. A command is sent only when "alarm ↔ normal" changes, so a manual
+command (the "Device control" app) holds until the next change; after a start the relay is left alone until
+the first evaluation (normal — at once; an alarm that was active before the restart — at once, a new one — after `dOn`).
+Example — a flood sensor (VER3 "door", 1 = water) with the condition `> 0.5` and the output on the drain pump relay. Catalogue settings with `"type": "bool"` are shown in the form as a checkbox (1/0).
 
-`event_detector`: один вхід (`inputs.any`), `preset.holdTime` — тривалість події в
-секундах (за замовчуванням 60). Подію визначає сам факт приходу пакета, тому вузлу-
-датчику в `devices.json` треба поставити `"pollInterval": 0` — інакше контролер
-опитуватиме вимкнений вузол.
+`event_detector`: one input (`inputs.any`), `preset.holdTime` — event duration in seconds (60 by default).
+An event is the very arrival of a packet, so the sensor node in `devices.json` must have
+`"pollInterval": 0` — otherwise the controller will keep polling a node that is switched off.
 
-`thermostat`: ручні межі в `preset` (`dhlimit/dllimit` — день, `nhlimit/nllimit` — ніч).
-Необов'язковий блок `weather` вмикає погодну компенсацію (з 1.1.42) — тоді межі
-розраховуються з вуличної температури, а `preset` лишається запасним варіантом:
+`thermostat`: manual limits in `preset` (`dhlimit/dllimit` — day, `nhlimit/nllimit` — night). The optional
+`weather` block turns on weather compensation (since 1.1.42) — then the limits are computed from the outdoor
+temperature, and `preset` stays as the fallback:
 ```jsonc
-"weather": { "on": true, "out": 1769495655,   // ключ датчика вуличної t
-             "base": 20.0, "k": 0.045,          // уставка = base + k·(10 − Tвул), не більше max
-             "night": 1.5, "nmin": 17.0, "max": 22.5, "hyst": 0.3 }
+"weather": { "on": true, "out": 1769495655,   // key of the outdoor temperature sensor
+             "base": 20.0, "nbase": 18.5,       // day / night setpoint at +10 °C outdoors and warmer
+             "k": 0.045,                        // setpoint = base (nbase) + k·(10 − Tout), not above max
+             "max": 22.5, "hyst": 0.3 }
 ```
+Old entries with `night` (night setback) are read as `nbase = base − night`.
 
-### 3.5. Конфігурація
+ESP32-S3 (2.0.1+): the setpoint works without compensation too — limits = `base` / `nbase` ∓ `hyst`, compensation
+(`on`) only adds the frost bonus (not when the setpoint is ≤ 5 °C — "no heating"; without outdoor data for an hour —
+no bonus). The settings page no longer shows the four limits but writes them as a mirror (`base ∓ hyst`) for the
+ESP32 on 1.1.x. An app not yet saved by the new page: with `on: false` the setpoint is the middle of the limits,
+`hyst` — half the day width, night upper limit ≥ 50 (old "no heating", e.g. 0–80) — 5 °C.
 
-| Файл | Вміст |
+### 3.5. Configuration
+
+| File | Contents |
 |---|---|
-| `settings.json` | Масив `settings[]`: `1` початок ночі, `2` початок дня, `3` широта, `4` довгота |
-| `security_settings.json` | **Секрет.** Wi-Fi SSID/пароль, OTA/UI PIN, Telegram chatId+token, Google token, Weather token (`SecuritySettings`) |
-| `scheduler.json` | `events[]`: `startTime`/`endTime`, `controlKey`, `startAction`/`endAction`, `repeat` (`daily`/`custom`), `days[]`, `timeMode` (`duration`/`end`), `durationMinutes` |
-| `solar.json` | `solar_arrays[]`: `design_power`, `max_ref_current` для кожної групи панелей |
-| `hsettings.json` | Спадщина: кімнати опалення (`rooms[]` з `nodeId`, `day/night min/max`), розклад котла. Актуальна логіка — через `apps.json` |
-| `debug_settings.json` | Маска тегів логування + `serialEnabled`/`sdEnabled` |
-| `controllers.json` | `controllers[]`: `name` ↔ `ip` (визначення власного імені за локальним IP) |
-| `controls.json` | Персистентний знімок `ControlEntry` (бажаний стан реле) |
-| `google_commands.json` | Тимчасовий буфер команд із хмари (видаляється після обробки) |
-| `google_ack.json` | Тимчасовий буфер підтверджень для відправки в хмару |
+| `settings.json` | Array `settings[]`: `1` night start, `2` day start, `3` latitude, `4` longitude, `5` mDNS name, `6` language, `7` time zone, `8` notification volume % (80), `9` night volume % (30; both since 1.1.109, added to an old file by themselves; the scale is quadratic, 80 % = the old fixed gain 0.8) |
+| `security_settings.json` | **Secret.** Wi-Fi SSID/password, OTA/UI PIN, Telegram chatId + token, Google token and controller key (`SecuritySettings`; an old `weather.token` is ignored since 1.1.94) |
+| `scheduler.json` | `events[]`: `startTime`/`endTime`, `controlKey`, `startAction`/`endAction`, `repeat` (`daily`/`custom`), `days[]`, `timeMode` (`duration`/`end`), `durationMinutes`. S3 from 2.0.1: `kind: "thermo"` — thermostat setpoint for the interval (`app` — thermostat id, `appLabel`, `temp` 5–30 °C; no `controlKey`): checked every minute as a state (survives a reboot, crosses midnight), the later-started event wins; the frost boost is added, `max` does not cut it; afterwards — day / night again. A switch with `durationMinutes` past midnight ends on the next day |
+| `solar.json` | `solar_arrays[]`: `design_power`, `max_ref_current` for each group of panels |
+| `hsettings.json` | Legacy: heating rooms (`rooms[]` with `nodeId`, `day/night min/max`), boiler schedule. The current logic works through `apps.json` |
+| `debug_settings.json` | Log tag mask + `serialEnabled`/`sdEnabled` |
+| `controllers.json` | `controllers[]`: `name`, `ip`, `host` (mDNS name). The controller's own entry is found by its local IP. Since 1.1.88 the controller looks for others every 10 minutes (service `_domovyk._tcp`) and adds new ones by itself (`name` = `host`) or updates their IP |
+| `icons.json` | `icons[]`: `c` — Font Awesome solid class without `fa-`, `n` — name in the set (a default name in Ukrainian is translated by `i18n/en.json`; a user name is shown as typed). The "Mine" tab of the icon picker (`iconpicker.js`, `/api/icons`, since 1.1.108); no file → the default set of 53 icons from `iconpicker.js` |
+| `webhooks.json` | ESP32-S3 (2.0.1+): `hooks[]` — `app` (app id), `url`, `method` (`POST`/`GET`), `type` (`json`/`form`/`text`), `body` (template ≤ 512 B), `header` (one `Name: value`). Placeholders in `url` and `body`: `{text}` `{name}` `{state}` (`alert`/`normal`, for `device_control` `on`/`off`) `{ts}` `{night}` `{v1}`…`{v4}` (condition values), escaped by the content type. Sent on alarm/normal (also at night) and on a `device_control` output change; success — HTTP 2xx/3xx, otherwise retried for up to 10 min (`webhook.cpp`) |
+| `controls.json` | Persistent snapshot of `ControlEntry` (desired relay state) |
+| `google_commands.json` | Temporary buffer of commands from the cloud (deleted after processing) |
+| `google_ack.json` | Temporary buffer of acknowledgements to send to the cloud |
 
-### 3.6. Логи (`/logs/*.csv`)
+### 3.6. Logs (`/logs/*.csv`)
 
-| Файл | Вміст | Ретенція |
+| File | Contents | Retention |
 |---|---|---|
-| `log.csv` | Стан застосунків за поточну добу (`APPLICATIONS_LOG`) | до півночі |
-| `DDMMYYa.csv` | Архів `log.csv` за добу (ротація опівночі) | 5 днів (`LOG_RETENTION_DAYS`) |
-| `debug.csv` | Діагностичний лог (за увімкненими тегами) | до ротації за розміром |
-| `debug_YYMMDD_HHMMSS.csv` | Архіви `debug.csv` | не чистяться автоматично |
+| `log.csv` | App state for the current day (`APPLICATIONS_LOG`) | until midnight |
+| `DDMMYYa.csv` | Archive of `log.csv` for a day (rotated at midnight) | 5 days (`LOG_RETENTION_DAYS`) |
+| `debug.csv` | Diagnostic log (by enabled tags) | until rotation by size |
+| `debug_YYMMDD_HHMMSS.csv` | Archives of `debug.csv` | not cleaned automatically |
 
 ---
 
-## 4. Схема зв'язків
+## 4. How it fits together
 
 ```mermaid
 graph LR
-    DT[device_types.json<br/>шаблони] -->|провізія| DEV[devices.json<br/>пристрої + ключі]
-    PROV[provision.json<br/>кандидати] -->|підтвердження| DEV
-    DEV -->|ключі params/controls| APPS[apps.json<br/>автоматизації]
-    CAT[apps_catalog.json<br/>каталог типів] -->|шаблон| APPS
-    APPS -->|inputs → getValue| CACHE[(cache RAM<br/>ValueEntry 60)]
+    DT[device_types.json<br/>templates] -->|provisioning| DEV[devices.json<br/>devices + keys]
+    PROV[provision.json<br/>candidates] -->|confirmation| DEV
+    DEV -->|params/controls keys| APPS[apps.json<br/>automations]
+    CAT[apps_catalog.json<br/>type catalogue] -->|template| APPS
+    APPS -->|inputs → getValue| CACHE[(cache RAM<br/>ValueEntry 100)]
     APPS -->|controls → setControlValue| CCACHE[(ControlEntry)]
     CCACHE -->|persist| CTRLJSON[controls.json]
-    CACHE -->|/api/apps/status| UI[Веб-UI]
+    CACHE -->|/api/apps/status| UI[Web UI]
     CACHE -->|writeCloudPayload| CLOUD[Google Apps Script]
 ```

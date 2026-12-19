@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #include "led.h"
 
 #include <math.h>
@@ -111,6 +111,12 @@ bool ledNight(uint8_t r, uint8_t g, uint8_t b, int percent, int seconds) {
     esp_timer_start_once(gNightTimer, (int64_t)(seconds * 1000 - FADE_MS) * 1000);
     ESP_LOGI(TAG, "нічник %u,%u,%u на %d с", gNr, gNg, gNb, seconds);
     return true;
+}
+
+void ledNightOff(void) {
+    if (!gNight) return;
+    nightStop();
+    show(LED_OFF);
 }
 
 bool ledNightOn(void) {

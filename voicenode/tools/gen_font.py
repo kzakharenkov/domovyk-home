@@ -1,5 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 # Шрифт для бігучого рядка на SSD1306 (main/font_ua.h): ASCII + українська кирилиця, висота 13 px,
 # змінна ширина, монохромний рендер Arial (Windows) через Pillow.
 # Запуск: python voicenode/tools/gen_font.py [--show "текст"]

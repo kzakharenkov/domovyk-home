@@ -1,5 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 # Вивантажити з ноди підозрілі спрацювання «Клавдії» (wakelog.c) у WAV — для перегляду й дотренування.
 #   python fetch_false_wakes.py [COM6] [--clear]
 # Записи лягають у %USERPROFILE%\mww_train\false_wakes\<дата>_<ГГХХ>_<n>.wav, опис — у index.txt там само

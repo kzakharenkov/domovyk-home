@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 // ============================================================
 // Мова сторінок контролера.
 //
@@ -13,6 +13,63 @@
 // Мова: вибір у цьому браузері (localStorage) → налаштування контролера (/api/info → lang) → uk.
 // Перемикач UA / EN — у шапці кожної сторінки (додається сам).
 // ============================================================
+
+// Повтор GET-запитів на 503. Контролер відповідає 503, коли на мить бракує пам'яті (LOW_MEMORY — поки
+// віддаються файли сторінки) або черга зайнята (BUSY); через секунду-дві той самий запит проходить.
+// Без повтору сторінка ламалась на першому ж r.json() і показувалась порожньою (застосунки, 2026-12-06).
+// Файл підключають усі сторінки першим — тож повтор діє скрізь. POST тощо не повторюємо.
+(function () {
+  if (!window.fetch || window.fetch.retry503) return;
+  var orig = window.fetch.bind(window);
+  var DELAYS = [500, 1000, 2000, 3000];   // разом до 6,5 с
+  var f = function (input, init) {
+    var method = (init && init.method) || (input && input.method) || "GET";
+    if (String(method).toUpperCase() !== "GET") return orig(input, init);
+    var i = 0;
+    var attempt = function () {
+      return orig(input, init).then(function (r) {
+        if (r.status !== 503 || i >= DELAYS.length) return r;
+        return new Promise(function (res) { setTimeout(res, DELAYS[i++]); }).then(attempt);
+      });
+    };
+    return attempt();
+  };
+  f.retry503 = true;
+  window.fetch = f;
+})();
+
+// Підтвердження у стилі сторінок замість системного confirm() (видалення застосунку, пристрою тощо).
+// uiConfirm(текст, напис кнопки, заголовок) → Promise<true|false>. Стилі — .modal-backdrop / .modal у common.css;
+// тексти перекладає MutationObserver нижче, як і решту сторінки. Esc або клік повз вікно — «ні»
+window.uiConfirm = function (text, okText, title) {
+  return new Promise(function (resolve) {
+    var bd = document.createElement("div");
+    bd.className = "modal-backdrop show";
+    bd.innerHTML = '<div class="modal" role="dialog" aria-modal="true"><h3></h3><p></p>' +
+      '<div class="modal-actions"><button type="button" class="btn btn-secondary">Скасувати</button>' +
+      '<button type="button" class="btn btn-danger"></button></div></div>';
+    bd.querySelector("h3").textContent = title || "Підтвердіть";
+    bd.querySelector("p").textContent = text;
+    var btns = bd.querySelectorAll("button");
+    btns[1].textContent = okText || "Видалити";
+    var done = false;
+    var close = function (v) {
+      if (done) return;
+      done = true;
+      document.removeEventListener("keydown", key);
+      bd.remove();
+      resolve(v);
+    };
+    var key = function (e) { if (e.key === "Escape") close(false); };   // Enter — кнопка у фокусі
+    btns[0].onclick = function () { close(false); };
+    btns[1].onclick = function () { close(true); };
+    bd.addEventListener("click", function (e) { if (e.target === bd) close(false); });
+    document.addEventListener("keydown", key);
+    document.body.appendChild(bd);
+    btns[0].focus();   // за замовчуванням — «Скасувати»: випадковий Enter нічого не видаляє
+  });
+};
+
 (function () {
   var STORE = "domovyk-lang";
   var LANGS = ["uk", "en"];
@@ -28,12 +85,19 @@
   if (local && local !== "uk") document.documentElement.classList.add("i18n-wait");
   var st = document.createElement("style");
   st.textContent = "html.i18n-wait body{visibility:hidden}" +
-    ".i18n-switch{margin-left:auto;display:inline-flex;gap:2px;font-size:13px}" +
-    ".i18n-switch button{background:transparent;border:1px solid rgba(255,255,255,.45);color:inherit;" +
-    "padding:2px 7px;border-radius:6px;cursor:pointer;font:inherit;line-height:1.4;margin:0}" +
-    ".i18n-switch button[aria-pressed=true]{background:rgba(255,255,255,.25)}" +
-    ".i18n-switch.i18n-float{position:fixed;top:8px;right:10px;z-index:9999;margin:0;color:#fff;" +
-    "background:rgba(0,0,0,.55);padding:3px;border-radius:8px}";
+    // кнопки під палець: не менше 44 пікселів заввишки (рекомендація для сенсорних екранів)
+    ".i18n-switch{margin-left:auto;display:inline-flex;gap:4px;font-size:16px;font-weight:600;flex:none}" +
+    ".i18n-switch button{background:transparent;border:1px solid rgba(255,255,255,.55);color:inherit;" +
+    "min-width:48px;min-height:44px;padding:0 12px;border-radius:9px;cursor:pointer;font:inherit;line-height:1;" +
+    "margin:0;width:auto;touch-action:manipulation}" +
+    ".i18n-switch button[aria-pressed=true]{background:#fff;color:#00796b;border-color:#fff}" +
+    // без шапки — у рядку з заголовком сторінки (data-i18n-slot), щоб не накривати дату
+    ".i18n-switch.i18n-slot{color:#fff;background:rgba(0,0,0,.6);padding:4px;border-radius:12px}" +
+    ".i18n-switch.i18n-float{position:fixed;top:6px;right:8px;z-index:9999;margin:0;color:#fff;" +
+    "background:rgba(0,0,0,.6);padding:4px;border-radius:12px}" +
+    ".i18n-switch.i18n-inline{float:right;font-size:14px}" +
+    ".i18n-switch.i18n-inline button{border-color:rgba(0,0,0,.3);min-height:40px;min-width:44px}" +
+    ".i18n-switch.i18n-inline button[aria-pressed=true]{background:#00796b;color:#fff;border-color:#00796b}";
   document.head.appendChild(st);
 
   function esc(s) { return s.replace(/[.*+?^$()|[\]\\]/g, "\\$&"); }
@@ -57,7 +121,7 @@
   function tr(s) {
     if (lang === "uk" || !s) return s;
     var m = s.match(/^(\s*)([\s\S]*?)(\s*)$/);
-    var core = m[2];
+    var core = m[2].replace(/\s+/g, " ");   // абзац у HTML буває розбитий на рядки — ключ словника в один рядок
     if (!core || !/[А-ЯҐЄІЇа-яґєії]/.test(core)) return s;
     var out = exact[core];
     if (out === undefined) {
@@ -71,8 +135,10 @@
     }
     return out === undefined ? s : m[1] + out + m[3];
   }
+  // для значень полів вводу (їх MutationObserver не бачить), напр. назва іконки у вікні вибору
+  window.i18nTr = tr;
 
-  var ATTRS = ["placeholder", "title", "alt", "aria-label"];
+  var ATTRS =["placeholder", "title", "alt", "aria-label", "label"];
 
   function skip(el) { return el && el.closest && el.closest("[data-i18n-skip],script,style,textarea,code,pre"); }
 
@@ -106,12 +172,7 @@
     });
   }
 
-  function addSwitch() {
-    if (document.querySelector(".i18n-switch")) return;
-    // у шапці сторінки; де шапки немає (головна) — у правому верхньому куті
-    var header = document.querySelector("header");
-    var box = document.createElement("span");
-    box.className = header ? "i18n-switch" : "i18n-switch i18n-float";
+  function fillSwitch(box) {
     box.setAttribute("data-i18n-skip", "");
     LANGS.forEach(function (l) {
       var b = document.createElement("button");
@@ -121,7 +182,23 @@
       b.onclick = function () { setLang(l); };
       box.appendChild(b);
     });
-    (header || document.body).appendChild(box);
+  }
+
+  function addSwitch() {
+    // окремі перемикачі там, де шапку закриває вікно (майстер першого входу): <span data-i18n-switch>
+    Array.prototype.forEach.call(document.querySelectorAll("[data-i18n-switch]"), function (box) {
+      if (box.firstChild) return;
+      box.className = "i18n-switch i18n-inline";
+      fillSwitch(box);
+    });
+    if (document.querySelector(".i18n-switch:not(.i18n-inline)")) return;
+    // у шапці сторінки; на головній — у рядку заголовка (data-i18n-slot); інакше — у правому верхньому куті
+    var header = document.querySelector("header");
+    var slot = header ? null : document.querySelector("[data-i18n-slot]");
+    var box = document.createElement("span");
+    box.className = header ? "i18n-switch" : slot ? "i18n-switch i18n-slot" : "i18n-switch i18n-float";
+    fillSwitch(box);
+    (header || slot || document.body).appendChild(box);
   }
 
   function setLang(l) {

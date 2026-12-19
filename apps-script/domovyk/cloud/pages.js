@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
  function include(filename) {
       return HtmlService.createTemplateFromFile('common').getRawContent();;
     }
@@ -9,9 +9,16 @@
 // Тому viewport — тут, для кожної сторінки
 const VIEWPORT = 'width=device-width, initial-scale=1';
 
+// Іконка Домовика — вкладка браузера й ярлик на екрані телефона (Android бере її; iOS сторінкам
+// Apps Script свою іконку не дає). Лежить поруч із пакетом у репозиторії релізу
+const DOMOVYK_ICON_URL = 'https://raw.githubusercontent.com/kzakharenkov/domovyk-test/main/cloud/icon-cloud-192.png';
+
 function page_(t, title, framed) {
+  if (t.APP_URL === undefined)                 // стрілка «назад» усіх сторінок веде на дешборд
+    t.APP_URL = pagesUrl_() || ScriptApp.getService().getUrl();
   const out = t.evaluate()
     .setTitle(title)
+    .setFaviconUrl(DOMOVYK_ICON_URL)
     .addMetaTag('viewport', VIEWPORT);
   return framed
     ? out.setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
@@ -67,6 +74,7 @@ function pagesPage_(e) {
 
   // головна — і так тримає масштаб скриптом fixMobileScale (indexGoogle.html)
   return t.evaluate()
-    .setTitle('Статус системи')
+    .setTitle('Домовик')
+    .setFaviconUrl(DOMOVYK_ICON_URL)
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no');
 }

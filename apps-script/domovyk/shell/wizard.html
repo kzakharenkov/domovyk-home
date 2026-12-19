@@ -69,6 +69,8 @@ async function busy(btn, msgId, work) {
 
 // ---------------- Налаштування ----------------
 
+const SHOW_RUNNER = false;
+
 function renderSetup() {
   const ctl = (S.controllers || []).map(c =>
     `<li>${esc(c.id)} — ${c.minutesAgo == null ? "ще не було даних" : c.minutesAgo <= 3 ? "<span class='ok'>на зв'язку</span>" : "останні дані " + c.minutesAgo + " хв тому"}</li>`).join("");
@@ -84,13 +86,13 @@ function renderSetup() {
 
     step(2, "Telegram", S.telegram.hasToken && S.telegram.hasChat,
       `<div class="hint">Створіть бота в <a href="${TG_BOTFATHER}" target="_blank">@BotFather</a> (/newbot) і вставте його токен.</div>
-       <input id="tg" type="password" placeholder="${S.telegram.hasToken ? "токен збережено — вставте новий, щоб замінити" : "123456789:AA…"}">
+       <input id="tg" type="password" oninput="document.getElementById('findBtn').disabled = !(this.value.trim() || S.telegram.hasToken)" placeholder="${S.telegram.hasToken ? "токен збережено — вставте новий, щоб замінити" : "123456789:AA…"}">
        <button onclick="saveTg(this)">Зберегти токен</button>
        <div class="hint">Сповіщення йдуть у всі вибрані чати. Зараз: ${(S.telegram.chats || []).length
          ? (S.telegram.chats || []).map(c => "<b>" + esc(c.title || c.id) + "</b> <span class='hint'>(" + esc(c.id) + ")</span>").join(", ")
          : "чатів ще немає"}.</div>
-       <div class="hint">Напишіть боту будь-що (або додайте його в групу й напишіть там) і натисніть:</div>
-       <button class="secondary" onclick="findChats(this)" ${S.telegram.hasToken ? "" : "disabled"}>Знайти чати</button>
+       <div class="hint">Напишіть боту будь-що в Telegram (або додайте його в групу й напишіть там) і натисніть «Знайти чати». З'явиться список чатів: поставте відмітку біля свого й натисніть «Зберегти вибрані чати» — бот надішле перевірне повідомлення. Поле «ID чату» — лише якщо чату немає в списку.</div>
+       <button id="findBtn" class="secondary" onclick="findChats(this)" ${S.telegram.hasToken ? "" : "disabled"}>Знайти чати</button>
        <div id="chats"></div>
        <div id="m2" class="msg"></div>`) +
 
@@ -98,23 +100,24 @@ function renderSetup() {
       `<div class="hint">Відкрийте <a href="${esc(S.editorUrl)}" target="_blank">редактор скрипта</a> → <b>Розгортання → Нове розгортання</b> → тип «Веб-застосунок». Зробіть це двічі:</div>
        <ol><li><b>Для контролера:</b> «Виконувати як» — <b>Я</b>, «Хто має доступ» — <b>Усі</b>.</li>
        <li><b>Для сторінок:</b> «Виконувати як» — <b>Я</b>, «Хто має доступ» — <b>Лише я</b>.</li></ol>
-       <div class="hint">Після кожного Google покаже адресу веб-застосунку — вставте її сюди:</div>
+       <div class="hint">Під час першого розгортання Google знову попросить дозволи («Надати доступ» → ваш акаунт → «Додатково» → «Перейти до …» → «Дозволити») — це нормально, дайте їх. Після кожного розгортання Google покаже «URL веб-застосунку» — скопіюйте й вставте сюди:</div>
        <input id="dc" placeholder="адреса для контролера (…/exec)" value="${esc(execUrl(S.controllerId))}">
        <input id="dp" placeholder="адреса для сторінок (…/exec)" value="${esc(execUrl(S.pagesId))}">
        <button onclick="saveDeploy(this)" ${S.version ? "" : "disabled"}>Зберегти</button>
        <div id="m3" class="msg">${S.pagesId ? "Ваші сторінки: <a href='" + esc(execUrl(S.pagesId)) + "' target='_blank'>відкрити</a>" : ""}</div>`) +
 
     step(4, "Ключ для контролера", S.hasKey,
-      `<div class="hint">На сторінці налаштувань контролера, розділ Google: «Token» — ID розгортання, «Ключ контролера» — ключ. Ключ показується один раз; новий скасовує попередній.</div>
+      `<div class="hint">Натисніть «Створити ключ». Потім на комп'ютері чи телефоні <b>у тій самій домашній мережі, що й контролер</b>, відкрийте сторінку налаштувань контролера: <b>domovyk.local/settings.html</b> (якщо не відкривається — IP-адреса контролера, яку він показав після прошивки, і /settings.html, напр. 192.168.0.105/settings.html). Розділ Google: у «Token» вставте <b>ID розгортання для контролера</b> (частина адреси між /s/ і /exec), у «Ключ контролера» — ключ звідси, «Зберегти». Ключ показується один раз; новий скасовує попередній.</div>
        <button onclick="newKey(this)" ${deployed ? "" : "disabled"}>${S.hasKey ? "Новий ключ" : "Створити ключ"}</button>
        <div id="m4" class="msg"></div>`) +
 
-    step(5, "Конструктор додатків (за бажанням)", S.hasRunnerKey,
+    // Конструктор додатків — коли буде шаблон таблиці «Domovyk — конструктор» (поки крок прихований)
+    (SHOW_RUNNER ? step(5, "Конструктор додатків (за бажанням)", S.hasRunnerKey,
       `<div class="hint">Власні додатки (код від ШІ чи свій) виконує окрема таблиця «Domovyk — конструктор»: вона не бачить ваших токенів і ключів. Зробіть її копію, відкрийте меню «🧩 Domovyk конструктор → Підключити» і вставте адресу й ключ звідси.</div>
        <button onclick="runnerKey(this)" ${deployed ? "" : "disabled"}>${S.hasRunnerKey ? "Новий ключ конструктора" : "Створити ключ конструктора"}</button>
-       <div id="m6" class="msg"></div>`) +
+       <div id="m6" class="msg"></div>`) : "") +
 
-    step(6, "Контролер на зв'язку", online,
+    step(SHOW_RUNNER ? 6 : 5, "Контролер на зв'язку", online,
       `<div class="hint">Контролер надсилає дані раз на хвилину.</div>
        <ul>${ctl || "<li>Даних від контролера ще не було.</li>"}</ul>
        <button class="secondary" onclick="refresh(this)">Перевірити</button>
@@ -143,7 +146,9 @@ function saveTg(btn) {
   busy(btn, "m2", async () => {
     const r = await run("wizardSaveTelegramToken", document.getElementById("tg").value);
     S.telegram.hasToken = true;
-    setMsg("m2", "Токен збережено. Тепер напишіть боту @" + r.bot + " і натисніть «Знайти чат».", "ok");
+    document.getElementById("tg").value = "";
+    document.getElementById("findBtn").disabled = false;
+    setMsg("m2", "Токен збережено. Тепер напишіть боту @" + r.bot + " і натисніть «Знайти чати».", "ok");
   });
 }
 
@@ -152,6 +157,9 @@ let tgChats = [];
 
 function findChats(btn) {
   busy(btn, "m2", async () => {
+    // токен вставили, але не зберегли — зберегти спершу
+    const tok = document.getElementById("tg").value.trim();
+    if (tok) { await run("wizardSaveTelegramToken", tok); S.telegram.hasToken = true; document.getElementById("tg").value = ""; }
     const r = await run("wizardTelegramChats");
     const map = {};
     r.saved.forEach(c => { map[c.id] = { id: c.id, title: c.title, on: true }; });

@@ -21,10 +21,60 @@
   font-size: 1em;
 }
 
+.setting-row select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid #ccc;
+  font-size: 1em;
+  background: #fff;
+}
+
 .status {
   margin-top: 12px;
   color: #009688;
   font-size: .9em;
+}
+
+.ctl-list-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.ctl-note {
+  font-size: .85em;
+  color: #555;
+  margin-bottom: 8px;
+}
+
+.ctl-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid #eee;
+}
+
+.ctl-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.ctl-meta {
+  font-size: .85em;
+  color: #555;
+}
+
+.ctl-meta.stale {
+  color: #b26a00;
+}
+
+.btn-forget {
+  background: #e53935 !important;
+  margin-top: 0 !important;
+  padding: 8px 12px !important;
+  font-size: .9em !important;
 }
 
 button {
@@ -37,6 +87,16 @@ button {
   cursor: pointer;
   font-size: 1em;
 }
+
+/* Читання значень ззовні (з 1.2.10) */
+.ra-ctl { font-weight: 600; margin: 12px 0 4px; }
+.ra-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid #f0f0f0; font-size: .95em; }
+.ra-row input { width: auto; margin: 0; }
+.ra-row .ra-val { margin-left: auto; color: #777; white-space: nowrap; }
+.ra-key { background: #fff8e1; border: 1px solid #f2c230; border-radius: 8px; padding: 10px; margin-top: 10px; font-size: .9em; word-break: break-all; }
+.ra-key code { user-select: all; }
+.ra-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.ra-btns button { width: auto; flex: none; }
 </style>
 
 </head>
@@ -44,17 +104,31 @@ button {
 <body>
 
 <header>
-  <button class="header-back" onclick="history.back()">
+  <button class="header-back" onclick="goHome()">
     <i class="fas fa-arrow-left"></i>
   </button>
   <i class="fas fa-gear"></i>
   Налаштування
+  <span data-i18n-slot></span>
 </header>
+<script>
+// «Назад» — на дешборд: сторінки хмари відкриваються повним переходом у фреймі Google, тож
+// history.back() там нікуди не веде. Усі сторінки на один рівень нижче дешборда
+function goHome() {
+  const u = <?!= JSON.stringify(APP_URL).split('/').join('\\/') ?>;
+  try { top.location.href = u; } catch (e) { location.href = u; }
+}
+</script>
 
 <div class="container container-narrow">
   <div class="card">
 
 <div class="settings-container">
+
+  <div class="setting-row">
+    <label>Контролер</label>
+    <select id="ctlSelect" onchange="onSettingsController()"></select>
+  </div>
 
   <div class="setting-row">
     <label>Початок нічного режиму</label>
@@ -87,11 +161,38 @@ button {
 
   </div>
 
+  <div class="card">
+    <div class="ctl-list-title">Контролери в хмарі</div>
+    <div class="ctl-note">
+      Контролер, що більше не використовується (замінили, перенесли), можна забути — його застосунки зникнуть
+      з дешборда. Кнопка є лише біля тих, що не виходять на зв'язок понад 10 хв.
+    </div>
+    <div id="ctlList"></div>
+    <div class="status" id="forgetStatus"></div>
+  </div>
+
+  <div class="card">
+    <div class="ctl-list-title">Читання значень ззовні</div>
+    <div class="ctl-note">
+      Інший скрипт Google (наприклад, повідомлення громади з іншого акаунта) може раз на хвилину брати
+      позначені тут значення — лише читати, без керування. Потрібні адреса й ключ, які покаже кнопка «Створити ключ».
+    </div>
+    <div id="raState" class="ctl-note"></div>
+    <div id="raList"></div>
+    <div class="ra-btns">
+      <button onclick="raSave()">Зберегти вибрані значення</button>
+      <button id="raKeyBtn" onclick="raNewKey()">Створити ключ</button>
+      <button id="raOffBtn" onclick="raDisable()" style="display:none">Вимкнути доступ</button>
+    </div>
+    <div id="raKey"></div>
+    <div class="status" id="raStatus"></div>
+  </div>
+
 </div>
 
 <script>
 
-const CONTROLLER_ID =
+let CONTROLLER_ID =
   <?!= JSON.stringify(controllerId) ?>;
 
 function saveSettings()
@@ -136,6 +237,115 @@ function saveSettings()
   });
 }
 
+function forgetAgo(min)
+{
+  if (min < 60) return min + ' хв';
+  if (min < 48 * 60) return Math.round(min / 60) + ' год';
+  return Math.round(min / 1440) + ' дн';
+}
+
+// «Контролери в хмарі»: усі контролери зі станом; «Забути» — лише біля тих, що мовчать понад 10 хв
+const FORGET_STALE_MIN = 10;
+
+function loadControllerList()
+{
+  google.script.run
+    .withSuccessHandler(renderControllerList)
+    .serverGetControllers();
+}
+
+function renderControllerList(list)
+{
+  fillSettingsSelect(list || []);
+
+  const box = document.getElementById('ctlList');
+  box.innerHTML = '';
+
+  (list || []).forEach(c => {
+    const stale = c.ageMin != null && c.ageMin > FORGET_STALE_MIN;
+
+    const row = document.createElement('div');
+    row.className = 'ctl-row';
+
+    const info = document.createElement('div');
+    info.className = 'ctl-info';
+
+    const name = document.createElement('b');
+    name.setAttribute('data-i18n-skip', '');
+    name.textContent = c.name || c.id;
+
+    const meta = document.createElement('div');
+    meta.className = 'ctl-meta' + (stale ? ' stale' : '');
+    const parts = [];
+    if (c.fwVersion) parts.push('прошивка ' + String(c.fwVersion).split(' ')[0]);
+    if (c.ageMin != null) parts.push(stale ? 'немає зв\'язку ' + forgetAgo(c.ageMin) : 'на зв\'язку');
+    meta.textContent = parts.join(' · ');
+
+    info.append(name, meta);
+    row.appendChild(info);
+
+    if (stale) {
+      const btn = document.createElement('button');
+      btn.className = 'btn-forget';
+      btn.textContent = 'Забути';
+      btn.onclick = () => forgetController(c.id, c.name || c.id);
+      row.appendChild(btn);
+    }
+
+    box.appendChild(row);
+  });
+}
+
+loadControllerList();
+
+// Вибір контролера, чиї налаштування показуємо: лише ті, що на зв'язку (до решти зміни не дійдуть)
+let settingsLoaded = false;
+
+function fillSettingsSelect(list)
+{
+  const live = list.filter(c => !(c.ageMin != null && c.ageMin > FORGET_STALE_MIN));
+  const sel = document.getElementById('ctlSelect');
+  sel.innerHTML = '';
+  live.forEach(c => {
+    const o = document.createElement('option');
+    o.value = c.id;
+    o.textContent = c.name || c.id;
+    o.setAttribute('data-i18n-skip', '');
+    sel.appendChild(o);
+  });
+  if (!live.some(c => c.id === CONTROLLER_ID))
+    CONTROLLER_ID = live.length ? live[0].id : CONTROLLER_ID;
+  sel.value = CONTROLLER_ID;
+  if (!settingsLoaded) {               // перший показ; після «Забути» поля не перечитуємо
+    settingsLoaded = true;
+    loadSettings();
+  }
+}
+
+function onSettingsController()
+{
+  CONTROLLER_ID = document.getElementById('ctlSelect').value;
+  document.getElementById('status').textContent = '';
+  loadSettings();
+}
+
+function forgetController(id, name)
+{
+  if (!confirm('Забути контролер «' + name + '» у хмарі?'))
+    return;
+
+  google.script.run
+    .withSuccessHandler(n => {
+      document.getElementById('forgetStatus').textContent =
+        n ? 'Контролер забуто' : 'Контролера вже немає в хмарі';
+      loadControllerList();
+    })
+    .withFailureHandler(() => {
+      document.getElementById('forgetStatus').textContent = 'Помилка';
+    })
+    .serverForgetController(id);
+}
+
 async function loadSettings()
 {
   try
@@ -167,7 +377,85 @@ async function loadSettings()
   }
 }
 
-loadSettings();
+
+// ===== Читання значень ззовні (з 1.2.10): свій ключ і список дозволених значень =====
+const raEsc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+let raData = null;
+
+function raCall(fn, arg) {
+  return new Promise((resolve, reject) => {
+    const r = google.script.run.withSuccessHandler(resolve).withFailureHandler(reject);
+    arg === undefined ? r[fn]() : r[fn](arg);
+  });
+}
+
+function raWhen(iso) {
+  if (!iso) return 'ще не було';
+  const d = new Date(iso);
+  return d.toLocaleDateString('uk-UA') + ' ' + d.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
+}
+
+async function raLoad() {
+  try {
+    raData = await raCall('serverReadAccessGet');
+  } catch (e) {
+    document.getElementById('raStatus').textContent = 'Помилка: ' + (e.message || e);
+    return;
+  }
+  const allow = new Set(raData.allow);
+  document.getElementById('raState').textContent = raData.enabled
+    ? 'Доступ увімкнено: ключ від ' + raWhen(raData.created) + ', останній запит — ' + raWhen(raData.lastUsed) + '.'
+    : 'Доступ вимкнено: ключа немає.';
+  document.getElementById('raKeyBtn').textContent = raData.enabled ? 'Новий ключ' : 'Створити ключ';
+  document.getElementById('raOffBtn').style.display = raData.enabled ? '' : 'none';
+  document.getElementById('raList').innerHTML = raData.controllers.map(c =>
+    '<div class="ra-ctl" data-i18n-skip>' + raEsc(c.name) + '</div>' +
+    (c.values.length ? c.values.map(v => {
+      const id = c.id + '/' + v.key;
+      return '<label class="ra-row"><input type="checkbox" data-ra="' + raEsc(id) + '"' + (allow.has(id) ? ' checked' : '') + '>' +
+        '<span data-i18n-skip>' + raEsc(v.label || v.key) + '</span>' +
+        '<span class="ra-val" data-i18n-skip>' + (v.valid ? raEsc(v.value) : '—') + '</span></label>';
+    }).join('') : '<div class="ctl-note">Значень немає.</div>')
+  ).join('');
+}
+
+async function raSave() {
+  const allow = [...document.querySelectorAll('[data-ra]:checked')].map(i => i.dataset.ra);
+  try {
+    const n = await raCall('serverReadAccessSaveAllow', allow);
+    document.getElementById('raStatus').textContent = 'Збережено: значень — ' + n;
+  } catch (e) {
+    document.getElementById('raStatus').textContent = 'Помилка: ' + (e.message || e);
+  }
+}
+
+async function raNewKey() {
+  if (raData && raData.enabled && !confirm('Створити новий ключ? Старий перестане діяти — його треба буде замінити в іншому скрипті.'))
+    return;
+  try {
+    const r = await raCall('serverReadAccessNewKey');
+    document.getElementById('raKey').innerHTML =
+      '<div class="ra-key">Адреса: <code data-i18n-skip>' + raEsc(r.url || 'адресу розгортання не задано') + '</code><br>' +
+      'Ключ: <code data-i18n-skip>' + raEsc(r.key) + '</code><br>' +
+      'Скопіюйте обидва в інший скрипт зараз: ключ показується один раз.</div>';
+    raLoad();
+  } catch (e) {
+    document.getElementById('raStatus').textContent = 'Помилка: ' + (e.message || e);
+  }
+}
+
+async function raDisable() {
+  if (!confirm('Вимкнути доступ? Інший скрипт перестане отримувати значення.')) return;
+  try {
+    await raCall('serverReadAccessDisable');
+    document.getElementById('raKey').innerHTML = '';
+    raLoad();
+  } catch (e) {
+    document.getElementById('raStatus').textContent = 'Помилка: ' + (e.message || e);
+  }
+}
+
+raLoad();
 </script>
 
 </body>

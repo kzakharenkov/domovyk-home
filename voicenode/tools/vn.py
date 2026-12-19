@@ -1,5 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 # Консоль voicenode через COM6: python vn.py <секунд слухати> [команда ...]
 # Команди надсилаються по черзі, далі — слухаємо вказаний час і друкуємо все, що прийшло.
 import sys, time, serial

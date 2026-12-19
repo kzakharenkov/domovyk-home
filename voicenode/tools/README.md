@@ -1,22 +1,23 @@
-# Інструменти voicenode (консоль через USB)
+# voicenode tools (console over USB)
 
-Запускати Python-ом ESP-IDF — у ньому є pyserial:
-`%USERPROFILE%\.espressif\python_env\idf5.5_py3.13_env\Scripts\python.exe`. Порт — `COM6` (у скриптах).
-Для кирилиці у виводі — `PYTHONIOENCODING=utf-8`.
+> Українською: [README.uk.md](README.uk.md)
 
-| Скрипт | Що робить |
+Run them with ESP-IDF's Python — it has pyserial:
+`%USERPROFILE%\.espressif\python_env\idf5.5_py3.13_env\Scripts\python.exe`. The port (`COM6`) is set in the
+scripts — change it to yours. For Cyrillic in the output set `PYTHONIOENCODING=utf-8`.
+
+| Script | What it does |
 |---|---|
-| `vn.py <сек> [команда …]` | Надіслати команди консолі й слухати лог N секунд (без перезавантаження плати). Лог друкується наприкінці — для фонового запису: `python vn.py 300 > лог.txt`. |
-| `ask.py <сек> "фраза" …` | Фраза кирилицею одразу до ШІ (консоль `ask` у %-кодуванні), без мікрофона й Whisper. |
-| `say.py <сек> "текст" …` | Лише озвучити текст (консоль `say`). |
-| `recwav.py <сек> <вихід.wav>` | Записати мікрофон (`rec`) і зібрати WAV — записи «Клавдії» для тренування, перевірка мікрофона. |
-| `score.py [команди …]` | Прогін `selftest` (еталонний запис з розділу testpcm) і підрахунок спрацювань/команд. |
-| `tts_wav.py "фраза" <вихід.wav>` | Звук для контролера голосом Клавдії: нода озвучує фразу, кеш озвучення вичитується через USB (~1 хв), запис → WAV 16 кГц (як `SD card/audio/*.wav`). Python з numpy/scipy (venv `mww_train`). |
-| `gen_font.py [--show "текст"]` | Шрифт бігучого рядка на дисплеї (`main/font_ua.h`, Arial 13 px з кирилицею; Python з Pillow). `--show` — показати текст символами. |
-| `write_testpcm.py` | Записати еталон у розділ `testpcm` (див. `voicenode/README.md`). |
+| `vn.py <sec> [command …]` | Send console commands and listen to the log for N seconds (without resetting the board). The log is printed at the end — for background capture: `python vn.py 300 > log.txt`. |
+| `ask.py <sec> "phrase" …` | Send a phrase straight to the AI (console `ask`, percent-encoded), without the microphone and Whisper. |
+| `say.py <sec> "text" …` | Only speak the text (console `say`). |
+| `recwav.py <sec> <out.wav>` | Record the microphone (`rec`) and build a WAV — recordings of the wake word for training, microphone checks. |
+| `tts_wav.py "phrase" <out.wav>` | A controller sound in Klavdia's voice: the node speaks the phrase, the speech cache is read out over USB (~1 min), the recording → WAV 16 kHz (like `sd-template/audio/*.wav`). Needs Python with numpy/scipy. |
+| `gen_font.py [--show "text"]` | The scrolling text font for the display (`main/font_ua.h`, Arial 13 px with Cyrillic; Python with Pillow). `--show` prints the text as characters. |
+| `write_testpcm.py` | Write the reference recording into the `testpcm` partition (see `voicenode/README.md`). |
 
-Тренування слова — у `../training/` (`train_klavdia.py`, `stream_test.py`, `split_klavdia.py` — нарізка
-запису на окремі «Клавдія», `fetch_false_wakes.py` — вивантаження хибних спрацювань).
+Wake word training is in `../training/` (`train_klavdia.py`, `stream_test.py`, `split_klavdia.py` — cutting a
+recording into separate "Klavdia" samples, `fetch_false_wakes.py` — downloading false wakes from the node).
 
-Увага: на ноді `ctrlActions` увімкнено — через `ask` давати лише запитання, команди перемикають реальні
-пристрої контролера.
+Note: when `ctrlActions` is enabled on the node, send only questions through `ask` — commands switch real
+devices on the controller.

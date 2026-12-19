@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 // ============================================================
 // Domovyk — оболонка хмарної частини (лежить у таблиці користувача, змінюється рідко).
 //
@@ -11,8 +11,10 @@
 // Секрети — лише у властивостях скрипта; пакет їх не містить і на Диск вони не пишуться.
 // ============================================================
 
-// Джерело пакета: до відкриття репозиторію — секретний gist; далі — реліз на GitHub
-const BUNDLE_SOURCE = "https://github.com/kzakharenkov/domovyk-home/releases/latest/download/";
+// Джерело пакета: гілка main репозиторію релізів, тека cloud/ (останній підписаний маніфест).
+// До відкриття — domovyk-test (з 2026-11-29, раніше секретний gist); у день запуску — domovyk-home.
+// Підпис і хеш перевіряються завжди, старшу версію оболонка не ставить — джерелу довіряти не треба
+const BUNDLE_SOURCE = "https://raw.githubusercontent.com/kzakharenkov/domovyk-test/main/cloud/";
 
 const BUNDLE_FOLDER_NAME = "Domovyk — хмарна частина";
 const BP = {

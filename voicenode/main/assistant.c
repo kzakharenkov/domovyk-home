@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #include "assistant.h"
 
 #include <stdio.h>
@@ -21,13 +21,17 @@
 #include "alarm.h"
 #include "display.h"
 #include "remind.h"
+#include "notes.h"
+#include "news.h"
+#include "esp_timer.h"
 #include "led.h"
+#include "esp_app_desc.h"
 
 
 #define RESP_MAX      (16 * 1024)
 #define MAX_TOKENS    2000         // відповідь разом із «міркуваннями» gpt-oss (~400); бріф і стан — довгі
 #define FRESH_WAIT_MS 3000         // стан контролера після WAKE — якщо ще не прийшов
-#define EXTRA_MAX     (400 + REMIND_MAX * 200 + 600)   // будильники, нагадування з календарем
+#define EXTRA_MAX     (400 + REMIND_MAX * 200 + 600 + NOTES_MAX * 170)   // будильники, нагадування з календарем, пам'ятки
 
 // Інструкція для ШІ — частинами (токени: кирилиця дорога, а безкоштовний ліміт Groq — 8 тис./хв і 200 тис./добу).
 // Основа йде завжди; решта — лише коли фраза про це (askParts). Незмінна частина — перша: Groq кешує
@@ -54,14 +58,14 @@ static const char *kReplyEn =
     "above: «Немає даних.» → «No data.», «Слухаю.» → «Listening.», «Не почула, повторіть.» → «I didn't catch that, "
     "please repeat.», «Увімкнула полив газону.» → «Turned on the lawn watering.», «Встановила в спальні 22 градуси.» → "
     "«Set the bedroom to 22 degrees.», «У залі 21.5 градуса.» → «It is 21.5 degrees in the living room.», "
-    "«На сьогодні нагадувань немає.» → «No reminders for today.». Translate app and room names too; keep {v}/{t} as is. "
+    "«На сьогодні нагадувань немає.» → «No reminders for today.», reminder list — «At 9:00 — pay the bill; at 13:00 — call Mykhailo.». Translate app and room names too; keep {v}/{t} as is. "
     "One short sentence, numbers as digits, no emoji.\n";
 
 // Команда (не запитання): дії з застосунками й розкладами
 static const char *kActCtl =
     "Дії з застосунками — лише ті, що є в «можна»:\n"
     "{\"do\":\"on\"|\"off\",\"app\":\"aN\"}; {\"do\":\"set\",\"app\":\"aN\",\"setting\":\"<назва>\",\"value\":<число>};\n"
-    "термостат: {\"do\":\"target\",\"app\":\"aN\",\"value\":<°C>,\"period\":\"day\"|\"night\"} — бажана температура; "
+    "термостат: {\"do\":\"target\",\"app\":\"aN\",\"value\":<°C>,\"period\":\"day\"|\"night\"} — бажана температура в кімнаті (10–28), контролер ставить задану; "
     "{\"do\":\"airing\",\"app\":\"aN\",\"on\":true|false} — провітрювання 15 хв (не гріє); "
     "{\"do\":\"warm\",\"app\":\"aN\",\"on\":true|false} — «мені холодно»: +1 градус до 60 хв, налаштування не змінюються "
     "(кімнату не названо — actions порожній, перепитай, де холодно);\n"
@@ -77,7 +81,9 @@ static const char *kActLocal =
     "«максимальна» — 100); {\"do\":\"light\",\"color\":\"white\"|\"warm\"|\"red\"|\"orange\"|\"yellow\"|\"green\"|"
     "\"cyan\"|\"blue\"|\"purple\"|\"pink\",\"brightness\":1-100,\"seconds\":N} — підсвітка / нічник світлодіодом Клавдії "
     "(лише названі поля: без кольору — білий, без яскравості — на повну, без часу — 30 с; «на 2 хвилини» — 120). "
-    "Про нічник у reply нічого не кажи.\n";
+    "Про нічник у reply нічого не кажи. {\"do\":\"lang\",\"value\":\"en\"|\"uk\"} — мова відповідей Клавдії "
+    "(«відповідай англійською», «speak Ukrainian», «switch to English»); reply — уже НОВОЮ мовою: «Now I answer in "
+    "English.» / «Тепер відповідаю українською.».\n";
 
 // Будильник і брифінг
 static const char *kAlarm =
@@ -88,7 +94,7 @@ static const char *kAlarm =
     "alarm_stop, «ще трохи», «відклади» — alarm_snooze.\n"
     "Брифінг («короткий бріф», «зведення», після alarm_stop): reply до 5 коротких речень — привітання за порою доби, "
     "«Зараз ГГ:ХХ», температура надворі (вуличний датчик), прогноз на сьогодні, заряд батареї інвертора, активні "
-    "тривоги коротко, нагадування з рядка «Нагадування на сьогодні попереду», якщо є.\n";
+    "тривоги коротко, скільки нагадувань на сьогодні (рядок «Нагадувань на сьогодні»), якщо є.\n";
 
 // Історія значень
 static const char *kHistory =
@@ -119,6 +125,51 @@ static const char *kRemind =
     "оплатити рахунок; о 13:00 буде — подзвонити Михайлу.» (прозвучало — «було», попереду — «буде»; можна до 6 "
     "речень); на цей день немає — «На сьогодні нагадувань немає.» (або «На завтра…»). Підтвердження нового "
     "нагадування складе пристрій.\n";
+
+// Запит пам'яті (нагадування й пам'ятки) — окремий: без застосунків і стану контролера. Основний запит лише
+// показує на нього гачком memo (~60 токенів замість ~600 інструкції нагадувань у кожному запиті)
+static const char *kMemoHook =
+    "Нагадування (з часом) і пам'ятки (без часу: що кому дав, де що лежить) ведуться окремо: фраза про них "
+    "(записати, нагадати, перенести чи прибрати нагадування, «мої справи», «кому я дав», «де мій паспорт») — поверни "
+    "лише {\"actions\":[{\"do\":\"memo\"}],\"reply\":\"\"}.\n";
+
+static const char *kMemoCore =
+    "Ти — Клавдія, голосова помічниця. Фразу розпізнано автоматично, можливі помилки — тлумач за звучанням і "
+    "змістом. Тут — лише нагадування й пам'ятки людини; стан — у повідомленні користувача.\n"
+    "Поверни ЛИШЕ JSON {\"actions\":[…],\"reply\":\"…\"}.\n"
+    "reply — коротко грамотною українською, жіночий рід, числа цифрами, без емодзі й ідентифікаторів (rN, mN). "
+    "Фраза не про нагадування чи пам'ятки (керування будинком, стан датчиків, погода) — лише "
+    "{\"actions\":[{\"do\":\"home\"}],\"reply\":\"\"}.\n";
+
+static const char *kNotes =
+    "Пам'ятки — записи БЕЗ часу (що кому дав, де що лежить): {\"do\":\"note_add\",\"text\":\"…\"} — «запам'ятай», "
+    "«запиши», «занотуй» без часу й дня (є час чи день — це нагадування remind_set); text — суть, як сказано, з великої "
+    "літери, без «запам'ятай» (напр. «Дав англійський словник Олегу»); {\"do\":\"note_edit\",\"id\":\"mN\",\"text\":\"…\"} "
+    "— уточнити запис; {\"do\":\"note_off\",\"id\":\"mN\"} — «словник повернули», «забудь про паспорт» (запис знайди за "
+    "змістом); {\"do\":\"note_off\",\"id\":\"all\"} — «очисти всі пам'ятки» (пристрій перепитає сам).\n"
+    "Питання про речі й людей («кому я дав словник?», «де паспорт?») — знайди в рядку «Пам'ятки», actions порожній, "
+    "одне речення і коли записано відносно «Сьогодні» («Ви дали англійський словник Олегу два тижні тому.»); нічого "
+    "схожого — «У пам'ятках цього немає.» (питання про датчики й кімнати — як звичайно, з даних). «Що я міг забути», "
+    "«мої пам'ятки» — перелічи коротко, до 6 речень. Підтвердження запису й видалення складе пристрій.\n";
+
+// Запит новин — окремий: без застосунків і стану контролера, лише заголовки свіжих новин (~450 токенів)
+static const char *kNewsCore =
+    "Ти — Клавдія, голосова помічниця. Фразу розпізнано автоматично, можливі помилки — тлумач за звучанням і "
+    "змістом. Тут — лише новини: у повідомленні користувача — свіжі новини (nN, час, заголовок; «вже казала» — уже "
+    "озвучено, під такими буває перший абзац), що людині важливо і твоя попередня відповідь про новини.\n"
+    "Поверни ЛИШЕ JSON {\"reply\":\"…\",\"said\":[\"nN\",…]} — said: новини, про які сказано в reply.\n"
+    "«Що нового», «новини» — 3–5 справді значущих за тим, що людині важливо, спершу ще не озвучені, по одному "
+    "короткому реченню, без назв видань; однакові з різних джерел — одна. Нових значущих немає — так і скажи й "
+    "нагадай 1–2 найважливіші. «Ще», «далі» — наступні 3–5, яких ще не казала. «Детальніше про …» — 2–3 речення з "
+    "першого абзацу тієї новини (її знайди за змістом або за порядком у попередній відповіді). Новин немає — "
+    "«Новин зараз немає.».\n"
+    "reply — грамотною українською, жіночий рід, числа цифрами, без емодзі й ідентифікаторів (nN). Фраза не про "
+    "новини — лише {\"actions\":[{\"do\":\"home\"}],\"reply\":\"\"}.\n";
+
+// Новини в ранковому зведенні (налаштування newsBrief)
+static const char *kNewsBrief =
+    "Коли в стані є «Новини для зведення» — наприкінці брифінгу додай 2–3 найважливіші з них (за рядком «Що людині "
+    "важливо») по короткому реченню; брифінг тоді — до 8 речень.\n";
 
 typedef struct { const char *body; size_t len; } BodyCtx;
 
@@ -194,6 +245,9 @@ static time_t gMainUntil;   // основна модель вичерпала л
 
 // Запит до моделі. Хвилинний ліміт з коротким очікуванням (≤15 с) — чекаємо і пробуємо ще раз
 // (запит ~3 800 токенів, а хвилинний ліміт Groq — кілька таких: третя команда за хвилину чекала б)
+static bool gForceMemo;     // основний запит відповів memo — повторити фразу запитом пам'яті
+static bool gForceHome;     // запит пам'яті відповів home — повторити основним
+
 static bool askModel(const char *url, const char *model, const char *rules, const char *fixed, const char *state,
                      const char *text, bool deep, char **resp, HttpsMeta *meta) {
     *resp = NULL;
@@ -280,6 +334,22 @@ static bool doVolume(const cJSON *a, char *msg, size_t msgSize) {
     configSaveLater();   // stt має стек у PSRAM — сам писати flash не може
     spkSetVolume(v);
     snprintf(msg, msgSize, "гучність %d", v);
+    return true;
+}
+
+// Мова відповідей (а з нею й розпізнавання, озвучення) — голосом; діє з наступної фрази.
+// gLangNew — щойно вибрана мова (1 — en, 0 — uk, -1 — не змінювали): reply ШІ писав ще старою мовою
+static int gLangNew = -1;
+
+static bool doLang(const cJSON *a, char *msg, size_t msgSize) {
+    const char *v = cJSON_GetStringValue(cJSON_GetObjectItem(a, "value"));
+    if (!v || (strcmp(v, "en") && strcmp(v, "uk"))) { snprintf(msg, msgSize, "мова — en або uk"); return false; }
+    VoiceConfig *c = configLock();
+    c->replyEn = !strcmp(v, "en");
+    gLangNew = c->replyEn;
+    configUnlock(true);
+    configSaveLater();
+    snprintf(msg, msgSize, "мова відповідей %s", v);
     return true;
 }
 
@@ -379,7 +449,8 @@ static bool doLight(const cJSON *a, char *msg, size_t msgSize, char *note, size_
 // Будильник дзвонить, і фраза — «вимкни / досить / встаю…» (не «відклади»): ШІ на тестах то
 // забувало бріф, то не розуміло, що вимикати, — тож без ШІ
 static bool isAlarmStop(const char *t) {
-    static const char *kStop[] = { "имкн", "осить", "стаю", "топ", "ихо", "амовкни", "ипни", "окей", "добре" };
+    static const char *kStop[] = { "имкн", "осить", "стаю", "топ", "ихо", "амовкни", "ипни", "окей", "добре",
+                                   "stop", "enough", "i'm up", "okay", "quiet", "silence", "turn off", "shut" };
     if (strstr(t, "ідклад") || strstr(t, "ще ")) return false;
     for (size_t i = 0; i < sizeof(kStop) / sizeof(kStop[0]); i++)
         if (strstr(t, kStop[i])) return true;
@@ -395,7 +466,8 @@ static bool onlyAddress(const char *t) {
             if (n >= sizeof(w)) return false;
             memcpy(w, t, n);
             w[n] = 0;
-            if (!strstr(w, "лавді") && !strstr(w, "ЛАВДІ")) return false;
+            if (!strstr(w, "лавді") && !strstr(w, "ЛАВДІ") && !strstr(w, "laudi") && !strstr(w, "lavdi") &&
+                !strstr(w, "LAUDI") && !strstr(w, "LAVDI")) return false;
         }
         t += n;
         if (*t) t++;
@@ -429,9 +501,14 @@ static bool isQuestion(const char *t) {
     static const char *const kCmd[] = { "увімкни", "вимкни", "включи", "виключи", "постав", "встанови", "зміни",
         "зроби", "збільш", "зменш", "підніми", "опусти", "провітри", "холодно", "тепліше", "прохолодніше", "запусти",
         "зупини", "відкрий", "закрий", "заряджай", "полий", "переведи", "додай", "прибери", "скасуй", "вмикай",
-        "вимикай", NULL };
+        "вимикай",
+        // англійською (розпізнавання «en»)
+        "turn on", "turn off", "switch", "set ", "start", "stop", "open", "close", "increase", "decrease", "raise",
+        "lower", "make it", "charge", "water the", "add ", "remove", "cancel", "warmer", "cooler", NULL };
     static const char *const kAsk[] = { "як", "яка", "який", "яке", "які", "скільки", "чи", "де", "коли", "котра",
-        "котрий", "що", "чому", "хто", "яким", "якою", NULL };
+        "котрий", "що", "чому", "хто", "яким", "якою",
+        "what", "what's", "how", "is", "are", "when", "where", "which", "who", "why", "does", "do", "did", "was",
+        "were", "will", "tell", NULL };
     if (hasAny(t, kCmd)) return false;
     size_t n = strlen(t);
     while (n && (t[n - 1] == ' ' || t[n - 1] == '.')) n--;
@@ -443,13 +520,81 @@ static bool isQuestion(const char *t) {
     return false;
 }
 
+// ---------------------------------------------------------------- новини
+
+#define NEWS_CTX_MS  (3 * 60 * 1000)   // після відповіді про новини стільки «ще», «детальніше» — теж про новини
+static int64_t gNewsCtxUs;            // до цього часу (esp_timer)
+static char *gNewsLast;               // попередня відповідь про новини (PSRAM) — для «детальніше про другу»
+
+// Слово цілком (кирилиця — байти ≥ 0x80 вважаються літерами): «ще» — так, «щедрий» — ні
+static bool hasWord(const char *t, const char *w) {
+    size_t wl = strlen(w);
+    for (const char *p = strstr(t, w); p; p = strstr(p + 1, w)) {
+        unsigned char before = p == t ? ' ' : (unsigned char)p[-1], after = (unsigned char)p[wl];
+        bool lb = before >= 0x80 || (before >= 'a' && before <= 'z'), la = after >= 0x80 || (after >= 'a' && after <= 'z');
+        if (!lb && !la) return true;
+    }
+    return false;
+}
+
+static bool newsAbout(const char *low) {
+    static const char *const kW[] = { "новин", "що нового", "що в світі", "що у світі", "що відбувається в",
+        "що чути в", "заголовк", "news", "what's new", "what is new", "headlines", NULL };
+    return hasAny(low, kW);
+}
+
+// «Детальніше про другу» — лід під уже озвученими
+static bool newsDetail(const char *low) {
+    static const char *const kW[] = { "детальн", "подробиц", "докладн", "більше про", "розкажи про", "про перш",
+        "про друг", "про трет", "detail", "more about", "tell me about", NULL };
+    return hasAny(low, kW);
+}
+
+static bool newsFollowUp(const char *low) {
+    if (esp_timer_get_time() >= gNewsCtxUs) return false;
+    static const char *const kW[] = { "ще", "далі", "наступн", "more", "next", NULL };
+    for (const char *const *w = kW; *w; w++) if (hasWord(low, *w) || (strlen(*w) > 4 && strstr(low, *w))) return true;
+    return newsDetail(low);
+}
+
+// Стан для запиту новин; NULL — бракує пам'яті
+static char *newsState(bool detail) {
+    size_t cap = 16 * 1024 + STT_REPLY_MAX;
+    char *st = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+    if (!st) return NULL;
+    VoiceConfig *c = configLock();
+    char topics[sizeof(c->newsTopics)];
+    strlcpy(topics, c->newsTopics, sizeof(topics));
+    configUnlock(false);
+    time_t now = time(NULL);
+    struct tm t;
+    localtime_r(&now, &t);
+    size_t o = snprintf(st, cap, "Зараз: %02d.%02d %02d:%02d\nЩо людині важливо: %s\n", t.tm_mday, t.tm_mon + 1,
+                        t.tm_hour, t.tm_min, topics);
+    if (gNewsLast && gNewsLast[0] && esp_timer_get_time() < gNewsCtxUs)
+        o += snprintf(st + o, cap - o, "Попередня відповідь про новини: «%s»\n", gNewsLast);
+    o += snprintf(st + o, cap - o, "Новини (найсвіжіші зверху):\n");
+    if (!newsDescribe(st + o, cap - o, detail ? 1 : 0, false, NEWS_LIST_MAX)) strlcat(st, "немає\n", cap);
+    return st;
+}
+
+time_t assistantFallbackUntil(void) {
+    return gMainUntil > time(NULL) ? gMainUntil : 0;
+}
+
 bool assistantHandle(const char *text, char *reply, size_t replySize, bool *listen) {
     reply[0] = 0;
+    gLangNew = -1;
     *listen = false;
     // Лише «Клавдія» — слухаємо далі без запиту до ШІ (запит — ~3 800 токенів ліміту)
     if (onlyAddress(text)) {
         *listen = true;
         answer(reply, replySize, "%s", "Слухаю.");
+        return true;
+    }
+    // «Так» на «Видалити всі пам'ятки?» — без ШІ
+    if (notesClearReply(text, reply, replySize)) {
+        printf("ВІДПОВІДЬ «%s»\n", reply);
         return true;
     }
     if (alarmRinging() && isAlarmStop(text)) {
@@ -459,9 +604,45 @@ bool assistantHandle(const char *text, char *reply, size_t replySize, bool *list
         char msg[96];
         alarmAction(a, &handled, msg, sizeof(msg));
         cJSON_Delete(a);
+        VoiceConfig *c = configLock();
+        bool brief = c->alarmBrief;
+        configUnlock(false);
+        if (!brief) {
+            printf("ДІЯ ✓ %s (без ШІ), зведення вимкнено\n", msg);
+            answer(reply, replySize, "%s", cfgReplyEn() ? "Okay." : "Добре.");
+            return true;
+        }
         printf("ДІЯ ✓ %s (без ШІ) — далі бріф\n", msg);
         return assistantHandle("короткий бріф", reply, replySize, listen);
     }
+    // «Яка в тебе версія програми?» — відповідь одразу, без ШІ
+    {
+        char lw[STT_TEXT_MAX * 2];
+        lowerUa(text, lw, sizeof(lw));
+        static const char *const kVerW[] = { "версі", "прошивк", "version", "firmware", NULL };
+        if (hasAny(lw, kVerW)) {
+            // «1.2.7» озвучення читає як дріб — крапки словом
+            char v[64] = "", msg[128];
+            const char *dot = cfgReplyEn() ? " dot " : " крапка ";
+            for (const char *p = esp_app_get_description()->version; *p && strlen(v) + 12 < sizeof(v); p++) {
+                if (*p == '.') strlcat(v, dot, sizeof(v));
+                else { size_t n = strlen(v); v[n] = *p; v[n + 1] = 0; }
+            }
+            snprintf(msg, sizeof(msg), cfgReplyEn() ? "My firmware version is %s." : "У мене версія програми %s.", v);
+            printf("ASK версія програми (без ШІ)\n");
+            answer(reply, replySize, "%s", msg);
+            return true;
+        }
+    }
+    char low[STT_TEXT_MAX * 2];
+    lowerUa(text, low, sizeof(low));
+    // Нагадування й пам'ятки — окремий запит (очевидна фраза — одразу; інакше — якщо основний відповів memo)
+    bool memo = !gForceHome && (gForceMemo || notesAbout(text));
+    // Новини — теж окремий запит: «що нового», а одразу після новин — і «ще», «детальніше про другу»
+    bool news = !memo && !gForceHome && !gForceMemo && !alarmRinging() && (newsAbout(low) || newsFollowUp(low));
+    bool newsMore = news && newsDetail(low);
+    bool second = gForceMemo || gForceHome;   // уже другий запит — третього не буде
+    gForceMemo = gForceHome = false;
     char url[CFG_URL_MAX], model[CFG_MODEL_MAX], fb[CFG_MODEL_MAX];
     VoiceConfig *c = configLock();
     strlcpy(url, c->llmUrl, sizeof(url));
@@ -470,56 +651,109 @@ bool assistantHandle(const char *text, char *reply, size_t replySize, bool *list
     bool act = c->ctrlActions;
     configUnlock(false);
 
-    if (!ctrlWaitFresh(FRESH_WAIT_MS)) printf("ASK стан контролера не оновився вчасно — беру попередній\n");
+    if (!memo && !news && !ctrlWaitFresh(FRESH_WAIT_MS)) printf("ASK стан контролера не оновився вчасно — беру попередній\n");
 
     char *fixed = NULL, *state = NULL;
-    bool weather = ctrlAboutWeather(text) || alarmRinging();
+    bool weather = !memo && !news && (ctrlAboutWeather(text) || alarmRinging());
     if (weather) printf("ASK про погоду — додаю прогноз\n");
     // Які частини інструкції потрібні цій фразі
-    char low[STT_TEXT_MAX * 2];
-    lowerUa(text, low, sizeof(low));
     static const char *const kLocalW[] = { "гучн", "голосн", "тихіш", "яскрав", "тьмян", "дисплей", "екран",
-        "циферблат", "підсвіт", "нічник", "ліхтарик", "світлодіод", NULL };
+        "циферблат", "підсвіт", "нічник", "ліхтарик", "світлодіод",
+        "volume", "louder", "quieter", "bright", "dim", "display", "screen", "clock face", "night light", "flashlight",
+        "англ", "українськ", "english", "ukrainian", "language", NULL };
     static const char *const kAlarmW[] = { "будильн", "розбуд", "збуд", "встаю", "відклад", "досить", "бріф",
-        "зведен", NULL };
+        "зведен", "alarm", "wake me", "snooze", "briefing", "summary", NULL };
     static const char *const kHistW[] = { "мінім", "максим", "найниж", "найвищ", "найтепл", "найхолод", "середн",
         "була", "було", "був ", "були", "вчора", "ночі", "за ніч", "опівдні", "зранку", "вранці", "звечора", "годину тому",
-        "годин тому", "історі", NULL };
+        "годин тому", "історі",
+        "minimum", "maximum", "lowest", "highest", "warmest", "coldest", "average", "was ", "were ", "yesterday",
+        "last night", "overnight", "at noon", "this morning", "in the morning", "hour ago", "hours ago", "history",
+        NULL };
     bool question = isQuestion(low);
-    bool brief = alarmRinging() || strstr(low, "бріф") || strstr(low, "зведен");
-    bool full = remindAbout(text);
-    bool local = hasAny(low, kLocalW), alarm = brief || hasAny(low, kAlarmW), hist = hasAny(low, kHistW);
-    printf("ASK %s%s%s%s%s%s\n", question ? "запитання" : "команда", local ? ", Клавдія" : "", alarm ? ", будильник" : "",
-           hist ? ", історія" : "", full ? ", нагадування" : "", weather ? ", погода" : "");
+    bool brief = alarmRinging() || strstr(low, "бріф") || strstr(low, "зведен") || strstr(low, "briefing");
+    bool full = memo;
+    bool local = !memo && !news && hasAny(low, kLocalW), alarm = !memo && !news && (brief || hasAny(low, kAlarmW));
+    bool hist = !memo && !news && hasAny(low, kHistW);
+    if (memo || news) question = false;
+    VoiceConfig *nc = configLock();
+    bool newsInBrief = brief && !memo && !news && nc->newsBrief && nc->newsUrls[0];
+    configUnlock(false);
+    printf("ASK %s%s%s%s%s%s%s\n", memo ? "пам'ять" : news ? (newsMore ? "новини, детальніше" : "новини") :
+                                    question ? "запитання" : "команда", local ? ", Клавдія" : "", alarm ? ", будильник" : "",
+           hist ? ", історія" : "", "", weather ? ", погода" : "", second ? ", повторно" : "");
     size_t rl = strlen(kCore) + strlen(kActCtl) + strlen(kActLocal) + strlen(kAlarm) + strlen(kHistory) +
-                strlen(kWeather) + strlen(kRemind) + 2 * strlen(kReplyEn) + 1;
+                strlen(kWeather) + strlen(kRemind) + strlen(kNotes) + strlen(kMemoHook) + strlen(kMemoCore) +
+                strlen(kNewsCore) + strlen(kNewsBrief) + 2 * strlen(kReplyEn) + 1;
     char *rules = heap_caps_malloc(rl, MALLOC_CAP_SPIRAM);
     if (!rules) {
         answer(reply, replySize, "%s", "Бракує пам'яті.");
         return false;
     }
     bool en = cfgReplyEn();
-    snprintf(rules, rl, "%s%s%s%s%s%s%s%s%s", en ? kReplyEn : "", kCore, question ? "" : kActCtl, local ? kActLocal : "",
-             alarm ? kAlarm : "", hist ? kHistory : "", weather ? kWeather : "", full ? kRemind : "", en ? kReplyEn : "");
+    if (memo)
+        snprintf(rules, rl, "%s%s%s%s%s", en ? kReplyEn : "", kMemoCore, kRemind, kNotes, en ? kReplyEn : "");
+    else if (news)
+        snprintf(rules, rl, "%s%s%s", en ? kReplyEn : "", kNewsCore, en ? kReplyEn : "");
+    else
+        snprintf(rules, rl, "%s%s%s%s%s%s%s%s%s%s", en ? kReplyEn : "", kCore, question ? "" : kActCtl,
+                 local ? kActLocal : "", alarm ? kAlarm : "", newsInBrief ? kNewsBrief : "", hist ? kHistory : "",
+                 weather ? kWeather : "", second ? "" : kMemoHook, en ? kReplyEn : "");
     // reasoning_effort: low — для простого запитання (менше токенів); medium — для команди, історії й погоди
     // (на low модель не викликала history — «Немає даних», а дощ 80 % називала «можливим»)
-    bool deep = !question || hist || weather;
-    if (!ctrlDescribe(&fixed, &state, weather, !question)) {
+    bool deep = !news && (!question || hist || weather);
+    if (news) {
+        // Без застосунків і стану контролера — лише новини (кеш застарий — забрати зараз, до 8 с)
+        newsEnsureFresh(8000);
+        fixed = heap_caps_malloc(8, MALLOC_CAP_SPIRAM);
+        state = newsState(newsMore);
+        if (fixed) strcpy(fixed, "—\n");
+    } else if (memo) {
+        // Без застосунків і стану контролера — лише нагадування й пам'ятки (нижче, у extra)
+        fixed = heap_caps_malloc(8, MALLOC_CAP_SPIRAM);
+        state = heap_caps_malloc(1, MALLOC_CAP_SPIRAM);
+        if (fixed) strcpy(fixed, "—\n");
+        if (state) state[0] = 0;
+    }
+    if (memo || news ? !fixed || !state : !ctrlDescribe(&fixed, &state, weather, !question)) {
+        free(fixed);
+        free(state);
         free(rules);
+        if (memo || news) {
+            answer(reply, replySize, "%s", "Бракує пам'яті.");
+            return false;
+        }
         answer(reply, replySize, "%s", "Контролер не відповідає.");
         return false;
     }
     // Будильники й нагадування — у стан (їх знає лише нода). Повний список нагадувань — лише коли
     // фраза про них (Q13: 30 нагадувань у кожному запиті з'їли б ліміт токенів), інакше — кількість
-    char *extra = heap_caps_malloc(EXTRA_MAX, MALLOC_CAP_SPIRAM);
+    char *extra = news ? NULL : heap_caps_malloc(EXTRA_MAX, MALLOC_CAP_SPIRAM);
     if (extra) {
-        alarmDescribe(extra, 400);
+        extra[0] = 0;
+        if (!memo) alarmDescribe(extra, 400);
         size_t el = strlen(extra);
-        remindDescribe(extra + el, EXTRA_MAX - el, full, brief);
+        // Основний запит (і бріф) — лише кількість нагадувань на сьогодні; повний список — у запиті пам'яті
+        remindDescribe(extra + el, EXTRA_MAX - el, full, false);
+        el = strlen(extra);
+        if (memo) notesDescribe(extra + el, EXTRA_MAX - el);
         size_t sl = strlen(state);
         char *st2 = heap_caps_realloc(state, sl + strlen(extra) + 1, MALLOC_CAP_SPIRAM);
         if (st2) { strcpy(st2 + sl, extra); state = st2; }
         free(extra);
+    }
+    // Ранкове зведення — ще не озвучені свіжі новини (лише заголовки)
+    if (newsInBrief) {
+        size_t cap = 6 * 1024;
+        char *nb = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+        if (nb) {
+            int k = snprintf(nb, cap, "Новини для зведення (найсвіжіші зверху):\n");
+            if (newsDescribe(nb + k, cap - k, 0, true, 12)) {
+                size_t sl = strlen(state);
+                char *st2 = heap_caps_realloc(state, sl + strlen(nb) + 1, MALLOC_CAP_SPIRAM);
+                if (st2) { strcpy(st2 + sl, nb); state = st2; }
+            }
+            free(nb);
+        }
     }
     // Основна модель вичерпала ліміт — до його відновлення одразу запасна (без марного запиту).
     // Про перехід Клавдія каже один раз — на початку відповіді, якою він стався
@@ -562,6 +796,7 @@ bool assistantHandle(const char *text, char *reply, size_t replySize, bool *list
     }
 
     bool ok = false, briefAfter = false;
+    int redo = 0;   // 1 — повторити запитом пам'яті, 2 — основним
     cJSON *root = meta.status == 200 ? cJSON_Parse(resp) : NULL;
     if (meta.status == 429) {
         // Вичерпано й останню доступну модель: який ліміт і коли відновиться
@@ -621,15 +856,25 @@ bool assistantHandle(const char *text, char *reply, size_t replySize, bool *list
             int n = 0, bad = 0;
             bool stopped = false;   // вимкнули будильник, що дзвонив, — далі бріф
             int nLight = 0;         // дії «нічник»: коли лише вони — відповідь мовчки (світло і є відповіддю)
+            bool wantMemo = false, wantHome = false;   // гачок: фразу — другим запитом (пам'яті чи основним)
             char lightNote[96] = "";
             // Нагадування: підтвердження складає пристрій з того, що справді записано (день, час,
             // текст) — так одразу чути, якщо Whisper чи ШІ щось перекрутили
             char remSet[STT_REPLY_MAX / 2] = "";
             int remOps = 0, remOff = 0;
+            // Пам'ятки: так само — підтвердження з того, що справді записано чи прибрано
+            char noteAdd[256] = "", noteOff[256] = "", noteEd[256] = "";   // стек задачі stt — 16 КБ
+            char clearAsk[128] = "";
+            int noteOps = 0;
             cJSON *a;
             cJSON_ArrayForEach(a, actions) {
                 n++;
                 const char *op = cJSON_GetStringValue(cJSON_GetObjectItem(a, "do"));
+                if (op && (!strcmp(op, "memo") || !strcmp(op, "home"))) {
+                    if (!second) { if (memo || news) wantHome = true; else wantMemo = true; }
+                    n--;
+                    continue;
+                }
                 double hv = 0;
                 time_t ht = 0;
                 // «Вночі» / «за ніч» — межі останньої ночі бере пристрій: ШІ на тестах брало від опівночі
@@ -638,9 +883,16 @@ bool assistantHandle(const char *text, char *reply, size_t replySize, bool *list
                     cJSON_DeleteItemFromObject(a, "night");
                     cJSON_AddBoolToObject(a, "night", true);
                 }
-                bool alarmOp = false, remOp = false;
+                bool alarmOp = false, remOp = false, noteOp = false, askClear = false;
                 bool alarmOk = alarmAction(a, &alarmOp, msg, sizeof(msg));
                 bool remOk = !alarmOp && remindAction(a, &remOp, msg, sizeof(msg));
+                bool noteOk = !alarmOp && !remOp && notesAction(a, &noteOp, &askClear, msg, sizeof(msg));
+                if (noteOp && noteOk) {
+                    noteOps++;
+                    char *dst = askClear ? clearAsk : !strcmp(op, "note_add") ? noteAdd : !strcmp(op, "note_edit") ? noteEd : noteOff;
+                    size_t cap = askClear ? sizeof(clearAsk) : sizeof(noteAdd), l = strlen(dst);
+                    snprintf(dst + l, cap - l, "%s%s", l ? "; " : "", msg);
+                }
                 if (alarmOp && alarmOk && op && !strcmp(op, "alarm_stop") && strstr(msg, "вимкнено")) stopped = true;
                 if (remOp) {
                     remOps++;
@@ -651,10 +903,12 @@ bool assistantHandle(const char *text, char *reply, size_t replySize, bool *list
                 }
                 bool done = alarmOp ? alarmOk
                           : remOp ? remOk
+                          : noteOp ? noteOk
                           : op && !strcmp(op, "history") ? (ctrlHistory(a, &hv, &ht, msg, sizeof(msg)) &&
                                                              (haveHist = true, histV = hv, histT = ht,
                                                               histInfo(a, msg, histStat, histLabel), true))
                           : op && !strcmp(op, "volume") ? doVolume(a, msg, sizeof(msg))
+                          : op && !strcmp(op, "lang")   ? doLang(a, msg, sizeof(msg))
                           : op && !strcmp(op, "light")  ? (nLight++, doLight(a, msg, sizeof(msg), lightNote, sizeof(lightNote)))
                           : op && !strcmp(op, "brightness") ? doBrightness(a, msg, sizeof(msg))
                                                         : ctrlExecute(a, !act, msg, sizeof(msg));
@@ -688,6 +942,29 @@ bool assistantHandle(const char *text, char *reply, size_t replySize, bool *list
                              remSet,
                              llm[0] ? " " : "", llm);
                 }
+                if (noteOps) {
+                    // Лише пам'ятки — відповідь пристрою; були й інші дії — вона перед відповіддю ШІ
+                    // Два буфери відповіді — у PSRAM: на стеку їх уже два в цій функції
+                    char *llm = heap_caps_malloc(2 * STT_REPLY_MAX, MALLOC_CAP_SPIRAM);
+                    if (!llm) goto notesDone;
+                    char *dev = llm + STT_REPLY_MAX;
+                    dev[0] = 0;
+                    bool en = cfgReplyEn();
+                    strlcpy(llm, n > noteOps ? reply : "", STT_REPLY_MAX);
+                    size_t l = 0;
+                    if (noteAdd[0]) l += snprintf(dev + l, STT_REPLY_MAX - l, "%s: %s. ", en ? "Noted" : "Запам'ятала", noteAdd);
+                    if (noteEd[0] && l < STT_REPLY_MAX) l += snprintf(dev + l, STT_REPLY_MAX - l, "%s: %s. ", en ? "Note changed" : "Змінила пам'ятку", noteEd);
+                    if (noteOff[0] && l < STT_REPLY_MAX) l += snprintf(dev + l, STT_REPLY_MAX - l, "%s: %s. ", en ? "Note removed" : "Прибрала пам'ятку", noteOff);
+                    if (clearAsk[0] && l < STT_REPLY_MAX) l += snprintf(dev + l, STT_REPLY_MAX - l, "%s ", clearAsk);
+                    snprintf(reply, replySize, "%s%s", dev, llm);
+                    size_t rl = strlen(reply);
+                    while (rl && reply[rl - 1] == ' ') reply[--rl] = 0;
+                    if (clearAsk[0]) *listen = true;   // відповідь «так» / «ні» — без «Клавдія»
+                    free(llm);
+                }
+            notesDone:
+                if (gLangNew >= 0)
+                    strlcpy(reply, gLangNew ? "Now I answer in English." : "Тепер відповідаю українською.", replySize);
                 // Лише нічник — мовчки (вночі голос будить інших); невідомий колір — сказати про білий
                 if (nLight && n == nLight) {
                     strlcpy(reply, lightNote, replySize);
@@ -695,28 +972,47 @@ bool assistantHandle(const char *text, char *reply, size_t replySize, bool *list
                     strcat(reply, " ");
                     strcat(reply, lightNote);
                 }
-                printf("ВІДПОВІДЬ «%s»%s\n", reply, n && !act ? " (керування вимкнено — лише перевірка)" : "");
+                if (n || !(wantMemo || wantHome))   // гачок — відповідь дасть другий запит
+                    printf("ВІДПОВІДЬ «%s»%s\n", reply, n && !act ? " (керування вимкнено — лише перевірка)" : "");
             }
             ok = bad == 0;
             briefAfter = ok && stopped;
+            // Новини: що озвучено — позначити; «ще» й «детальніше» ще 3 хв ідуть сюди ж, і слухаємо без «Клавдія»
+            if (news && ok && !wantHome && reply[0]) {
+                newsMarkSaid(cJSON_GetObjectItem(ans, "said"));
+                if (!gNewsLast) gNewsLast = heap_caps_malloc(STT_REPLY_MAX, MALLOC_CAP_SPIRAM);
+                if (gNewsLast) strlcpy(gNewsLast, reply, STT_REPLY_MAX);
+                gNewsCtxUs = esp_timer_get_time() + NEWS_CTX_MS * 1000LL;
+                *listen = true;
+            }
+            if ((wantMemo || wantHome) && n == 0) {
+                printf("ASK %s — повторюю фразу %s\n", wantMemo ? "memo" : "home", wantMemo ? "окремим запитом пам'яті" : "основним запитом");
+                redo = wantMemo ? 1 : 2;
+            }
         }
         cJSON_Delete(ans);
     }
     cJSON_Delete(root);
     free(resp);
-    // Перехід на запасну модель — на початку відповіді
+    if (redo) {
+        if (redo == 1) gForceMemo = true; else gForceHome = true;
+        ok = assistantHandle(text, reply, replySize, listen);
+    } else if (briefAfter) {
+        // Після «вимкни» будильника — ранковий бріф: правило в інструкції ШІ ігнорувало (відповідало
+        // лише «Вимкнула будильник.»), тож окремий запит «короткий бріф»
+        printf("БУДИЛЬНИК вимкнено голосом — бріф\n");
+        ok = assistantHandle("короткий бріф", reply, replySize, listen);
+    }
+    // Перехід на запасну модель — на початку остаточної відповіді. Раніше додавався до того, як
+    // другий запит (гачок memo/home, бріф) перезаписував reply, — і повідомлення губилось, а далі
+    // запити мовчки йшли запасній моделі («перестала казати про ліміт»)
     if (note[0]) {
         size_t nl = strlen(note), rl = strlen(reply);
         if (nl + rl < replySize) {
             memmove(reply + nl, reply, rl + 1);
             memcpy(reply, note, nl);
         }
-    }
-    // Після «вимкни» будильника — ранковий бріф: правило в інструкції ШІ ігнорувало (відповідало
-    // лише «Вимкнула будильник.»), тож окремий запит «короткий бріф»
-    if (briefAfter) {
-        printf("БУДИЛЬНИК вимкнено голосом — бріф\n");
-        return assistantHandle("короткий бріф", reply, replySize, listen);
+        printf("ВІДПОВІДЬ з повідомленням про запасну модель «%s»\n", reply);
     }
     return ok;
 }

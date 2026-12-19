@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #include "console_cmds.h"
 
 #include <stdio.h>
@@ -16,10 +16,13 @@
 #include "config.h"
 #include "alarm.h"
 #include "remind.h"
+#include "notes.h"
+#include "news.h"
 #include "cJSON.h"
 #include "ctrl.h"
 #include "mic.h"
 #include "net.h"
+#include "fwupdate.h"
 #include "recognizer.h"
 #include "speaker.h"
 #include "stt.h"
@@ -282,6 +285,22 @@ static int remMain(int argc, char **argv) {
     return 0;
 }
 
+// notes — пам'ятки (додати чи прибрати — голосом, ask або на сторінці /notes)
+static int notesMain(int argc, char **argv) {
+    notesPrint();
+    return 0;
+}
+
+static int newsMain(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "fetch")) {
+        newsFetchNow();
+        printf("новини: забираю стрічки (за кілька секунд — news)\n");
+        return 0;
+    }
+    newsPrint();
+    return 0;
+}
+
 static int ctrlMain(int argc, char **argv) {
     ctrlPrint();
     return 0;
@@ -371,6 +390,13 @@ static int pinMain(int argc, char **argv) {
     return 1;
 }
 
+// Оновлення по повітрю: стан і розділи; «ota check» — запитати контролер зараз
+static int otaMain(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "check")) fwUpdateCheckNow();
+    fwUpdatePrint();
+    return 0;
+}
+
 static int netMain(int argc, char **argv) {
     NetStatus st;
     char ssid[NET_SSID_MAX], key[NET_KEY_MAX];
@@ -419,6 +445,8 @@ esp_err_t consoleStart(void) {
         { .command = "cache",   .help = "кеш озвучених фраз",                           .func = cacheMain },
         { .command = "alarm",   .help = "будильники: alarm [ring|stop]",                .func = alarmMain },
         { .command = "rem",     .help = "нагадування: список",                          .func = remMain },
+        { .command = "notes",   .help = "пам'ятки: список",                             .func = notesMain },
+        { .command = "news",    .help = "новини: news — свіжі з кешу, news fetch — забрати зараз", .func = newsMain },
         { .command = "tone",    .help = "тон 440 Гц: tone [swap] [32] — перевірка динаміка", .func = toneMain },
         { .command = "status",  .help = "слово активації, рівень мікрофона",              .func = statusMain },
         { .command = "restart", .help = "перезавантажити",                              .func = restartMain },
@@ -427,6 +455,7 @@ esp_err_t consoleStart(void) {
         { .command = "fw",       .help = "хибні спрацювання: fw [list] | dump <n|all> | clear", .func = fwMain },
         { .command = "pin",      .help = "pin reset — новий PIN веб-сторінки",            .func = pinMain },
         { .command = "net",      .help = "стан Wi-Fi, адреса сторінки",                   .func = netMain },
+        { .command = "ota",      .help = "оновлення по повітрю: ota [check]",              .func = otaMain },
     };
     for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++)
         esp_console_cmd_register(&cmds[i]);

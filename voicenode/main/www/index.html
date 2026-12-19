@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Клавдія</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f5f2;--card:#fff;--ink:#15201f;--mut:#66736f;--line:#dfe4e1;--top:#0f4c5c;--acc:#ff6b4a;--ok:#1f9d6a;--bad:#d64545;--soft:#eef3f1;--warnbg:#fff4e5;--warnln:#ffd59a}
+@media(prefers-color-scheme:dark){:root{--bg:#101417;--card:#182026;--ink:#e8eeec;--mut:#93a19c;--line:#26313a;--soft:#1e2a30;--warnbg:#2b2213;--warnln:#5a4520}}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:hidden}
+header{background:var(--top);color:#fff;padding:18px max(16px,4vw) 0}
+.hrow{display:flex;gap:14px;align-items:center;flex-wrap:wrap;max-width:980px;margin:0 auto}
+.logo{width:44px;height:44px;border-radius:50%;background:#ffffff1a;display:grid;place-items:center;flex:none}
+h1{font-size:28px;line-height:1.05;margin:0;font-weight:700}
+.sub{color:#cfe3e6;font-size:14px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto;align-items:center}
+.chip{background:#ffffff1a;border-radius:99px;padding:4px 12px;font-size:13px;display:flex;gap:6px;align-items:center}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok)}.dot.w{background:#ffc04d}.dot.b{background:#ff7a7a}
+#lang{background:#ffffff1a;color:#fff;min-height:32px;padding:0 12px;font-size:13px}
+nav{display:flex;gap:2px;overflow-x:auto;max-width:980px;margin:16px auto 0;scrollbar-width:none}
+nav a{flex:none;color:#d6e8ea;text-decoration:none;padding:12px 14px;border-radius:10px 10px 0 0;font-size:15px}
+nav a.on{background:var(--bg);color:var(--ink);font-weight:600}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,[contenteditable]:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+main{max-width:980px;margin:0 auto;padding:20px max(16px,4vw) 110px}
+section{display:none}section.on{display:block}
+h3{font-size:17px;margin:0 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.wide{grid-column:1/-1}
+.mut{color:var(--mut);font-size:14px}
+.big{font-size:34px;font-weight:700;line-height:1.1}
+.row{display:flex;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.row:first-child{border-top:0}
+.row .t{flex:1}
+label.f{display:block;font-size:14px;color:var(--mut);margin:12px 0 4px}
+input[type=text],input[type=password],input[type=time],input:not([type]),select,textarea{width:100%;font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);min-height:44px}
+input[type=range]{width:100%;accent-color:var(--acc);height:44px}
+input[type=file]{font-size:14px;max-width:100%}
+button{font:inherit;min-height:44px;padding:0 16px;border-radius:10px;border:0;background:var(--soft);color:var(--ink);cursor:pointer}
+button.p{background:var(--acc);color:#fff;font-weight:600}
+button.x{background:transparent;color:var(--bad);padding:0 10px}
+button.s{min-height:36px;padding:0 12px;font-size:14px}
+button:disabled{opacity:.5}
+.sw{position:relative;width:52px;height:30px;flex:none}
+.sw input{opacity:0;position:absolute;inset:0;margin:0;cursor:pointer}
+.sw i{position:absolute;inset:0;border-radius:99px;background:var(--line);transition:.15s}
+.sw i::after{content:"";position:absolute;width:24px;height:24px;left:3px;top:3px;border-radius:50%;background:#fff;transition:.15s}
+.sw input:checked+i{background:var(--ok)}.sw input:checked+i::after{left:25px}
+.seg{display:flex;flex-wrap:wrap;background:var(--soft);border-radius:10px;padding:3px;flex:none}
+.seg button{min-height:34px;padding:0 10px;font-size:13px;background:transparent}
+.seg button.on{background:var(--card);box-shadow:0 1px 2px #0002;font-weight:600}
+.talk{display:grid;gap:8px}
+.q,.a{padding:10px 14px;border-radius:14px;max-width:85%;overflow-wrap:anywhere}
+.q{background:var(--soft);justify-self:start}
+.a{background:var(--top);color:#fff;justify-self:end}
+.when{font-size:12px;color:var(--mut)}
+.days{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+.days button{width:34px;min-height:34px;padding:0;border-radius:50%;font-size:12px;font-weight:600;color:var(--mut)}
+.days button.on{background:var(--top);color:#fff}
+.tag{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--soft);color:var(--mut);white-space:nowrap}
+.tag.warn{background:#ffefd0;color:#8a5a00}
+.alert{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:12px;background:var(--warnbg);border:1px solid var(--warnln);margin-top:8px}
+.alert:first-child{margin-top:0}
+.bar{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:12px max(16px,4vw);display:none;gap:10px;align-items:center;justify-content:flex-end;box-shadow:0 -6px 20px #0001}
+.bar.on{display:flex}
+.bar span{margin-right:auto;font-size:14px}
+.toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;pointer-events:none;transition:.2s;max-width:90vw}
+.toast.on{opacity:1}
+details{border-top:1px solid var(--line);margin-top:12px;padding-top:8px}
+summary{cursor:pointer;min-height:36px;display:flex;align-items:center;color:var(--mut)}
+.ctl{font-weight:600;margin:14px 0 4px}
+.nt{flex:1;padding:4px 6px;border-radius:6px;overflow-wrap:anywhere}
+.nt:hover{background:var(--soft)}
+.flex{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#login{max-width:420px;margin:0 auto}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <div class="hrow">
+    <div class="logo"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
+    <div><h1 data-en="Klavdia">Клавдія</h1><div class="sub" id="sub"></div></div>
+    <div class="chips" id="chips"><button id="lang" type="button">EN</button></div>
+  </div>
+  <nav id="nav"></nav>
+</header>
+
+<main>
+<section id="login">
+  <div class="card">
+    <h3 data-en="Sign in">Вхід</h3>
+    <div class="alert" id="lmsg" hidden></div>
+    <form method="post" action="/login">
+      <label class="f" for="pin">PIN</label>
+      <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" required autofocus>
+      <button class="p" style="margin-top:12px" data-en="Sign in">Увійти</button>
+    </form>
+    <p class="mut" data-en="The PIN is printed to the USB console on first start; a new one — the “pin reset” console command.">PIN друкується в консоль USB під час першого старту; новий — команда «pin reset» у консолі.</p>
+  </div>
+</section>
+
+<section id="home">
+  <div class="grid">
+    <div class="card wide" id="alerts" hidden></div>
+    <div class="card">
+      <h3 data-en="Recent conversations">Остання розмова</h3>
+      <div class="talk" id="talk"></div>
+    </div>
+    <div class="card">
+      <h3 data-en="Today">Сьогодні</h3>
+      <div class="row"><div class="t" data-en="Alarm">Будильник</div><b id="tdAlarm"></b></div>
+      <div class="row"><div class="t" data-en="Reminders ahead">Нагадувань попереду</div><b id="tdRem"></b></div>
+      <div class="row"><div class="t" data-en="Notes">Пам'яток</div><b id="tdNotes"></b></div>
+      <div class="row"><div class="t" data-en="Controller alarms">Тривоги контролера</div><div class="flex" id="tdAlerts" style="justify-content:flex-end"></div></div>
+    </div>
+    <div class="card">
+      <h3 data-en="Quick">Швидко</h3>
+      <label class="f" for="qvol"><span data-en="Volume">Гучність</span> — <b id="qvolv"></b> %</label>
+      <input type="range" id="qvol" min="0" max="100">
+      <label class="f" for="qbr"><span data-en="Display brightness">Яскравість дисплею</span> — <b id="qbrv"></b> %</label>
+      <input type="range" id="qbr" min="0" max="100">
+      <div class="row"><div class="t" data-en="Night light">Нічник</div><div class="seg" id="lamp"><button type="button" data-l="off" data-en="Off">Вимк</button><button type="button" data-l="white" data-en="White">Білий</button><button type="button" data-l="warm" data-en="Warm">Теплий</button><button type="button" data-l="red" data-en="Red">Червоний</button></div></div>
+      <label class="f" for="say" data-en="Say aloud">Сказати вголос</label>
+      <div class="flex"><input id="say" maxlength="300" placeholder="Обід готовий!" data-enp="Dinner is ready!" style="flex:1 1 160px"><button class="p" type="button" id="sayb" data-en="Say">Сказати</button></div>
+    </div>
+  </div>
+</section>
+
+<section id="notes">
+  <div class="grid">
+    <div class="card wide">
+      <h3><span data-en="Notes">Пам'ятки</span> <span class="mut" data-en="— no time, Klavdia doesn’t bring them up herself">— без часу, Клавдія сама їх не згадує</span></h3>
+      <div class="flex"><input id="nn" maxlength="120" placeholder="Нова пам'ятка" data-enp="New note" style="flex:1 1 220px"><button class="p" type="button" id="nadd" data-en="Add">Додати</button></div>
+      <label class="f" for="nf" data-en="Search">Пошук</label><input id="nf">
+      <div id="nlist" style="margin-top:8px"></div>
+      <div class="flex" style="justify-content:space-between;margin-top:8px"><span class="mut" id="ncount"></span><button class="s" type="button" id="ndel" data-en="Delete selected">Видалити вибрані</button></div>
+      <p class="mut" data-en="By voice: “Remember: I lent the dictionary to Oleh”, “Who has the dictionary?”, “The dictionary is back”.">Голосом: «Запам'ятай: дав словник Олегу», «Кому я дав словник?», «Словник повернули».</p>
+    </div>
+    <div class="card wide">
+      <h3><span data-en="Reminders">Нагадування</span> <span class="mut" data-en="— play by themselves; add them by voice">— звучать самі; додати — голосом</span></h3>
+      <div id="rlist"></div>
+    </div>
+  </div>
+</section>
+
+<section id="alarms">
+  <div class="grid">
+    <div class="card wide">
+      <h3 data-en="Alarms">Будильники</h3>
+      <div id="alist"></div>
+      <button type="button" id="aadd" style="margin-top:10px" data-en="+ Add alarm">+ Додати будильник</button>
+    </div>
+    <div class="card">
+      <h3 data-en="How it rings">Як дзвонить</h3>
+      <label class="f" for="avol"><span data-en="Volume at the end of the ramp">Гучність наприкінці наростання</span> — <b id="avolv"></b> %</label>
+      <input type="range" id="avol" min="5" max="100" data-k="avol">
+      <div class="row"><div class="t" data-en="Morning summary after “enough”">Ранкове зведення після «досить»</div><label class="sw"><input type="checkbox" id="abrief" data-k="abrief"><i></i></label></div>
+      <p class="mut" data-en="By voice: “set an alarm for 6:45 on weekdays”, “a bit more”, “enough”.">Голосом: «постав будильник щобудня на 6:45», «ще трохи», «досить».</p>
+    </div>
+  </div>
+</section>
+
+<section id="see">
+  <div class="card">
+    <h3 data-en="What Klavdia sees">Що бачить Клавдія</h3>
+    <p class="mut" data-en="“Hidden” — not in the request to the AI. “Sees” — knows state and history. “Controls” — can switch and change settings. New on the controller — “sees” first.">«Не бачить» — немає в запиті до ШІ. «Бачить» — знає стан і історію. «Керує» — може вмикати й змінювати налаштування. Нове на контролері — спершу «бачить».</p>
+    <div class="row"><div class="t" data-en="Weather forecast">Прогноз погоди</div><label class="sw"><input type="checkbox" id="wx"><i></i></label></div>
+    <div id="slist"></div>
+  </div>
+</section>
+
+<section id="set">
+  <div class="grid">
+    <div class="card">
+      <h3 data-en="Voice">Голос</h3>
+      <div class="row"><div class="t" data-en="Speak replies">Озвучувати відповіді</div><label class="sw"><input type="checkbox" id="tts" data-k="tts"><i></i></label></div>
+      <label class="f" for="voice" data-en="Voice">Голос</label>
+      <select id="voice" data-k="voice"></select>
+      <label class="f" for="en" data-en="Reply language">Мова відповідей</label>
+      <select id="en" data-k="en"><option value="0">Українська</option><option value="1">English</option></select>
+      <label class="f" for="vol"><span data-en="Volume">Гучність</span> — <b id="volv"></b> %</label>
+      <input type="range" id="vol" min="0" max="100" data-k="vol">
+    </div>
+    <div class="card">
+      <h3 data-en="Display">Дисплей</h3>
+      <label class="f" for="bday"><span data-en="Daytime brightness">Яскравість вдень</span> — <b id="bdayv"></b> %</label>
+      <input type="range" id="bday" min="0" max="100" data-k="bday">
+      <label class="f" for="bnight"><span data-en="Night brightness">Яскравість вночі</span> — <b id="bnightv"></b> %</label>
+      <input type="range" id="bnight" min="0" max="100" data-k="bnight">
+      <p class="mut" id="nightNote"></p>
+    </div>
+    <div class="card">
+      <h3 data-en="Home and AI">Будинок і ШІ</h3>
+      <label class="f" for="ctrl" data-en="Main controller">Головний контролер</label>
+      <input id="ctrl" maxlength="127" data-k="ctrl">
+      <div class="row"><div class="t"><span data-en="Control the controller">Керувати контролером</span><div class="mut" data-en="Off — only says what she would do">Вимкнено — лише каже, що зробила б</div></div><label class="sw"><input type="checkbox" id="act" data-k="act"><i></i></label></div>
+      <label class="f" for="model" data-en="AI model">Модель ШІ</label>
+      <input id="model" maxlength="47" data-k="model">
+      <label class="f" for="fb" data-en="Fallback model">Запасна модель</label>
+      <input id="fb" maxlength="47" data-k="fb" placeholder="немає" data-enp="none">
+      <details><summary data-en="AI address and speech recognition">Адреса ШІ й розпізнавання</summary>
+        <label class="f" for="llm" data-en="AI address (OpenAI-compatible)">Адреса ШІ (сумісна з OpenAI)</label>
+        <input id="llm" maxlength="127" data-k="llm">
+        <label class="f" for="stt" data-en="Speech recognition model">Модель розпізнавання</label>
+        <input id="stt" maxlength="47" data-k="stt">
+      </details>
+    </div>
+    <div class="card">
+      <h3 data-en="The word “Klavdia”">Слово «Клавдія»</h3>
+      <label class="f" for="thr"><span data-en="Sensitivity">Чутливість</span> — <b id="thrv"></b></label>
+      <input type="range" id="thr" min="0" max="2" step="1">
+      <p class="mut" data-en="Lower — fewer false wakes, but you have to speak more clearly.">Нижча — рідше хибні спрацювання, але треба казати чіткіше.</p>
+      <div class="row"><div class="t"><span data-en="Beep when she heard nothing">Сигнал, коли не почула</span><div class="mut" data-en="after the word with no phrase — usually a false wake on a sharp sound">після слова без фрази — зазвичай хибне спрацювання на різкий звук</div></div><label class="sw"><input type="checkbox" id="ubeep" data-k="ubeep"><i></i></label></div>
+      <div class="row"><div class="t"><span data-en="False wakes recorded">Хибних спрацювань записано</span><div class="mut" data-en="for retraining the word">для дотренування слова</div></div><b id="fwn1"></b></div>
+    </div>
+    <div class="card">
+      <h3 data-en="News">Новини</h3>
+      <label class="f" for="news" data-en="News sources (RSS), up to 3 — one per line">Джерела новин (RSS), до 3 — кожне з нового рядка</label>
+      <textarea id="news" rows="3" maxlength="390" data-k="news" placeholder="https://www.pravda.com.ua/rss/view_news/" spellcheck="false"></textarea>
+      <label class="f" for="nmin" data-en="Refresh">Оновлювати</label>
+      <select id="nmin" data-k="nmin" data-num><option value="30" data-en="every 30 min">щопівгодини</option><option value="60" data-en="every hour">щогодини</option><option value="120" data-en="every 2 hours">що 2 години</option><option value="180" data-en="every 3 hours">що 3 години</option><option value="360" data-en="every 6 hours">що 6 годин</option></select>
+      <label class="f" for="ntop" data-en="What counts as important">Що вважати важливим</label>
+      <textarea id="ntop" rows="3" maxlength="250" data-k="ntop"></textarea>
+      <div class="row"><div class="t" data-en="Top news in the morning summary">Головні новини в ранковому зведенні</div><label class="sw"><input type="checkbox" id="nbrief" data-k="nbrief"><i></i></label></div>
+      <p class="mut" id="newsSt"></p>
+      <p class="mut" data-en="By voice: “what's new?”, “news”, then “more” or “tell me more about the second one”.">Голосом: «Що нового?», «Новини», далі «ще» або «детальніше про другу».</p>
+    </div>
+  </div>
+</section>
+
+<section id="net">
+  <div class="grid">
+    <div class="card">
+      <h3>Wi-Fi</h3>
+      <div class="mut" id="wifiSt"></div>
+      <label class="f" for="ssid" data-en="Network">Мережа</label><input id="ssid" maxlength="32" data-k="ssid">
+      <label class="f" for="pass" data-en="Password">Пароль</label><input type="password" id="pass" maxlength="64" autocomplete="new-password" data-k="pass">
+    </div>
+    <div class="card">
+      <h3 data-en="Service keys">Ключі сервісів</h3>
+      <label class="f" for="key"><span data-en="Groq — recognition and AI">Groq — розпізнавання й ШІ</span> <span class="tag" id="keyTag"></span></label>
+      <input type="password" id="key" maxlength="127" autocomplete="off" data-k="key">
+      <label class="f" for="gkey"><span data-en="Google AI Studio — voice">Google AI Studio — голос</span> <span class="tag" id="gkeyTag"></span></label>
+      <input type="password" id="gkey" maxlength="127" autocomplete="off" data-k="gkey">
+      <p class="mut" data-en="The page never shows the keys in full.">Ключі сторінка ніколи не показує повністю.</p>
+    </div>
+  </div>
+</section>
+
+<section id="sys">
+  <div class="grid">
+    <div class="card">
+      <h3 data-en="Firmware">Прошивка</h3>
+      <div class="big" id="ver"></div>
+      <p class="mut" data-en="Usually update from the controller: “Update” → Klavdia. Here — directly with the voicenode.bin file.">Зазвичай оновлюйте з контролера: «Оновлення» → Клавдія. Тут — напряму файлом voicenode.bin.</p>
+      <input type="file" id="fwf" accept=".bin">
+      <div class="flex" style="margin-top:8px"><button type="button" id="fwup" data-en="Update with file">Оновити файлом</button><span class="mut" id="fwmsg"></span></div>
+    </div>
+    <div class="card">
+      <h3 data-en="False wakes">Хибні спрацювання</h3>
+      <p class="mut" data-en="1.2 s recordings before each “Klavdia” without a command. The computer collects them to retrain the word.">Записи по 1,2 с перед кожним «Клавдія» без команди. Забирає їх комп'ютер для дотренування слова.</p>
+      <div class="row"><div class="t" data-en="Recordings on the node">Записів на ноді</div><b id="fwn2"></b></div>
+      <button class="x" type="button" id="fwclr" data-en="Erase recordings">Стерти записи</button>
+    </div>
+    <div class="card">
+      <h3 data-en="Access">Доступ</h3>
+      <label class="f" for="p1" data-en="New PIN (4–12 digits)">Новий PIN (4–12 цифр)</label><input type="password" id="p1" inputmode="numeric" autocomplete="new-password">
+      <label class="f" for="p2" data-en="Repeat">Ще раз</label><input type="password" id="p2" inputmode="numeric" autocomplete="new-password">
+      <div class="flex" style="margin-top:12px"><button class="p" type="button" id="pinb" data-en="Change PIN">Змінити PIN</button>
+      <form method="post" action="/logout" style="margin:0"><button data-en="Sign out">Вийти</button></form></div>
+    </div>
+    <div class="card">
+      <h3 data-en="Device">Пристрій</h3>
+      <div class="row"><div class="t" data-en="Running for">Працює</div><b id="up"></b></div>
+      <div class="row"><div class="t" data-en="Free PSRAM">Вільна PSRAM</div><b id="psram"></b></div>
+      <div class="row"><div class="t" data-en="Free internal memory">Вільна внутрішня пам'ять</div><b id="ram"></b></div>
+      <button type="button" style="margin-top:10px" id="rst" data-en="Restart">Перезапустити</button>
+    </div>
+  </div>
+</section>
+</main>
+
+<div class="bar" id="bar"><span data-en="Unsaved changes">Є незбережені зміни</span><button type="button" id="undo" data-en="Cancel">Скасувати</button><button class="p" type="button" id="save" data-en="Save">Зберегти</button></div>
+<div class="toast" id="toast"></div>
+
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let lang='uk';
+try{lang=localStorage.getItem('lang')||(/^(uk|ru)/.test(navigator.language)?'uk':'en')}catch(e){}
+const L=(u,e)=>lang==='en'?e:u;
+let S=null,see={},alarms=[],thrMoved=false,needLogin=false;
+
+// Повідомлення з кодів відповіді
+const MSG={bad:['Неправильний запит','Bad request'],err:['Не вдалося зберегти','Could not save'],voicebad:['Не збережено: адреси мають починатися з http, модель — не порожня','Not saved: addresses must start with http, model must not be empty'],
+busy:['Клавдія зараз зайнята — спробуйте за мить','Klavdia is busy — try again in a moment'],noled:['Світлодіода немає','No LED'],pinbad:['PIN не змінено: 4–12 цифр, обидва поля однакові','PIN not changed: 4–12 digits, both fields equal'],
+notefull:["Не додано: порожній текст або вже 50 пам'яток",'Not added: empty text or already 50 notes'],notegone:["Не змінено: пам'ятку вже видалено",'Not changed: the note is gone'],notenone:['Нічого не видалено','Nothing deleted'],remgone:['Такого нагадування вже немає','That reminder is gone'],
+otabusy:['Оновлення вже триває','Update already running'],otanopart:['Немає розділів OTA — потрібна прошивка по USB','No OTA partitions — flash over USB'],otasize:['Файл не підходить за розміром','Wrong file size'],otaconn:["Обрив з'єднання",'Connection lost'],otaforeign:['Це не прошивка Клавдії (voicenode для ESP32-S3)','Not a Klavdia firmware (voicenode for ESP32-S3)'],otaflash:['Помилка запису flash','Flash write error'],otabroken:['Образ пошкоджений — не записано','Broken image — not written'],nomem:["Мало пам'яті",'Out of memory'],
+login:['Сесія скінчилась — увійдіть знову','Session expired — sign in again'],locked:['Забагато спроб — спробуйте за хвилину','Too many attempts — try in a minute'],net:["Немає зв'язку з Клавдією","No connection to Klavdia"]};
+const msg=c=>{const m=MSG[c];return m?L(m[0],m[1]):c};
+
+let tt;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2500)}
+
+async function api(url,body,form){
+  try{
+    const r=await fetch(url,{method:'POST',headers:{'Content-Type':form?'application/x-www-form-urlencoded':'application/json'},body:form?body:JSON.stringify(body)});
+    const t=(await r.text()).trim();
+    if(r.status===401){showLogin('login');return null}
+    if(!r.ok){toast(msg(t));return null}
+    return t||'ok';
+  }catch(e){toast(msg('net'));return null}
+}
+
+// Мова сторінки
+function applyLang(){
+  document.documentElement.lang=lang;
+  $$('[data-en]').forEach(e=>{if(e.dataset.uk===undefined)e.dataset.uk=e.textContent;e.textContent=lang==='en'?e.dataset.en:e.dataset.uk});
+  $$('[data-enp]').forEach(e=>{if(e.dataset.ukp===undefined)e.dataset.ukp=e.placeholder;e.placeholder=lang==='en'?e.dataset.enp:e.dataset.ukp});
+  $('#lang').textContent=lang==='en'?'УКР':'EN';
+  document.title=L('Клавдія','Klavdia');
+  drawNav();
+  if(S)renderAll();
+}
+$('#lang').onclick=()=>{lang=lang==='en'?'uk':'en';try{localStorage.setItem('lang',lang)}catch(e){}applyLang()};
+
+// Вкладки
+const TABS=[['home','Огляд','Overview'],['notes',"Пам'ятки",'Notes'],['alarms','Будильники','Alarms'],['see','Що бачить','What she sees'],['set','Налаштування','Settings'],['net','Підключення','Connection'],['sys','Система','System']];
+function drawNav(){$('#nav').innerHTML=S?TABS.map(t=>`<a href="#${t[0]}" data-id="${t[0]}">${L(t[1],t[2])}</a>`).join(''):'';route()}
+function route(){
+  if(!S){$$('section').forEach(s=>s.classList.toggle('on',needLogin&&s.id==='login'));return}
+  const h=location.hash.slice(1),id=TABS.some(t=>t[0]===h)?h:'home';
+  $$('section').forEach(s=>s.classList.toggle('on',s.id===id));
+  $$('nav a').forEach(a=>a.classList.toggle('on',a.dataset.id===id));
+}
+addEventListener('hashchange',route);
+
+function showLogin(code){
+  S=null;needLogin=true;$('#bar').classList.remove('on');$('#chips').querySelectorAll('.chip').forEach(c=>c.remove());$('#sub').textContent='';drawNav();
+  const m=$('#lmsg');m.hidden=!code;m.textContent=code?msg(code):'';
+}
+
+// Час і дати
+const loc=()=>lang==='en'?'en-GB':'uk-UA';
+const hm=d=>d.toLocaleTimeString(loc(),{hour:'2-digit',minute:'2-digit'});
+function dayWord(ts){
+  const d=new Date(ts*1000),n=new Date(),a=new Date(n.getFullYear(),n.getMonth(),n.getDate()),b=new Date(d.getFullYear(),d.getMonth(),d.getDate());
+  const k=Math.round((b-a)/864e5);
+  return k===0?L('сьогодні','today'):k===1?L('завтра','tomorrow'):k===-1?L('вчора','yesterday'):d.toLocaleDateString(loc(),{weekday:'short',day:'2-digit',month:'2-digit'});
+}
+const when=ts=>dayWord(ts)+' '+hm(new Date(ts*1000));
+
+// ---------------------------------------------------------------- відмальовка
+function renderHead(){
+  $('#sub').textContent=location.host+' · '+L('версія ','version ')+S.ver;
+  const w=S.wifi,fb=S.fbUntil>0;
+  const chips=[[w.ok?(w.rssi>-75?'':'w'):'b',w.ok?'Wi-Fi '+w.rssi+' dBm':L('Wi-Fi не підключено','Wi-Fi not connected')],
+    [S.ctrlOk?'':'b',L('Контролер','Controller')],
+    [!S.keys.groq?'b':fb?'w':'',!S.keys.groq?L('ШІ: немає ключа','AI: no key'):fb?L('ШІ: запасна модель','AI: fallback model'):L('ШІ: основна модель','AI: main model')]];
+  $('#chips').querySelectorAll('.chip').forEach(c=>c.remove());
+  $('#lang').insertAdjacentHTML('beforebegin',chips.map(c=>`<span class="chip"><span class="dot ${c[0]}"></span>${esc(c[1])}</span>`).join(''));
+}
+
+function renderHome(){
+  const al=[];
+  if(S.fbUntil>0)al.push(L('Основна модель ШІ вичерпала ліміт — до ','The main AI model hit its limit — until ')+hm(new Date(S.fbUntil*1000))+L(' відповідає запасна. Нічого робити не треба.',' the fallback answers. Nothing to do.'));
+  if(!S.ctrlOk)al.push(L('Контролер не відповідає — перевірте адресу в «Налаштуваннях».','The controller does not respond — check its address in Settings.'));
+  if(!S.keys.groq)al.push(L('Не задано ключ Groq — Клавдія не розпізнає мову (вкладка «Підключення»).','No Groq key — Klavdia cannot recognise speech (Connection tab).'));
+  if(!S.keys.google)al.push(L('Не задано ключ Google AI Studio — відповіді без голосу.','No Google AI Studio key — replies have no voice.'));
+  $('#alerts').hidden=!al.length;
+  $('#alerts').innerHTML=al.map(a=>`<div class="alert"><b>!</b><div>${esc(a)}</div></div>`).join('');
+  $('#talk').innerHTML=S.talk.length?S.talk.map(t=>`<div class="when">${esc(when(t.at))}</div><div class="q">${esc(t.q)}</div>${t.a?`<div class="a">${esc(t.a)}</div>`:''}`).join(''):`<p class="mut">${L('Після перезапуску розмов ще не було.','No conversations since the restart.')}</p>`;
+  $('#tdAlarm').textContent=S.nextAlarm?when(S.nextAlarm):L('немає','none');
+  $('#tdRem').textContent=S.rem.filter(r=>!r.fired&&r.at>S.now).length;
+  $('#tdNotes').textContent=S.notes.length;
+  $('#tdAlerts').innerHTML=S.alerts.length?S.alerts.map(a=>`<span class="tag warn">${esc(a)}</span>`).join(''):`<b>${L('немає','none')}</b>`;
+  if(document.activeElement!==$('#qvol')){$('#qvol').value=S.cfg.vol;$('#qvolv').textContent=S.cfg.vol}
+  if(document.activeElement!==$('#qbr')){$('#qbr').value=S.bright;$('#qbrv').textContent=S.bright}
+  if(!S.lamp)$$('#lamp button').forEach(b=>b.classList.toggle('on',b.dataset.l==='off'));
+}
+
+function renderNotes(){
+  const q=$('#nf').value.toLowerCase(),ed=document.activeElement&&document.activeElement.classList.contains('nt')||$$('.sel:checked').length&&!renderNotes.force;
+  if(!ed)$('#nlist').innerHTML=S.notes.length?S.notes.map(n=>n.text.toLowerCase().includes(q)?`<div class="row" data-id="${n.id}"><input type="checkbox" class="sel" style="width:20px;height:20px;flex:none" aria-label="${L('Вибрати','Select')}"><div class="nt" contenteditable="true" spellcheck="false">${esc(n.text)}</div><span class="when">${n.at?esc(new Date(n.at*1000).toLocaleDateString(loc())):''}</span><button type="button" class="x" data-del aria-label="${L('Видалити','Delete')}">✕</button></div>`:'').join(''):`<p class="mut">${L("Пам'яток немає.",'No notes.')}</p>`;
+  $('#ncount').textContent=S.notes.length+L(' з 50',' of 50');
+  $('#rlist').innerHTML=S.rem.length?S.rem.map(r=>`<div class="row" data-id="${r.id}"><b style="flex:none;min-width:110px">${esc(when(r.at))}</b><div class="t">${esc(r.text)}</div>${r.fired?`<span class="tag">${L('прозвучало','played')}</span>`:''}<button type="button" class="x" data-rd aria-label="${L('Видалити','Delete')}">✕</button></div>`).join(''):`<p class="mut">${L('Нагадувань немає.','No reminders.')}</p>`;
+}
+
+const DAYS=[1,2,3,4,5,6,0];
+const dname=d=>new Date(2024,0,7+d).toLocaleDateString(loc(),{weekday:'short'});
+function renderAlarms(){
+  if($('#alist').contains(document.activeElement)&&document.activeElement.type==='time')return;
+  $('#alist').innerHTML=alarms.length?alarms.map((a,i)=>`<div class="row" style="flex-wrap:wrap" data-i="${i}"><input type="time" value="${esc(a.t)}" data-at style="width:130px" aria-label="${L('Час','Time')}"><div class="days t">${DAYS.map(d=>`<button type="button" class="${a.d.includes(d)?'on':''}" data-d="${d}">${esc(dname(d))}</button>`).join('')}<span class="mut" style="margin-left:6px">${a.d.length?'':L('один раз','once')}</span></div><label class="sw"><input type="checkbox" ${a.on?'checked':''} data-ae aria-label="${L('Увімкнено','On')}"><i></i></label><button type="button" class="x" data-ax aria-label="${L('Видалити','Delete')}">✕</button></div>`).join(''):`<p class="mut">${L('Будильників немає.','No alarms.')}</p>`;
+  $('#aadd').disabled=alarms.length>=5;
+}
+
+const LV=[['не бачить','hidden'],['бачить','sees'],['керує','controls']];
+function renderSee(){
+  let cur='';
+  $('#slist').innerHTML=S.see.length?S.see.map(s=>{const h=s.c!==cur?`<div class="ctl">${esc(cur=s.c)}</div>`:'';return h+`<div class="row" style="flex-wrap:wrap"><div class="t">${esc(s.l)} <span class="mut">${esc(s.t)}</span></div><div class="seg" data-s="${esc(s.k)}">${LV.map((l,j)=>`<button type="button" data-v="${j}" class="${j===see[s.k]?'on':''}">${L(l[0],l[1])}</button>`).join('')}</div></div>`}).join(''):`<p class="alert">${L('Контролер ще не відповів — оновіть сторінку за хвилину.','The controller has not answered yet — reload in a minute.')}</p>`;
+}
+
+const THR=[0.985,0.97,0.95],THRN=[['низька','low'],['середня','medium'],['висока','high']];
+const VOICES=['Aoede','Kore','Leda','Zephyr','Puck','Charon','Fenrir','Orus'];
+function fillForm(){
+  const c=S.cfg;
+  const vs=VOICES.includes(c.voice)?VOICES:[c.voice,...VOICES];
+  $('#voice').innerHTML=vs.map(v=>`<option>${esc(v)}</option>`).join('');
+  $$('[data-k]').forEach(e=>{
+    const k=e.dataset.k;if(!(k in c))return;
+    if(e.type==='checkbox')e.checked=c[k];else if(k==='en')e.value=c.en?'1':'0';else e.value=c[k];
+  });
+  ['ssid','pass','key','gkey'].forEach(k=>$('#'+k).value='');
+  $('#ssid').value=S.wifi.ssid;
+  let ti=0;THR.forEach((v,i)=>{if(Math.abs(v-c.thr)<Math.abs(THR[ti]-c.thr))ti=i});
+  $('#thr').value=ti;thrMoved=false;
+  $('#wx').checked=c.wx;
+  see={};S.see.forEach(s=>see[s.k]=s.v);
+  labels();
+}
+function labels(){
+  [['vol','volv'],['bday','bdayv'],['bnight','bnightv'],['avol','avolv']].forEach(([i,o])=>$('#'+o).textContent=$('#'+i).value);
+  const t=THRN[$('#thr').value];$('#thrv').textContent=L(t[0],t[1]);
+}
+
+function renderSet(){
+  const p=n=>String(n).padStart(2,'0')+':00';
+  const nw=S.news||{n:0,at:0,err:''};
+  const nat=nw.at?new Date(nw.at*1000).toLocaleTimeString(L('uk-UA','en-GB'),{hour:'2-digit',minute:'2-digit'}):'';
+  $('#newsSt').textContent=(nw.at?L('Оновлено о '+nat+', новин: '+nw.n,'Updated at '+nat+', items: '+nw.n):L('Ще не оновлювались','Not fetched yet'))+(nw.err?' · '+nw.err:'');
+  $('#nightNote').textContent=L('Ніч — з '+p(S.nightFrom)+' до '+p(S.nightTo)+', як на контролері.','Night — from '+p(S.nightFrom)+' to '+p(S.nightTo)+', as on the controller.');
+  const w=S.wifi;
+  $('#wifiSt').textContent=w.ok?L('Підключено до «'+w.ssid+'» · IP '+w.ip+' · сигнал '+w.rssi+' dBm','Connected to “'+w.ssid+'” · IP '+w.ip+' · signal '+w.rssi+' dBm'):(w.ssid?L('Не підключено','Not connected'):L('Не налаштовано','Not set up'))+(w.ap?L(' · точка доступу «',' · access point “')+w.ap+L('»','”'):'');
+  $('#pass').placeholder=w.pass?L('задано — порожнє не змінює','set — empty keeps it'):L('не задано','not set');
+  [['key','groq','gsk_…'],['gkey','google','AIza…']].forEach(([i,k,ph])=>{
+    $('#'+i+'Tag').textContent=S.keys[k]?L('задано …','set …')+S.keys[k]:L('не задано','not set');
+    $('#'+i).placeholder=S.keys[k]?L('порожнє не змінює','empty keeps it'):ph;
+  });
+}
+
+function renderSys(){
+  $('#ver').textContent=S.ver;
+  const f=S.sys.fw+L(' з ',' of ')+S.sys.fwMax;$('#fwn1').textContent=S.sys.fw;$('#fwn2').textContent=f;
+  const u=S.sys.up,d=Math.floor(u/86400),h=Math.floor(u%86400/3600),m=Math.floor(u%3600/60);
+  $('#up').textContent=d?d+L(' дн ',' d ')+h+L(' год',' h'):h?h+L(' год ',' h ')+m+L(' хв',' min'):m+L(' хв',' min');
+  $('#psram').textContent=(S.sys.psram/1048576).toFixed(1).replace('.',L(',','.'))+L(' МБ',' MB');
+  $('#ram').textContent=Math.round(S.sys.ram/1024)+L(' КБ',' KB');
+}
+
+function renderAll(){renderHead();renderHome();renderNotes();renderAlarms();renderSee();renderSet();renderSys();labels()}
+
+// ---------------------------------------------------------------- дані
+const dirty=()=>$('#bar').classList.contains('on');
+function setDirty(){$('#bar').classList.add('on')}
+async function load(first){
+  let r;
+  try{r=await fetch('/api/state',{cache:'no-store'})}catch(e){if(first)toast(msg('net'));return}
+  if(r.status===401){if(S||first)showLogin(first?new URLSearchParams(location.search).get('m'):'login');return}
+  if(!r.ok)return;
+  const n=await r.json(),was=!!S;
+  S=n;
+  if(!was){drawNav();history.replaceState(null,'',location.pathname+location.hash)}
+  if(!was||!dirty()){alarms=S.alarms.map(a=>({t:a.t,d:[...a.d],on:a.on}));fillForm()}
+  renderAll();
+}
+
+// Різниця з тим, що на пристрої
+function diff(){
+  const c=S.cfg,o={};
+  $$('[data-k]').forEach(e=>{
+    const k=e.dataset.k;let v;
+    if(e.type==='checkbox')v=e.checked;else if(e.type==='range'||e.dataset.num!==undefined)v=+e.value;else if(k==='en')v=e.value==='1';else v=e.value.trim();
+    if(['ssid','pass','key','gkey'].includes(k)){if(v&&(k!=='ssid'||v!==S.wifi.ssid))o[k]=v;return}
+    if(v!==c[k])o[k]=v;
+  });
+  if(thrMoved&&THR[$('#thr').value]!==c.thr)o.thr=THR[$('#thr').value];
+  const seeCh=S.see.some(s=>see[s.k]!==s.v)||$('#wx').checked!==c.wx;
+  if(seeCh){o.wx=$('#wx').checked;o.see=see}
+  return o;
+}
+$('#save').onclick=async()=>{
+  const o=diff();
+  if(!Object.keys(o).length){$('#bar').classList.remove('on');return}
+  const r=await api('/api/save',o);
+  if(!r)return;
+  $('#bar').classList.remove('on');
+  toast(r==='wifi'?L('Збережено — Клавдія підключається до мережі','Saved — Klavdia is connecting to the network'):L('Збережено','Saved'));
+  await load();fillForm();renderAll();
+};
+$('#undo').onclick=()=>{$('#bar').classList.remove('on');fillForm();renderAll();toast(L('Зміни скасовано','Changes discarded'))};
+document.addEventListener('input',e=>{if(e.target.dataset.k!==undefined||e.target.id==='thr'||e.target.id==='wx'){if(e.target.id==='thr')thrMoved=true;labels();setDirty()}});
+document.addEventListener('change',e=>{if(e.target.dataset.k!==undefined||e.target.id==='wx')setDirty()});
+
+// Швидко
+$('#qvol').oninput=()=>$('#qvolv').textContent=$('#qvol').value;
+$('#qbr').oninput=()=>$('#qbrv').textContent=$('#qbr').value;
+$('#qvol').onchange=async()=>{if(await api('/api/quick',{vol:+$('#qvol').value})){S.cfg.vol=+$('#qvol').value;$('#vol').value=S.cfg.vol;labels();toast(L('Гучність змінено','Volume changed'))}};
+$('#qbr').onchange=async()=>{if(await api('/api/quick',{bright:+$('#qbr').value}))toast(L('Яскравість змінено — до наступної зміни дня й ночі','Brightness changed — until day and night switch'))};
+$('#lamp').onclick=async e=>{const b=e.target.closest('button');if(!b)return;if(await api('/api/quick',{lamp:b.dataset.l})){$$('#lamp button').forEach(x=>x.classList.toggle('on',x===b));toast(b.dataset.l==='off'?L('Нічник вимкнено','Night light off'):L('Нічник увімкнено на 10 хв','Night light on for 10 min'))}};
+const say=async()=>{const v=$('#say').value.trim();if(v&&await api('/api/quick',{say:v})){$('#say').value='';toast(L('Клавдія каже фразу','Klavdia is speaking'))}};
+$('#sayb').onclick=say;$('#say').onkeydown=e=>{if(e.key==='Enter')say()};
+
+// Пам'ятки
+const E=encodeURIComponent;
+const noteOp=async(b,ok)=>{if(await api('/api/notes',b,true)){toast(ok);renderNotes.force=1;await load();renderNotes.force=0}};
+$('#nf').oninput=()=>{renderNotes.force=1;renderNotes();renderNotes.force=0};
+const addNote=()=>{const v=$('#nn').value.trim();if(v){$('#nn').value='';noteOp('op=add&text='+E(v),L("Пам'ятку додано",'Note added'))}};
+$('#nadd').onclick=addNote;$('#nn').onkeydown=e=>{if(e.key==='Enter')addNote()};
+$('#nlist').addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(b)noteOp('op=del&ids='+b.closest('.row').dataset.id,L("Пам'ятку видалено",'Note deleted'))});
+$('#nlist').addEventListener('keydown',e=>{if(e.target.classList.contains('nt')&&e.key==='Enter'){e.preventDefault();e.target.blur()}});
+$('#nlist').addEventListener('focusout',e=>{
+  const t=e.target.closest('.nt');if(!t)return;
+  const id=+t.closest('.row').dataset.id,n=S.notes.find(x=>x.id===id),v=t.textContent.trim();
+  if(n&&v&&v!==n.text){n.text=v;noteOp('op=edit&id='+id+'&text='+E(v),L('Текст змінено','Text changed'))}else if(n&&!v)t.textContent=n.text;
+});
+let delArm=0;
+$('#ndel').onclick=()=>{
+  const s=$$('.sel:checked').map(c=>c.closest('.row').dataset.id);
+  if(!s.length)return toast(L('Нічого не вибрано','Nothing selected'));
+  if(Date.now()-delArm>4000){delArm=Date.now();return toast(L('Натисніть ще раз, щоб видалити ','Press again to delete ')+s.length)}
+  delArm=0;noteOp('op=del&ids='+s.join(','),L('Видалено: ','Deleted: ')+s.length);
+};
+$('#rlist').addEventListener('click',e=>{const b=e.target.closest('[data-rd]');if(b)noteOp('op=rdel&id='+b.closest('.row').dataset.id,L('Нагадування видалено','Reminder deleted'))});
+
+// Будильники — зберігаються одразу
+async function saveAlarms(ok){if(await api('/api/save',{alarms})){toast(ok);load()}else{alarms=S.alarms.map(a=>({t:a.t,d:[...a.d],on:a.on}));renderAlarms()}}
+$('#alist').addEventListener('click',e=>{
+  const row=e.target.closest('.row');if(!row)return;const a=alarms[+row.dataset.i];
+  const d=e.target.closest('[data-d]');
+  if(d){const v=+d.dataset.d;a.d=a.d.includes(v)?a.d.filter(x=>x!==v):[...a.d,v];renderAlarms();saveAlarms(L('Дні змінено','Days changed'))}
+  if(e.target.closest('[data-ax]')){alarms.splice(+row.dataset.i,1);renderAlarms();saveAlarms(L('Будильник видалено','Alarm deleted'))}
+});
+$('#alist').addEventListener('change',e=>{
+  const row=e.target.closest('.row');if(!row)return;const a=alarms[+row.dataset.i];
+  if(e.target.matches('[data-ae]')){a.on=e.target.checked;saveAlarms(a.on?L('Будильник увімкнено','Alarm on'):L('Будильник вимкнено','Alarm off'))}
+  if(e.target.matches('[data-at]')&&e.target.value){a.t=e.target.value;saveAlarms(L('Час змінено','Time changed'))}
+});
+$('#aadd').onclick=()=>{if(alarms.length>=5)return;alarms.push({t:'07:00',d:[1,2,3,4,5],on:true});renderAlarms();saveAlarms(L('Будильник додано','Alarm added'))};
+
+// Що бачить
+$('#slist').addEventListener('click',e=>{const b=e.target.closest('.seg button');if(!b)return;see[b.parentNode.dataset.s]=+b.dataset.v;[...b.parentNode.children].forEach(x=>x.classList.toggle('on',x===b));setDirty()});
+
+// Система
+$('#fwup').onclick=async()=>{
+  const f=$('#fwf').files[0],m=$('#fwmsg');
+  if(!f){m.textContent=L('Оберіть файл','Choose a file');return}
+  m.textContent=L('Завантаження… не закривайте сторінку','Uploading… keep the page open');
+  try{const r=await fetch('/ota',{method:'POST',body:f}),t=(await r.text()).trim();
+    if(r.ok){m.textContent=L('Готово — перезапуск. Сторінка відкриється знову за хвилину.','Done — restarting. The page will reopen in a minute.');setTimeout(()=>location.reload(),60000)}
+    else m.textContent=msg(t);
+  }catch(e){m.textContent=msg('net')}
+};
+let clrArm=0;
+$('#fwclr').onclick=async()=>{
+  if(Date.now()-clrArm>4000){clrArm=Date.now();return toast(L('Натисніть ще раз, щоб стерти','Press again to erase'))}
+  clrArm=0;if(await api('/api/sys',{op:'fwclear'})){toast(L('Записи стерто','Recordings erased'));load()}
+};
+$('#pinb').onclick=async()=>{if(await api('/api/sys',{op:'pin',p1:$('#p1').value,p2:$('#p2').value})){$('#p1').value=$('#p2').value='';toast(L('PIN змінено','PIN changed'))}};
+let rstArm=0;
+$('#rst').onclick=async()=>{
+  if(Date.now()-rstArm>4000){rstArm=Date.now();return toast(L('Натисніть ще раз, щоб перезапустити','Press again to restart'))}
+  rstArm=0;if(await api('/api/sys',{op:'restart'})){toast(L('Перезапуск… сторінка оновиться за пів хвилини','Restarting… the page reloads in half a minute'));setTimeout(()=>location.reload(),30000)}
+};
+
+applyLang();
+load(true);
+setInterval(()=>{if(S&&!document.hidden)load()},15000);
+}
+</script>
+</body>
+</html>

@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 // ============================================================
 // Енергоменеджер: рішення про зарядку домашньої батареї від
 // мережі на основі SOC, середнього споживання та прогнозу сонця
@@ -26,7 +26,17 @@ const ENERGY_DEFAULTS = {
   morningLeadHours:   0.5,   // ранковий звіт «прогноз vs факт» — через 0,5 год після ночі (08:30)
   fullSocPercent:     98,    // SOC, з якого батарея «повна» і генерацію могло бути обмежено
   immediateTriggerPercent: 3,  // негайний заряд — лише коли прогноз до ночі нижче резерву більше ніж на 3 %
-  immediateMarginPercent:  5   // і лише до SOC, з яким прогноз до ночі на 5 % вище резерву (не вище цілі)
+  immediateMarginPercent:  5,  // і лише до SOC, з яким прогноз до ночі на 5 % вище резерву (не вище цілі)
+  // Гроші й обережність (аналіз листопада 2026: денні закупівлі — 39 % витрат на мережу, хоча повна
+  // зранку батарея майже завжди покривала б день; прогноз сонця з поправкою помилявся на ±47 %)
+  tariffDay:          5.12,  // грн/кВт·год, денний тариф
+  tariffNight:        2.56,  // грн/кВт·год, нічний тариф
+  roundTrip:          0.88,  // ККД заряд → розряд батареї
+  hardReservePercent: 20,    // аварійний резерв: удень заряджаємо від мережі, лише якщо впадемо нижче
+  pessimisticQuantile: 0.2,  // нічний заряд плануємо за «гіршим днем з 5» (факт / прогноз з поправкою)
+  pessimisticDefault: 0.5,   // поки днів для оцінки менше pessimisticMinDays
+  pessimisticMinDays: 5,
+  cloudyPercent:      60     // середня хмарність дня з прогнозу: від цього — «хмарний» набір поправок
 };
 
 // Фіксований id «своєї» події в scheduler.json. Має влазити в int32: більші
@@ -128,7 +138,10 @@ function getEnergyConfig(controllerId) {
       solarArrays: [],           // [{ powerW, tilt, azimuth }], азимут за компасом
       targetSocPercent: ENERGY_DEFAULTS.targetSocPercent,
       reserveSocPercent: ENERGY_DEFAULTS.reserveSocPercent,
-      fullSocPercent: ENERGY_DEFAULTS.fullSocPercent
+      fullSocPercent: ENERGY_DEFAULTS.fullSocPercent,
+      tariffDay: ENERGY_DEFAULTS.tariffDay,
+      tariffNight: ENERGY_DEFAULTS.tariffNight,
+      hardReservePercent: ENERGY_DEFAULTS.hardReservePercent
     },
     existing
   );
@@ -460,6 +473,31 @@ function requestControllerForecast_(controllerId, cfg, lat, lon, fromStr, toStr)
   );
 }
 
+// Погодинний прогноз сонця для віджета погоди Google-сторінки, з погодинними поправками:
+// { "РРРР-ММ-ДД ГГ": кВт·год за годину від ГГ:00 }. Береться з годинного кешу картки —
+// жодних нових запитів. Порожньо — енергоменеджер не налаштований чи прогнозу ще немає.
+// hourly[h] — інтервал (h−1, h], тож година від ГГ:00 — hourly[ГГ + 1]
+function solarHourlyForPage(controllerId) {
+  const out = {};
+  const state = controllerId ? getEnergyStatus(controllerId) : null;
+  const days = state && state.forecastCache && state.forecastCache.days;
+  if (!days) return out;
+
+  const calib = state.calibration || null;
+
+  Object.keys(days).forEach(date => {
+    const hourly = days[date] && days[date].hourly;
+    if (!hourly) return;
+
+    for (let h = 0; h < 23; h++) {
+      const kWh = (hourly[h + 1] || 0) * calibK_(calib, h);
+      if (kWh >= 0.05) out[date + " " + pad2(h)] = Math.round(kWh * 10) / 10;
+    }
+  });
+
+  return out;
+}
+
 // Скільки сонця ще буде сьогодні від currentHour, з погодинною поправкою calib.
 // GTI Open-Meteo — середнє за попередню годину: hourly[h] — інтервал (h−1, h],
 // тобто година факту h−1.
@@ -507,146 +545,15 @@ function simulateBattery_(e0, cap, baseDate, fromH, toH, sunDays, calib, rates, 
   return { end: e, min: min };
 }
 
-// --------------------------------------------------
-// Запасне джерело — WeatherAPI (ключ контролера, ліміт на ключ, а не на IP).
-// Радіації WeatherAPI не дає, лише хмарність, тож генерацію виводимо:
-// ясне небо з положення сонця (Haurwitz) → послаблення хмарністю
-// (Kasten–Czeplak) → пряме/розсіяне (Erbs) → площина кожного масиву.
-// Грубіше за Open-Meteo: хмарність не розрізняє тонкі й щільні хмари
-// --------------------------------------------------
-
-const DEG = Math.PI / 180;
-
-// Енергія години [h, h+1) на площині масиву, Вт·год/м²
-function poaHourWh_(dateStr, h, lat, lon, cloudPercent, tilt, compassAz) {
-  const mid = new Date(dateStr + "T" + pad2(h) + ":30:00");   // місцевий час скрипта
-  const start = new Date(mid.getFullYear(), 0, 1);
-  const n = Math.floor((mid - start) / 86400000) + 1;
-
-  // сонячний час: годинник + поправка довготи й рівняння часу
-  const B = 360 / 365 * (n - 81) * DEG;
-  const eot = 9.87 * Math.sin(2 * B) - 7.53 * Math.cos(B) - 1.5 * Math.sin(B);   // хв
-  const tzH = -mid.getTimezoneOffset() / 60;
-  const solarMin = h * 60 + 30 + 4 * (lon - 15 * tzH) + eot;
-
-  const decl = 23.45 * Math.sin(360 / 365 * (284 + n) * DEG) * DEG;
-  const omega = (solarMin / 60 - 12) * 15 * DEG;
-  const phi = lat * DEG;
-
-  const cosZ = Math.sin(phi) * Math.sin(decl) + Math.cos(phi) * Math.cos(decl) * Math.cos(omega);
-  if (cosZ <= 0.01) return 0;
-
-  const sinZ = Math.sqrt(1 - cosZ * cosZ);
-
-  // ясне небо (Haurwitz) і хмарність (Kasten–Czeplak)
-  const ghiClear = 1098 * cosZ * Math.exp(-0.057 / cosZ);
-  const ghi = ghiClear * (1 - 0.75 * Math.pow((cloudPercent || 0) / 100, 3.4));
-
-  // пряме / розсіяне (Erbs) за індексом ясності
-  const i0 = 1367 * (1 + 0.033 * Math.cos(360 * n / 365 * DEG)) * cosZ;
-  const kt = Math.min(Math.max(ghi / i0, 0), 1);
-  const kd =
-    kt <= 0.22 ? 1 - 0.09 * kt :
-    kt <= 0.8  ? 0.9511 - 0.1604 * kt + 4.388 * kt * kt - 16.638 * Math.pow(kt, 3) + 12.336 * Math.pow(kt, 4) :
-                 0.165;
-  const dhi = kd * ghi;
-  const dni = (ghi - dhi) / cosZ;
-
-  // азимут сонця від півдня (+ захід) і кут падіння на площину
-  const cosAzS = (cosZ * Math.sin(phi) - Math.sin(decl)) / (sinZ * Math.cos(phi));
-  const azS = Math.sign(omega) * Math.acos(Math.min(Math.max(cosAzS, -1), 1));
-  const beta = tilt * DEG;
-  const azP = compassToOpenMeteoAzimuth_(compassAz) * DEG;
-  const cosAoi = cosZ * Math.cos(beta) + sinZ * Math.sin(beta) * Math.cos(azS - azP);
-
-  return dni * Math.max(cosAoi, 0) +
-    dhi * (1 + Math.cos(beta)) / 2 +
-    ghi * 0.2 * (1 - Math.cos(beta)) / 2;   // альбедо 0,2
-}
-
-// Той самий формат, що forecastSolarDays(): { date: { kWh, hourly, cloudPercent, approximate } }
-function weatherApiSolarDays_(cfg, lat, lon, token, fromStr, toStr) {
-  const solar = getSolarArrays_(cfg);
-
-  if (!solar.arrays.length || !lat || !lon || !token)
-    return null;
-
-  const url =
-    "https://api.weatherapi.com/v1/forecast.json" +
-    "?key=" + encodeURIComponent(token) +
-    "&q=" + lat + "," + lon +
-    "&days=3&aqi=no&alerts=no";
-
-  let data;
-  try {
-    const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
-    if (res.getResponseCode() !== 200) {
-      console.error("WeatherAPI HTTP " + res.getResponseCode());
-      return null;
-    }
-    data = JSON.parse(res.getContentText());
-  } catch (e) {
-    console.error("WeatherAPI: " + e);
-    return null;
-  }
-
-  const result = {};
-
-  ((data.forecast && data.forecast.forecastday) || []).forEach(fd => {
-    if (fd.date < fromStr || fd.date > toStr) return;
-
-    const hourly = new Array(24).fill(0);
-    let kWh = 0;
-    let cloudSum = 0;
-    let cloudHours = 0;
-
-    (fd.hour || []).forEach(hr => {
-      const h = Number(String(hr.time).slice(11, 13));
-
-      solar.arrays.forEach(a => {
-        const wh = poaHourWh_(fd.date, h, Number(lat), Number(lon), hr.cloud,
-          Number(a.tilt) || 0, a.azimuth ?? ENERGY_DEFAULTS.defaultAzimuth);
-        const e = wh / 1000 * Number(a.powerW) / 1000 * ENERGY_DEFAULTS.performanceRatio;
-
-        kWh += e;
-        if (h < 23) hourly[h + 1] += e;   // як у Open-Meteo: hourly[h] — інтервал (h−1, h]
-      });
-
-      if (hr.is_day) {
-        cloudSum += hr.cloud || 0;
-        cloudHours++;
-      }
-    });
-
-    result[fd.date] = {
-      kWh: kWh,
-      hourly: hourly.map(v => Math.round(v * 1000) / 1000),
-      cloudPercent: cloudHours ? cloudSum / cloudHours : null,
-      approximate: solar.approximate,
-      source: "weatherapi"
-    };
-  });
-
-  return Object.keys(result).length ? result : null;
-}
-
 function forecastSolarDay(cfg, lat, lon, dateStr) {
   const days = forecastSolarDays(cfg, lat, lon, dateStr, dateStr);
   return days ? days[dateStr] || null : null;
-}
-
-// Прогноз на сьогодні/завтра: Open-Meteo, а коли він відмовив (з Google —
-// HTTP 429, спільний ліміт на IP) — WeatherAPI. Минулих днів WeatherAPI не дає
-function solarForecastDays_(cfg, lat, lon, token, fromStr, toStr) {
-  return forecastSolarDays(cfg, lat, lon, fromStr, toStr) ||
-    weatherApiSolarDays_(cfg, lat, lon, token, fromStr, toStr);
 }
 
 // Підпис джерела прогнозу для звітів
 function forecastSourceLabel_(f) {
   if (!f) return "";
   if (f.fromCache) return " (з кешу: джерело не відповіло)";
-  if (f.source === "weatherapi") return " (WeatherAPI — Open-Meteo недоступний, наближено)";
   return "";
 }
 
@@ -772,6 +679,10 @@ function buildDailyReport_(r) {
     lines.push("☀️ Сонце " + dm_(r.forecastFor) + ": *" + r.forecast.kWh.toFixed(1) + " кВт·год*" +
       (r.forecast.cloudPercent !== null && r.forecast.cloudPercent !== undefined
         ? " · хмарність " + r.forecast.cloudPercent.toFixed(0) + " %" : ""));
+    if (r.pessF !== undefined && r.pessF < 0.999)
+      lines.push("🛡 Плануємо обережно: " + r.planKWh.toFixed(1) + " кВт·год (×" + r.pessF.toFixed(2) +
+        (r.pessDays ? " — стільки сонця було в гірший з 5 днів" : " — поки мало днів для оцінки") +
+        "); нічна енергія дешевша за денну");
   } else {
     lines.push("☀️ Сонце " + dm_(r.forecastFor) + ": прогнозу немає — рахую без сонця");
   }
@@ -820,6 +731,8 @@ const ENERGY_CALIBRATION = {
   learnMaxSoc: 90,     // вище цього SOC інвертор уже притискає заряд (абсорбція) — година не вчить,
                        // лише дає нижню межу коефіцієнта (факт ≤ можливості)
   minBoundKWh: 0.3,    // нижня межа години — коли «повних» годин набралось хоч стільки прогнозу
+  idleKWh: 0.2,        // |генерація + мережа − навантаження| за годину не більше — батарея стоїть (позначка C).
+                       // Аналіз осені 2026: так зрізано ~39 % денних годин, і SOC з BMS цього не бачить
   reportHourKWh: 0.3,  // у звіті — години, за які прогнозу набралось хоч стільки
   min: 0.05,
   max: 1.5,
@@ -835,7 +748,8 @@ const HOUR_MARK = {
   gridUnk: "?",   // невідомо, чи йшов заряд від мережі (облік ще не вели)
   grid:    "G",   // заряд від мережі — інвертор міг брати менше сонця
   socUnk:  "S",   // SOC невідомий
-  full:    "F"    // батарея майже повна — генерацію могло бути обмежено
+  full:    "F",   // батарея майже повна — генерацію могло бути обмежено
+  idle:    "C"    // батарея стоїть (генерація + мережа ≈ навантаження) — сонце зрізане до споживання
 };
 
 function energyDayKey_(controllerId, date) {
@@ -905,13 +819,24 @@ function round3_(v) {
 // Загальний k = (Σ факт + priorKWh) / (Σ прогноз + priorKWh) за придатні години;
 // годинний kh[h] — так само для години h, але «тягнеться» до загального:
 // година з малою кількістю даних майже дорівнює загальному k.
-function getCalibration_(controllerId) {
+function getCalibration_(controllerId, cloudPercent) {
   const C = ENERGY_CALIBRATION;
+  const all = getEnergyDays_(controllerId).filter(r => r.hu && r.hf && r.hp);
 
-  const days =
-    getEnergyDays_(controllerId)
-      .filter(r => r.hu && r.hf && r.hp)
-      .slice(-C.windowDays);
+  // Окремі поправки для ясних і хмарних днів (за хмарністю з прогнозу): одна на всі дні
+  // занижувала ясні й завищувала хмарні. Свого класу ще мало даних — загальна
+  if (typeof cloudPercent === "number") {
+    const cloudy = cloudPercent >= ENERGY_DEFAULTS.cloudyPercent;
+    const own = all.filter(r => typeof r.cloud === "number" && (r.cloud >= ENERGY_DEFAULTS.cloudyPercent) === cloudy);
+    const c = calibrationFromDays_(own.slice(-C.windowDays));
+    if (c.active && c.days >= 3) return Object.assign(c, { cls: cloudy ? "хмарні" : "ясні" });
+  }
+
+  return calibrationFromDays_(all.slice(-C.windowDays));
+}
+
+function calibrationFromDays_(days) {
+  const C = ENERGY_CALIBRATION;
 
   const factH = new Array(24).fill(0);
   const fcstH = new Array(24).fill(0);
@@ -926,7 +851,7 @@ function getCalibration_(controllerId) {
 
   days.forEach(r => {
     for (let h = 0; h < 24; h++) {
-      if (r.hu[h] === HOUR_MARK.full && r.hf[h] >= C.minHourSunKWh) {
+      if ((r.hu[h] === HOUR_MARK.full || r.hu[h] === HOUR_MARK.idle) && r.hf[h] >= C.minHourSunKWh) {
         factF[h] += r.hp[h];
         fcstF[h] += r.hf[h];
         continue;
@@ -961,6 +886,75 @@ function getCalibration_(controllerId) {
     days: daysUsed,
     active: true
   };
+}
+
+// Тарифи: чи вигідніше заряджати вночі (з урахуванням втрат батареї)
+function energyTariff_(cfg) {
+  const day = Number(cfg.tariffDay ?? ENERGY_DEFAULTS.tariffDay);
+  const night = Number(cfg.tariffNight ?? ENERGY_DEFAULTS.tariffNight);
+  return { day: day, night: night, nightCheaper: night / ENERGY_DEFAULTS.roundTrip < day };
+}
+
+// Обережний множник прогнозу: факт / прогноз з поправкою за днями — квантиль pessimisticQuantile
+// («гірший з 5 днів»), не більше 1. Мало днів — pessimisticDefault
+function pessimisticFactor_(controllerId) {
+  const D = ENERGY_DEFAULTS;
+  const days = getEnergyDays_(controllerId);
+  const calibs = {};
+  const calibFor = cloud => {
+    const k = typeof cloud === "number" ? (cloud >= D.cloudyPercent ? "c" : "s") : "-";
+    return calibs[k] || (calibs[k] = getCalibration_(controllerId, typeof cloud === "number" ? cloud : undefined));
+  };
+
+  // Лише години «+»: у години, коли батарея повна чи стоїть (F, C), сонце зрізане — денна сума факту
+  // занижувала відношення і план ставав надто обережним (аналіз 2026-12-04: ~39 % денних годин)
+  const ratios = days.map(r => {
+    if (r.hu && r.hf && r.hp) {
+      const calib = calibFor(r.cloud);
+      let fact = 0, fcst = 0;
+      for (let h = 0; h < 24; h++) {
+        if (r.hu[h] !== HOUR_MARK.ok || r.hf[h] === null) continue;
+        fact += r.hp[h];
+        fcst += r.hf[h] * calibK_(calib, h);
+      }
+      return fcst > 0.3 ? fact / fcst : null;
+    }
+    return r.calibKWh > 0.3 && typeof r.pvKWh === "number" ? r.pvKWh / r.calibKWh : null;
+  })
+    .filter(x => x !== null)
+    .sort((a, b) => a - b);
+
+  if (ratios.length < D.pessimisticMinDays) return { f: D.pessimisticDefault, days: 0 };
+
+  const q = ratios[Math.floor(D.pessimisticQuantile * (ratios.length - 1))];
+  return { f: Math.min(1, Math.max(0.1, q)), days: ratios.length };
+}
+
+// Поправка, помножена на f (для обережного плану)
+function scaleCalib_(calib, f) {
+  if (f >= 0.999) return calib;
+  return Object.assign({}, calib || {}, {
+    k: ((calib && calib.k) || 1) * f,
+    kh: calib && calib.kh ? calib.kh.map(x => x * f) : null
+  });
+}
+
+// Гроші для ранкового звіту: тарифи; у неділю за вчора (тобто в понеділок зранку) — підсумок тижня
+function energyMoney_(controllerId, cfg, record) {
+  const t = energyTariff_(cfg);
+  const money = { day: t.day, night: t.night, week: null };
+
+  if (new Date(record.date + "T12:00:00").getDay() === 0) {
+    const from = ymd_(new Date(new Date(record.date + "T12:00:00").getTime() - 6 * 24 * 3600000));
+    const week = getEnergyDays_(controllerId)
+      .filter(r => r.date >= from && r.date <= record.date && r.gridDayKWh !== null && r.gridDayKWh !== undefined);
+    if (week.length) {
+      const dayKWh = week.reduce((s, r) => s + r.gridDayKWh, 0);
+      const nightKWh = week.reduce((s, r) => s + r.gridNightKWh, 0);
+      money.week = { days: week.length, dayKWh: dayKWh, nightKWh: nightKWh, cost: dayKWh * t.day + nightKWh * t.night };
+    }
+  }
+  return money;
 }
 
 // Поправка для години факту [h, h+1)
@@ -1041,12 +1035,13 @@ function socHourlyMax_(cfg, dateStr) {
 }
 
 // Позначка години факту [h, h+1) — чи можна нею калібрувати (HOUR_MARK)
-function hourMark_(h, fcst, cover, socMax, fullSoc, grid) {
+function hourMark_(h, fcst, cover, socMax, fullSoc, grid, idle) {
   const C = ENERGY_CALIBRATION;
 
   if (fcst === null) return HOUR_MARK.noFcst;
   if (fcst < C.minHourSunKWh) return HOUR_MARK.dark;
   if (cover < C.minCover) return HOUR_MARK.gap;
+  if (idle) return HOUR_MARK.idle;
   if (!grid || h < grid.from) return HOUR_MARK.gridUnk;
   if (grid.hours.indexOf(h) >= 0) return HOUR_MARK.grid;
   if (socMax === null) return HOUR_MARK.socUnk;
@@ -1113,18 +1108,6 @@ function rememberForecasts_(history, days, nowDate, decisionFor) {
   return history;
 }
 
-// Прогноз WeatherAPI — окремим полем, для порівняння з Open-Meteo в ранковому
-// звіті; у калібрування не йде (kWh історії — лише Open-Meteo)
-function rememberWa_(history, waDays) {
-  history = history || {};
-
-  Object.keys(waDays || {}).forEach(date => {
-    history[date] = Object.assign(history[date] || {}, { waKWh: waDays[date].kWh });
-  });
-
-  return history;
-}
-
 function historyForecastKWh_(history, date) {
   const h = history && history[date];
   if (!h) return null;
@@ -1147,11 +1130,19 @@ function buildDayRecord_(cfg, state, dateStr, lat, lon, nightStart, nightEnd, ca
 
   // погодинний прогноз Open-Meteo — останній збережений (найближчий до факту)
   const hist = state.forecastHistory && state.forecastHistory[dateStr];
-  const omHourly = hist && hist.hourly && hist.source !== "weatherapi" ? hist.hourly : null;
+  const omHourly = hist && hist.hourly ? hist.hourly : null;
 
   const soc = socHourlyMax_(cfg, dateStr);
   const fullSoc = Number(cfg.fullSocPercent ?? ENERGY_DEFAULTS.fullSocPercent);
   const grid = state.gridHours && state.gridHours[dateStr];
+
+  // з мережі вдень / вночі — параметр мережі SmartESS (smartEssGridEnergy_); не вийшло — без цього рядка
+  let gridE = null;
+  try {
+    gridE = smartEssGridEnergy_(from, to, nightStart, nightEnd);
+  } catch (err) {
+    console.error("Енергоменеджер, мережа за " + dateStr + ": " + err);
+  }
 
   const hf = [];
   const hp = [];
@@ -1162,10 +1153,14 @@ function buildDayRecord_(cfg, state, dateStr, lat, lon, nightStart, nightEnd, ca
     // hourly[h + 1] — інтервал (h, h + 1], тобто година факту [h, h + 1)
     const fcst = omHourly ? omHourly[h + 1] || 0 : null;
     const socMax = soc ? soc[h] : null;
+    // батарея з боку інвертора не заряджається й не розряджається — сонце зрізане до споживання.
+    // Без погодинної мережі (параметра немає) — не визначаємо
+    const idle = !!(gridE && gridE.hourKWh) &&
+      Math.abs(e.pvHourly[h] + gridE.hourKWh[h] - e.loadHourly[h]) <= ENERGY_CALIBRATION.idleKWh;
 
     hf.push(fcst === null ? null : round3_(fcst));
     hp.push(round3_(e.pvHourly[h]));
-    hu += hourMark_(h, fcst, e.pvCover[h], socMax, fullSoc, grid);
+    hu += hourMark_(h, fcst, e.pvCover[h], socMax, fullSoc, grid, idle);
 
     if (socMax !== null && !isInsideWindow(h + 0.5, nightStart, nightEnd))
       maxSoc = Math.max(maxSoc ?? 0, socMax);
@@ -1174,6 +1169,10 @@ function buildDayRecord_(cfg, state, dateStr, lat, lon, nightStart, nightEnd, ca
   return {
     date: dateStr,
     forecastKWh: forecastKWh,
+    // середня хмарність дня з прогнозу — для поправок окремо для ясних і хмарних днів
+    cloud: hist && typeof hist.cloudPercent === "number" ? Math.round(hist.cloudPercent) : null,
+    gridDayKWh: gridE ? round3_(gridE.dayKWh) : null,
+    gridNightKWh: gridE ? round3_(gridE.nightKWh) : null,
     calibKWh: omHourly && calib && calib.active ? calibratedKWh_(hist, calib) : null,
     pvKWh: e.pvKWh,
     loadKWh: e.loadKWh,
@@ -1187,9 +1186,7 @@ function buildDayRecord_(cfg, state, dateStr, lat, lon, nightStart, nightEnd, ca
     maxSoc: maxSoc,
     hf: hf,
     hp: hp,
-    hu: hu,
-    // WeatherAPI — для порівняння точності, у калібрування не йде
-    waKWh: (hist && hist.waKWh) ?? null
+    hu: hu
   };
 }
 
@@ -1207,6 +1204,7 @@ function forecastVsFact_(label, forecast, fact) {
 function hourMarksSummary_(hu) {
   const reasons = [
     [HOUR_MARK.full, "батарея майже повна"],
+    [HOUR_MARK.idle, "батарея стоїть — сонце зрізане до споживання"],
     [HOUR_MARK.grid, "заряд від мережі"],
     [HOUR_MARK.gap, "пропуски даних"],
     [HOUR_MARK.socUnk, "невідомий SOC"],
@@ -1238,7 +1236,7 @@ function calibHoursText_(calib) {
   return parts.join(", ");
 }
 
-function buildMorningReport_(r, calib, rates) {
+function buildMorningReport_(r, calib, rates, money) {
   const lines = [];
   const pctDiff = (f) => f > 0 ? " (" + (r.pvKWh >= f ? "+" : "−") + Math.abs((r.pvKWh / f - 1) * 100).toFixed(0) + " %)" : "";
 
@@ -1246,10 +1244,20 @@ function buildMorningReport_(r, calib, rates) {
   lines.push(TG_LINE);
   lines.push("☀️ Генерація: *" + r.pvKWh.toFixed(1) + " кВт·год*");
   lines.push("      прогноз " + (r.forecastKWh ?? 0).toFixed(1) + pctDiff(r.forecastKWh) +
-    (r.calibKWh !== null && r.calibKWh !== undefined ? " · з поправкою " + r.calibKWh.toFixed(1) + pctDiff(r.calibKWh) : "") +
-    (r.waKWh !== null && r.waKWh !== undefined ? " · WeatherAPI " + r.waKWh.toFixed(1) : ""));
+    (r.calibKWh !== null && r.calibKWh !== undefined ? " · з поправкою " + r.calibKWh.toFixed(1) + pctDiff(r.calibKWh) : ""));
   lines.push("🏠 Споживання: *" + r.loadKWh.toFixed(1) + " кВт·год* (ніч " + r.nightKWh.toFixed(1) +
     " · день " + r.dayKWh.toFixed(1) + ")");
+
+  if (money && r.gridDayKWh !== null && r.gridDayKWh !== undefined) {
+    const cd = r.gridDayKWh * money.day;
+    const cn = r.gridNightKWh * money.night;
+    lines.push("💸 З мережі: вдень " + r.gridDayKWh.toFixed(1) + " кВт·год (" + cd.toFixed(0) + " грн) · вночі " +
+      r.gridNightKWh.toFixed(1) + " (" + cn.toFixed(0) + " грн) · разом *" + (cd + cn).toFixed(0) + " грн*");
+  }
+  if (money && money.week)
+    lines.push("📅 За тиждень: з мережі вдень " + money.week.dayKWh.toFixed(1) + " · вночі " +
+      money.week.nightKWh.toFixed(1) + " кВт·год · *" + money.week.cost.toFixed(0) + " грн*" +
+      (money.week.days < 7 ? " (" + money.week.days + " дн. з даними)" : ""));
 
   if (r.limited)
     lines.push("🔋 Батарея доходила до " + r.maxSoc.toFixed(0) + " % — сонце могло бути зрізане");
@@ -1265,11 +1273,13 @@ function buildMorningReport_(r, calib, rates) {
     const sunHours = 24 - count(HOUR_MARK.dark) - count(HOUR_MARK.noFcst);
     lines.push("🎓 Навчання: " + count(HOUR_MARK.ok) + " з " + sunHours + " сонячних годин" +
       (count(HOUR_MARK.full) ? " · повна батарея — " + count(HOUR_MARK.full) : "") +
+      (count(HOUR_MARK.idle) ? " · сонце зрізане — " + count(HOUR_MARK.idle) : "") +
       (count(HOUR_MARK.grid) ? " · заряд від мережі — " + count(HOUR_MARK.grid) : ""));
   }
 
   lines.push(calib.active
-    ? "📐 Поправка прогнозу ×" + calib.k.toFixed(2) + " (" + calib.hours + " год за " + calib.days + " дн.)"
+    ? "📐 Поправка прогнозу ×" + calib.k.toFixed(2) + " (" + calib.hours + " год за " + calib.days + " дн." +
+      (calib.cls ? ", " + calib.cls + " дні" : "") + ")"
     : "📐 Поправка: ще накопичуємо дані (" + calib.hours + " год)");
 
   return lines.join("\n");
@@ -1341,8 +1351,6 @@ function evaluateEnergyDecision(controllerId, cfg) {
   const localtime =
     (controller.status && controller.status.localtime) || {};
 
-  const weatherToken = controller.weatherToken || "";   // для запасного WeatherAPI
-
   const nightStart = localtime.night_start ?? 23;
   const nightEnd = localtime.night_end ?? 8;
 
@@ -1405,7 +1413,8 @@ function evaluateEnergyDecision(controllerId, cfg) {
       state.morningFor = yesterdayStr;
 
       sendTelegram(
-        buildMorningReport_(record, getCalibration_(controllerId), getConsumptionRates_(controllerId, cfg))
+        buildMorningReport_(record, getCalibration_(controllerId, record.cloud ?? undefined),
+          getConsumptionRates_(controllerId, cfg), energyMoney_(controllerId, cfg, record))
       );
     } catch (e) {
       console.error("Енергоменеджер, звіт за " + yesterdayStr + ": " + e);
@@ -1443,8 +1452,7 @@ function evaluateEnergyDecision(controllerId, cfg) {
   // відповіді приходять у наступному знімку, тож тут — лише попросити
   requestControllerForecast_(controllerId, cfg, localtime.lat, localtime.lon, todayStr, tomorrowStr);
 
-  // Кеш з Open-Meteo живе годину; з WeatherAPI — до першого тіку, коли
-  // з'явиться Open-Meteo (від контролера чи напряму)
+  // Кеш з Open-Meteo живе годину
   const cacheFresh =
     state.forecastCache &&
     state.forecastCache.days &&
@@ -1457,14 +1465,11 @@ function evaluateEnergyDecision(controllerId, cfg) {
     const om =
       controllerSolarDays_(controllerId, cfg, localtime.lat, localtime.lon, todayStr, tomorrowStr, 90 * 60000) ||
       forecastSolarDays(cfg, localtime.lat, localtime.lon, todayStr, tomorrowStr);
-    const wa = weatherApiSolarDays_(cfg, localtime.lat, localtime.lon, weatherToken, todayStr, tomorrowStr);
 
-    // для картки й погодинної симуляції — Open-Meteo, без нього WeatherAPI
-    const days = om || wa;
-    if (days) state.forecastCache = { ts: Date.now(), days: days, src: om ? "om" : "wa" };
-
-    if (om) state.forecastHistory = rememberForecasts_(state.forecastHistory, om, now, null);
-    if (wa) state.forecastHistory = rememberWa_(state.forecastHistory, wa);
+    if (om) {
+      state.forecastCache = { ts: Date.now(), days: om, src: "om" };
+      state.forecastHistory = rememberForecasts_(state.forecastHistory, om, now, null);
+    }
   }
 
   // --- щоденне рішення про нічний заряд ---
@@ -1481,35 +1486,40 @@ function evaluateEnergyDecision(controllerId, cfg) {
 
   if (isInsideWindow(currentHour, reportHour, nightEnd) && state.reportFor !== forecastFor) {
 
-    // Джерела за точністю: свіжий Open-Meteo → Open-Meteo з історії (годинне
-    // оновлення картки, не старіший за 12 год) → WeatherAPI → старий Open-Meteo
+    // Джерела: свіжий Open-Meteo (від контролера чи напряму) → збережений з годинного
+    // оновлення картки, не старіший за добу → без сонця (обережний план)
     const h = state.forecastHistory[forecastFor];
     const histOm = h && h.kWh !== undefined && h.hourly
       ? Object.assign({}, h, { fromCache: true })
       : null;
-    const histOmFresh = histOm && Date.now() - h.ts < 12 * 3600000;
+    const histOmFresh = histOm && Date.now() - h.ts < 24 * 3600000;
 
     const freshOm =
       (controllerSolarDays_(controllerId, cfg, localtime.lat, localtime.lon,
          forecastFor, forecastFor, 3 * 3600000) || {})[forecastFor] ||
       forecastSolarDay(cfg, localtime.lat, localtime.lon, forecastFor);
 
-    const wa = freshOm || histOmFresh
-      ? null
-      : (weatherApiSolarDays_(cfg, localtime.lat, localtime.lon, weatherToken,
-           forecastFor, forecastFor) || {})[forecastFor] || null;
+    const raw = freshOm || (histOmFresh ? histOm : null);
 
-    const raw = freshOm || (histOmFresh ? histOm : null) || wa || histOm;
-
-    // прогноз рішення Open-Meteo — для ранкового звіту й калібрування
-    if (raw && raw.source !== "weatherapi") {
+    // прогноз рішення — для ранкового звіту й калібрування
+    if (raw) {
       const day = {};
       day[forecastFor] = raw;
       state.forecastHistory = rememberForecasts_(state.forecastHistory, day, now, forecastFor);
     }
 
+    // поправка — для ясного чи хмарного дня, як обіцяє прогноз
+    const dCalib = getCalibration_(controllerId,
+      raw && typeof raw.cloudPercent === "number" ? raw.cloudPercent : undefined);
+
     const forecast =
-      raw ? Object.assign({}, raw, { kWh: calibratedKWh_(raw, calib), rawKWh: raw.kWh }) : null;
+      raw ? Object.assign({}, raw, { kWh: calibratedKWh_(raw, dCalib), rawKWh: raw.kWh }) : null;
+
+    // Ніч дешевша за день (з урахуванням ККД батареї) — плануємо за обережним прогнозом:
+    // недобрати вночі дорожче, ніж зайве дозарядити (листопад 2026: −70…180 грн/міс)
+    const tariff = energyTariff_(cfg);
+    const pess = tariff.nightCheaper ? pessimisticFactor_(controllerId) : { f: 1, days: 0 };
+    const planCalib = scaleCalib_(dCalib, pess.f);
 
     const dayHours = hoursUntil(nightEnd, nightStart);
     const nightUseKWh = rates.nightKW * hoursToMorning;
@@ -1525,10 +1535,10 @@ function evaluateEnergyDecision(controllerId, cfg) {
     const tMorning = currentHour + hoursToMorning;
 
     const night =
-      simulateBattery_(energyNow, cap, midnight, currentHour, tMorning, sunDays, calib, rates, nightStart, nightEnd);
+      simulateBattery_(energyNow, cap, midnight, currentHour, tMorning, sunDays, planCalib, rates, nightStart, nightEnd);
 
     const day =
-      simulateBattery_(night.end, cap, midnight, tMorning, tMorning + dayHours, sunDays, calib, rates, nightStart, nightEnd);
+      simulateBattery_(night.end, cap, midnight, tMorning, tMorning + dayHours, sunDays, planCalib, rates, nightStart, nightEnd);
 
     const eMorning = night.end;
     const eEvening = day.end;
@@ -1554,7 +1564,9 @@ function evaluateEnergyDecision(controllerId, cfg) {
         nightStart, nightEnd,
         socPercent, energyNow, cap,
         reservePercent, reserveKWh,
-        forecast, forecastFor, calib, rates,
+        forecast, forecastFor, calib: dCalib, rates,
+        pessF: pess.f, pessDays: pess.days,
+        planKWh: raw ? calibratedKWh_(raw, planCalib) : null,
         nightUseKWh, nightHours: hoursToMorning,
         dayUseKWh, dayHours,
         eMorning, eEvening,
@@ -1576,13 +1588,16 @@ function evaluateEnergyDecision(controllerId, cfg) {
   const todayForecast =
     state.forecastCache && state.forecastCache.days && state.forecastCache.days[todayStr];
 
+  const tCalib = getCalibration_(controllerId,
+    todayForecast && typeof todayForecast.cloudPercent === "number" ? todayForecast.cloudPercent : undefined);
+
   const sunRemainingKWh =
-    solarRemaining_(todayForecast, currentHour, calib);
+    solarRemaining_(todayForecast, currentHour, tCalib);
 
   const energyAtNight =
     simulateBattery_(
       energyNow, cap, midnight, currentHour, currentHour + hoursToNight,
-      (state.forecastCache && state.forecastCache.days) || {}, calib, rates, nightStart, nightEnd
+      (state.forecastCache && state.forecastCache.days) || {}, tCalib, rates, nightStart, nightEnd
     ).min;
 
   let immediate = false;
@@ -1592,8 +1607,15 @@ function evaluateEnergyDecision(controllerId, cfg) {
   // резерву — решту місця лишаємо сонцю й нічному тарифу. Ціль — верхня межа: вище неї
   // старт дав би «увімкнув → наступного тіку завершено → знову увімкнув»
   const target = Number(cfg.targetSocPercent ?? ENERGY_DEFAULTS.targetSocPercent);
-  const triggerKWh = reserveKWh - ENERGY_DEFAULTS.immediateTriggerPercent / 100 * cap;
-  const enoughKWh = reserveKWh + ENERGY_DEFAULTS.immediateMarginPercent / 100 * cap;
+  // Ніч дешевша — удень купуємо, лише щоб не впасти нижче аварійного резерву (на відключення
+  // світла); до планового резерву батарею доведе нічний заряд за нічним тарифом
+  const immTariff = energyTariff_(cfg);
+  const immPercent = immTariff.nightCheaper
+    ? Math.min(reservePercent, Number(cfg.hardReservePercent ?? ENERGY_DEFAULTS.hardReservePercent))
+    : reservePercent;
+  const immKWh = immPercent / 100 * cap;
+  const triggerKWh = immKWh - ENERGY_DEFAULTS.immediateTriggerPercent / 100 * cap;
+  const enoughKWh = immKWh + ENERGY_DEFAULTS.immediateMarginPercent / 100 * cap;
 
   if (!insideNightWindow) {
     if (prev.immediate)
@@ -1609,7 +1631,8 @@ function evaluateEnergyDecision(controllerId, cfg) {
   if (immediate && !prev.immediate) {
     sendTelegram(
       "🔌 *Заряд від мережі: негайно*\n" + TG_LINE + "\n" +
-      "🔋 Батарея: *" + socPercent.toFixed(0) + " %* · резерв " + reservePercent + " %\n" +
+      "🔋 Батарея: *" + socPercent.toFixed(0) + " %* · " + (immPercent < reservePercent ? "аварійний резерв " : "резерв ") +
+      immPercent + " %\n" +
       "📉 До " + pad2(nightStart) + ":00 без заряду ≈ " + pct_(energyAtNight, cap) + " % ⚠️\n" +
       (sunRemainingKWh > 0 ? "☀️ Сонця ще сьогодні: " + sunRemainingKWh.toFixed(1) + " кВт·год\n" : "") +
       TG_LINE + "\n" +
@@ -1753,9 +1776,7 @@ function publishEnergyDashboardStatus_(controllerId, cfg, decision, calc, state)
   const forecastFor = date =>
     days[date] ? calibratedKWh_(days[date], calib) :
     history[date] && history[date].hourly ? calibratedKWh_(history[date], calib) :
-    history[date] && history[date].waKWh !== undefined
-      ? history[date].waKWh * ((calib && calib.k) || 1)
-      : null;
+    null;
 
   const meta = [
     {

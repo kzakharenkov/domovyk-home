@@ -1,9 +1,10 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #pragma once
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "cJSON.h"
 #include "esp_err.h"
 
@@ -40,3 +41,8 @@ bool remindShowText(char *out, size_t size);
 bool remindAnyToday(void);
 
 void remindPrint(void);           // консоль «rem»
+
+// Сторінка /notes: усі нагадування за часом; видалити одне
+typedef void (*RemindRowFn)(void *ctx, uint32_t id, int64_t at, bool fired, const char *text);
+void remindList(RemindRowFn fn, void *ctx);
+bool remindDelete(uint32_t id);

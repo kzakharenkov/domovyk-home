@@ -1,215 +1,236 @@
 # HTTP API
 
-Веб-сервер — `ESPAsyncWebServer` (порт 80), запускається у стані `SYNC_TIME`
-(`setupWebServer()` у `web_server.cpp`). Доступ: `http://domovyk.local` або по IP.
+> Українською: [uk/HTTP-API.md](uk/HTTP-API.md)
 
-## Загальні правила
+> **Controller: ESP32-S3, firmware 2.x (`controller_s3/`).** There is no SD card: configs, web pages, sounds
+> and logs live in LittleFS in the module's flash (7.9 MB partition). Many names still say "SD" for historical
+> reasons (`sd_manager`, `SdLock`, `sdReplaceFile`, `/api/sdfill/*`) — read them as "the file system".
+> Version numbers 1.1.x below refer to the earlier ESP32 firmware the 2.x line grew from.
 
-- **Статика:** усе, що не `/api/*`, віддається з теки `/web/` на SD як корінь сайту
-  (`serveStatic("/", SD, "/web/")`, `Cache-Control: max-age=600`); окремо `/logs/*` →
-  тека `/logs/` (без кешу, для `logs.html`). Обидві точки — через фільтр `staticGuard`
-  (`isForbiddenFile`, `isBadPath`). Конфіги з кореня SD і звуки статикою не віддаються —
-  лише через `/api/fs/download` з токеном.
-- **`/`** → редірект на `/index.html`. Повертає `429`, якщо `wifiClientBusy`.
-- **Автентифікація:** PIN (`securityCfg.otaPin`), спільний для UI та OTA.
-  - `POST /api/auth/ui` `{ "pin": "..." }` → сесія UI.
-  - `POST /api/auth/ota` `{ "pin": "..." }` → дозвіл на OTA (`otaAuthorized`).
-  - `checkUiAuth()` перевіряє захищені запити.
+The web server is `ESPAsyncWebServer` (port 80); it starts in the `SYNC_TIME` state (`setupWebServer()` in
+`web_server.cpp`). Access: `http://domovyk.local` or by IP.
+
+## General rules
+
+- **Static files:** everything that is not `/api/*` is served from the `/web/` folder in flash as the
+  site root (`web_static.cpp`, since 1.1.99 instead of `serveStatic`: files are read **one at a time** — other requests wait in a queue without opening the file, up to 30 s, then 503; the file is sent in one-segment portions from a shared static buffer (no heap allocation per portion, so fragmentation does not stall it); an owner without progress for 10 s is closed. `ETag` = size + modification time, `Cache-Control: no-cache` — an unchanged file gets 304 without being opened. `/api/devices/list`, `/api/provision/list`, `/api/apps/list`, controls and controllers JSON go through the same queue; at most 12 waiting, the rest get 503 at once. Before all handlers stands a guard: with free heap < 4 KB any request (except `/api/auth/*`, `/api/restart`, `/update`) gets a short 503 `LOW_MEMORY`; streamed JSON responses — `values/list`, controls, status, link stats — at most 2 at once, the rest get 503 `BUSY`); separately `/logs/*` → the
+  `/logs/` folder (no cache, for `logs.html`). Both go through the `staticGuard` filter (`isForbiddenFile`,
+  `isBadPath`). Configs in the root and sounds are not served as static files — only through
+  `/api/fs/download` with a token.
+- **`/`** → redirect to `/index.html`. Returns `429` while `wifiClientBusy`.
+- **Authentication:** a PIN (`securityCfg.otaPin`), shared by the UI and OTA.
+  - `GET /api/auth/state` → `{"pinSet":true|false}`; without a PIN the UI shows only the "create a PIN" page.
+  - `POST /api/auth/setpin` `{ "pin": "..." }` — only while no PIN is set (otherwise `409 PIN_ALREADY_SET`).
+  - `POST /api/auth/ui` `{ "pin": "..." }` → a UI session.
+  - `POST /api/auth/ota` `{ "pin": "..." }` → permission for OTA (`otaAuthorized`). 503 `BUSY` while the controller
+    is talking to the cloud (repeat in a few seconds), 503 `LOW_MEMORY` when the largest block is < 30 KB. Since 1.1.101,
+    while OTA is permitted every other request (except `/api/auth/*`, `/api/restart`, `/update`) gets 503 `OTA`.
+  - `checkUiAuth()` checks protected requests.
 - **404:** `text/plain "404"`.
-- Формат тіла запитів/відповідей — JSON (крім завантаження файлів і OTA).
+- Request and response bodies are JSON (except file uploads and OTA).
 
 ---
 
-## Система та діагностика (`web_server.cpp`)
+## System and diagnostics (`web_server.cpp`)
 
-| Метод | Шлях | Опис |
+| Method | Path | Description |
 |---|---|---|
-| GET | `/api/info` | Версія прошивки, uptime, heap, Wi-Fi, час |
-| GET | `/api/diagnostics` | Розширена діагностика (пам'ять, стани підсистем) |
-| GET | `/api/system/memory` | Без токена. Стан пам'яті для сторінок додавання (`memory_status.cpp`): `cacheUsed`/`cacheReserved`/`cacheMax` — слоти кешу значень; `free`, `largest`, `minFree` — heap зараз і мінімум від старту; `medianFree`/`medianLargest` — медіана за 30 хв; `heapRestarts24h`; `level` 0/1/2 = 🟢/🟡/🔴 (🔴: медіана largest < 32 КБ або ≥2 рестарти через пам'ять за добу; 🟡: медіана largest або free < 40 КБ або 1 рестарт) |
-| POST | `/api/restart` | Перезавантаження (`ESP.restart()` через 300 мс) |
-| GET | `/api/settings` | Читання `settings.json` |
-| POST | `/api/settings` | Запис `settings.json` (нічний/денний режим, координати) |
-| GET/POST | `/api/security/settings` | Читання/запис `security_settings.json` (Wi-Fi, PIN, токени) — `securityApi.cpp` |
+| GET | `/api/info` | Firmware version, uptime, heap, Wi-Fi, time; `battLow` — how many sensors have a battery below their threshold (1.1.98, the red battery on the main page) |
+| GET | `/api/system/memory` | No token. Memory status for the "add" pages (`memory_status.cpp`): `cacheUsed`/`cacheReserved`/`cacheMax` — value cache slots; `free`, `largest`, `minFree` — heap now and the minimum since start; `medianFree`/`medianLargest` — median over 30 min; `heapRestarts24h`; `staticWaiting`/`staticServed`/`staticBusy` — the static file queue (1.1.99: waiting now, served, gave up with 503), `lowMemRejects` — rejected by the low-memory guard, `otaRejects` — rejected during OTA (1.1.101), `staticStalls` — queue owners closed for no progress; `level` 0/1/2 = 🟢/🟡/🔴 (🔴: median largest < 32 KB or ≥ 2 memory restarts in 24 h; 🟡: median largest or free < 40 KB or 1 restart) |
+| POST | `/api/restart` | Restart (only after a PIN login; done from `loop()` so the response gets out first) |
+| GET | `/api/settings` | Read `settings.json` |
+| POST | `/api/settings` | Write `settings.json` (night/day mode, coordinates) |
+| POST | `/api/setup/location` | First-login wizard (PIN): `{tz, lat, lon}` — POSIX time zone and coordinates rounded to 0.01° (~1 km) |
+| GET/POST | `/api/security/settings` | Read/write `security_settings.json` (Wi-Fi, PIN, tokens; S3: `security.allow_custom_fw` — OTA of unsigned firmware) — `securityApi.cpp` |
+| GET/POST | `/api/telegram/findchat` | "Find chat" without the cloud (1.1.97): POST (body `{"token"}` — a token not saved yet; empty — the saved one) starts one `getUpdates` from the main loop; GET → `{"state":"idle|wait|done|error","error"?,"chats":[{"id","name"}]}` (`id` as a string) |
 
-## Логування (`web_server.cpp`)
+## Logging (`web_server.cpp`)
 
-| Метод | Шлях | Опис |
+| Method | Path | Description |
 |---|---|---|
-| GET | `/api/log/status` | Поточна маска тегів, `serialEnabled`, `sdEnabled` |
-| GET | `/api/log/tag?...` | Увімкнути/вимкнути окремий тег |
-| GET | `/api/log/enableAll` | Увімкнути всі теги |
-| GET | `/api/log/disableAll` | Вимкнути всі теги |
-| GET | `/api/log/output?...` | Перемкнути вивід (Serial/SD) |
-| GET | `/api/log/page?before=N` / `?from=N` `[&size=S]` | Сторінка `debug.csv` (з 1.1.69): `before` — S байт перед зміщенням N (без N — хвіст), `from` — від N до кінця; S ≤ 32768, за замовчуванням 16384. Межі — заголовки `X-Log-Start` / `X-Log-End` / `X-Log-Size`, розрізаний рядок дорізає сторінка. Одночасно один запит, інакше `503 BUSY`. `logs.html` читає журнал лише так — весь файл (до 1 МБ) одним запитом вішав контролер |
+| GET | `/api/log/status` | Current tag mask, `serialEnabled`, `sdEnabled` |
+| GET | `/api/log/tag?...` | Enable/disable one tag |
+| GET | `/api/log/enableAll` | Enable all tags |
+| GET | `/api/log/disableAll` | Disable all tags |
+| GET | `/api/log/output?...` | Switch output (Serial/file) |
+| GET | `/api/log/page?before=N` / `?from=N` `[&size=S]` | A page of `debug.csv` (since 1.1.69): `before` — S bytes before offset N (without N — the tail), `from` — from N to the end; S ≤ 32768, 16384 by default. The bounds are in the `X-Log-Start` / `X-Log-End` / `X-Log-Size` headers; the page itself trims a cut line. One request at a time, otherwise `503 BUSY`. `logs.html` reads the log only this way — the whole file (up to 1 MB) in one request used to hang the controller |
 
-## Історія та вимірювання
+## External REST devices (`extdata.cpp`)
 
-| Метод | Шлях | Опис |
+| Method | Path | Description |
 |---|---|---|
-| GET | `/api/history` | Часовий ряд (до `HISTORY_MAX_POINTS = 288`) з `rooms.csv` |
-| GET | `/api/room/load` | Налаштування кімнат (опалення) |
-| POST | `/api/room/save` | Збереження налаштувань кімнати |
-| GET | `/api/boiler/load` | Налаштування котла |
-| POST | `/api/boiler/save` | Збереження налаштувань котла |
-| GET | `/api/generator/load` | Дані генератора |
-| POST | `/api/generator/motohours` | Запис мотогодин генератора |
-| GET | `/api/watering/load` | Налаштування поливу |
-| POST | `/api/watering/save` | Збереження налаштувань поливу |
+| POST | `/api/data[?addr=N]` | A packet from an external device: any JSON up to 3072 bytes (`REST_BODY_MAX`). `addr` — Latin letters/digits up to 8 characters, `1` if missing (REST_100, the sensor hub). Token — the `X-Token` header or `?token=`. Responses: **200** accepted; **401** the device card has a token and a different one came; **413** too large; **400** bad `addr`; **503** the previous packet is not parsed yet |
+| GET | `/api/rest/sample?dev=ID` | The device's last packet sample (`/rest_sample_<addr>.json`) as is; **404** `{"error":"no sample"}` if none has arrived yet |
+| POST | `/api/rest/sample/refresh?dev=ID` | Store the next packet as the new sample |
+| GET | `/api/rest/map?dev=ID` | Chosen parameters: `{"maxParams":24,"otherParams":N,"params":[{dev,name,path,label,type,err?}]}` (`otherParams` — chosen in other REST devices) |
+| POST | `/api/rest/map` | Save the choice `{"dev":ID,"params":[{name,path,label?,type,err?}]}` → the device's `params` in `devices.json` + entries in `rest_map.json`. **400** bad name/path/duplicate; **413** more than `REST_MAX_PARAMS` (24) across all REST devices, or the device entry does not fit into a 1 KB document; **507** no cache slots |
 
-> Частина цих ендпойнтів — спадщина; актуальна логіка все більше йде через застосунки.
+The packet is copied into a static buffer (the AsyncTCP handler only copies it) and parsed by
+`processRestData()` in `loop()` — through an ArduinoJson filter built from the chosen paths, so only the
+needed values get into memory. Without a token packets are accepted (the device card and `rest.html` warn
+"insecure"). A packet with an unknown `addr` during the provisioning window becomes a candidate `rest_<addr>`
+(type 105); outside provisioning it is dropped.
 
-## Зовнішні REST-пристрої (`extdata.cpp`)
+Page — `rest.html?dev=ID` (the "Packet parameters" button on the REST device card).
 
-| Метод | Шлях | Опис |
+## File system
+
+| Method | Path | Description |
 |---|---|---|
-| POST | `/api/data[?addr=N]` | Пакет від зовнішнього пристрою: будь-який JSON до 3072 Б (`REST_BODY_MAX`). `addr` — латиниця/цифри до 8 символів, без нього `1` (REST_100, сенсор-хаб). Токен — заголовок `X-Token` або `?token=`. Відповіді: **200** прийнято; **401** на картці пристрою заданий токен, а прийшов інший; **413** завеликий; **400** погана `addr`; **503** попередній пакет ще не розібрано |
-| GET | `/api/rest/sample?dev=ID` | Останній зразок пакета пристрою (`/rest_sample_<addr>.json`) як є; **404** `{"error":"no sample"}`, якщо ще не надходив |
-| POST | `/api/rest/sample/refresh?dev=ID` | Записати наступний пакет як новий зразок |
-| GET | `/api/rest/map?dev=ID` | Обрані параметри: `{"maxParams":24,"otherParams":N,"params":[{dev,name,path,label,type,err?}]}` (`otherParams` — обрані в інших REST-пристроях) |
-| POST | `/api/rest/map` | Зберегти вибір `{"dev":ID,"params":[{name,path,label?,type,err?}]}` → `params` пристрою в `devices.json` + записи в `rest_map.json`. **400** некоректне ім'я/шлях/повтор; **413** більше `REST_MAX_PARAMS` (24) на всі REST-пристрої або запис пристрою не вміщається в 1 КБ-документ; **507** немає слотів кешу |
+| GET | `/api/fs/list?dir=/&offset=0&limit=20` | Files and folders of one folder, in pages |
+| GET | `/api/fs/download?file=...` | Download a file; with `&inline=1` — view it in the tab (type by extension) |
+| POST | `/api/fs/upload?dir=/` | Upload a file (multipart) into folder `dir`; since 1.1.102 every write is checked — on a failure (e.g. the flash is full) `500 WRITE_FAIL`, the working file is left untouched |
+| POST | `/api/fs/delete` | Delete a file (form field `file`) |
 
-Пакет складається в статичний буфер (обробник AsyncTCP лише копіює), розбирає його
-`processRestData()` у `loop()` — через фільтр ArduinoJson з обраних шляхів, тож у пам'ять
-потрапляють лише потрібні значення. Без токена пакети приймаються (картка пристрою й
-`rest.html` попереджають «вразливо»). Пакет з невідомою `addr` під час вікна провізії стає
-кандидатом `rest_<addr>` (тип 105), поза провізією — відкидається.
+All of them need `?token=...` (401 — no token, 403 — wrong token, or nobody has logged in with the PIN since
+the restart).
 
-Сторінка — `rest.html?dev=ID` (кнопка «Параметри пакета» на картці REST-пристрою).
+Notification sounds — for the app card (`application.html` opens without a token, as does saving apps):
 
-## Файлова система SD
-
-| Метод | Шлях | Опис |
+| Method | Path | Description |
 |---|---|---|
-| GET | `/api/fs/list?dir=/&offset=0&limit=20` | Перелік файлів/тек однієї теки SD, сторінками |
-| GET | `/api/fs/download?file=...` | Завантаження файлу; з `&inline=1` — перегляд у вкладці (тип за розширенням) |
-| POST | `/api/fs/upload?dir=/` | Вивантаження файлу на SD (multipart) у теку `dir` |
-| POST | `/api/fs/delete` | Видалення файлу (поле форми `file`) |
+| GET | `/api/audio/list` | `{"files":["AIRING_DONE.wav",…]}` — only `*.wav` from `/audio` (up to 100) |
+| POST | `/api/audio/play?file=NAME.wav[&vol=0..100]` | Play a file from `/audio` on the controller (queued for `loop()`). `vol` — a test volume, % (the ▶ next to the volume settings); without it — the controller's own day/night volume. Since 1.1.109 another controller calls it to play a notification here ("Where to play"); no PIN |
 
-Усі ендпойнти потребують `?token=...` (401 — токена немає, 403 — токен хибний або
-після перезавантаження ще ніхто не входив через PIN).
+**`/api/fs/list`** returns the list in pages, because the full listing does not fit in RAM:
 
-Звуки сповіщень — для картки застосунку (`application.html` відкривається без токена, як і
-збереження застосунків):
+- `dir` — the folder (`/` by default), `offset` — how many entries to skip (0 by default), `limit` — page
+  size (20 by default, 25 at most).
+- Response: `{"dir":"/","offset":0,"files":[{"name":"apps.json","size":11286,"dir":false}],"more":true}`.
+- Since 1.1.100 the list (and `/api/audio/list`) is a guarded JSON stream: buffer sized up front, memory check,
+  at most two at once, otherwise `503 LOW_MEMORY` / `BUSY`. `/api/fs/download` goes through the static file
+  queue (one file at a time, see `web_static`), `404` if the file is missing.
+  `more: true` means there are more entries — the next request uses `offset += files.length`. There is no
+  total count in the response.
+- Entries come in FAT order (not sorted); the client sorts them.
+- Errors: 400 — bad path, 404 — no such folder, 500 — the file system did not open, 503 — not enough free
+  memory (repeat the request).
 
-| Метод | Шлях | Опис |
+**Paths.** `file` and `dir` accept a bare name (`apps.json`) or a path with a subfolder (`sub/a.txt`,
+`/sub/a.txt`). A path with `..`, `\` or longer than 128 characters — 400. Folders are not created or deleted
+through the API.
+
+The FTP server (`setupftp`) is a separate way into the files; page `ftp.html`.
+
+## Filling the files from a release (`sdfill.cpp`)
+
+| Method | Path | Description |
 |---|---|---|
-| GET | `/api/audio/list` | `{"files":["AIRING_DONE.wav",…]}` — лише `*.wav` з `/audio` (до 100) |
-| POST | `/api/audio/play?file=NAME.wav` | Програти файл з `/audio` на контролері (ставить у чергу `loop()`) |
+| GET | `/api/sdfill/status` | State of filling / checking the files (progress, current file, error); `sdPartMB` / `sdFreeMB` — the LittleFS partition size and free space |
+| POST | `/api/sdfill/start[?full]` | "Check and repair files" (`full` — compare hashes of all files). No PIN only while the card has no web interface |
 
-**`/api/fs/list`** віддає список сторінками, бо повний перелік не вміщується в ОЗП:
+While the card has no interface (a new card) or the files are being updated after a new version, `/` and
+`/index.html` serve a built-in progress page.
 
-- `dir` — тека (типово `/`), `offset` — скільки записів пропустити (типово 0),
-  `limit` — розмір сторінки (типово 20, максимум 25).
-- Відповідь: `{"dir":"/","offset":0,"files":[{"name":"apps.json","size":11286,"dir":false}],"more":true}`.
-  `more: true` означає, що є ще записи — наступний запит з `offset += files.length`.
-  Загальної кількості у відповіді немає.
-- Порядок записів — як у FAT (не відсортований); сортує клієнт.
-- Помилки: 400 — поганий шлях, 404 — теки немає, 500 — SD не відкрилась,
-  503 — замало вільної пам'яті (повторити запит).
+## OTA updates
 
-**Шляхи.** `file` і `dir` приймають і голе ім'я (`apps.json`), і шлях із підтекою
-(`sub/a.txt`, `/sub/a.txt`). Шлях із `..`, `\` або довший за 128 символів — 400.
-Теки через API не створюються й не видаляються.
-
-FTP-сервер (`setupftp`) — окремий доступ до SD, сторінка `ftp.html`.
-
-## OTA-оновлення
-
-| Метод | Шлях | Опис |
+| Method | Path | Description |
 |---|---|---|
-| POST | `/api/auth/ota` | Авторизація PIN перед оновленням |
-| POST | `/update` (`Update.h`) | Прийом бінарника прошивки; у `NORMAL_MODE` цикл зупиняється, поки `otaAuthorized` |
+| POST | `/api/auth/ota` | PIN authorisation before an update |
+| POST | `/update` (`Update.h`) | Receives the firmware binary; in `NORMAL_MODE` the loop stops while `otaAuthorized` |
 
-Сторінка — `update.html`. PIN на сторінці дає токен UI; токен OTA контролера
-запитується лише перед завантаженням прошивки контролера (поки `otaAuthorized`,
-цикл контролера стоїть).
+Page — `update.html`. The PIN on the page gives a UI token; the controller's OTA token is requested only
+right before uploading controller firmware (while `otaAuthorized`, the controller loop is stopped).
 
-## OTA ESP-NOW-вузлів (`node_ota.cpp`)
+## OTA of ESP-NOW nodes (`node_ota.cpp`)
 
-Протокол — [`ESPNOW-PROTOCOL.md`](ESPNOW-PROTOCOL.md), розд. 8. Усі, крім `/api/node/fw`,
-потребують `?token=<uiToken>`.
+Protocol — [`ESPNOW-PROTOCOL.md`](ESPNOW-PROTOCOL.md), section 8. All except `/api/node/fw` need
+`?token=<uiToken>`.
 
-| Метод | Шлях | Опис |
+| Method | Path | Description |
 |---|---|---|
-| POST | `/api/node/info?node=<id>` | Опитати вузол (`CMD_INFO`); відповідь пише `devices.json` → `fw` |
-| POST | `/api/node/ota/upload?node=<id>` | `.bin` вузла (multipart). 409 — інше оновлення триває, вузол не опитано, чужий варіант, не вміщується, ретранслятор |
-| POST | `/api/node/ota/cancel` | Зняти OTA-завдання й запит INFO |
-| GET | `/api/node/ota/status` | `{"ota":{"node":5,"state":"waiting"/"downloading"} або null,"info":{"node":5} або null}` |
-| GET | `/api/node/fw?t=<токен>` | Віддача `.bin` вузлу (одноразово, заголовок `x-MD5`) |
+| POST | `/api/node/info?node=<id>` | Query the node (`CMD_INFO`); the answer is written to `devices.json` → `fw` |
+| POST | `/api/node/ota/upload?node=<id>` | The node's `.bin` (multipart). 409 — another update is running, the node has not been queried, a different variant, does not fit, a repeater |
+| POST | `/api/node/ota/cancel` | Drop the OTA job and the INFO request |
+| GET | `/api/node/ota/status` | `{"ota":{"node":5,"state":"waiting"/"downloading"} or null,"info":{"node":5} or null}` |
+| GET | `/api/node/fw?t=<token>` | Serves the `.bin` to the node (one time only, `x-MD5` header) |
+
+**Klavdia OTA** (`voice_ota.cpp`): the image is stored on the controller, the node asks for it itself once a minute. On the ESP32-S3 the image does not fit in flash: update Klavdia from her own page.
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/api/voice/fw/upload?token=` | `voicenode.bin` → `/fw/voicenode.bin` + `/fw/voicenode.json` (version from `esp_app_desc_t`, size, MD5); ESP32-S3 and the `voicenode` project only |
+| POST | `/api/voice/fw/start?token=` / `/api/voice/fw/cancel?token=` | Request / cancel the update (the `go` flag, RAM only) |
+| GET | `/api/voice/fw/status?token=` | For `update.html`: `file`, `go`, `node` (version, state, %, error, IP, how many seconds ago) |
+| GET | `/api/voice/fw/info?v=&st=&p=&e=` | Klavdia's request (no PIN): her version and state → `{version,size,md5,go}`; 404 — no image |
+| GET | `/api/voice/fw` | The image itself in chunks under `SdLock`, `x-MD5` header |
 
 ---
 
-## Застосунки (`server_applications.cpp`)
+## Apps (`server_applications.cpp`)
 
-| Метод | Шлях | Опис |
+| Method | Path | Description |
 |---|---|---|
-| GET | `/api/apps/catalog` | Каталог типів застосунків (`apps_catalog.json`) |
-| GET | `/api/apps/list` | Список налаштованих застосунків (`apps.json`) |
-| POST | `/api/apps/add` | Додати застосунок |
-| POST | `/api/apps/delete` | Видалити застосунок |
-| GET | `/api/apps/display` | Дані для рендеру карток на головній |
-| GET | `/api/apps/status` | Поточний стан кожного застосунку (диспетчер `handleAppByType`) |
-| GET | `/api/apps/cache` | Дамп кешу значень (`ValueEntry[]`) |
-| GET | `/api/apps/ctrlcache` | Дамп кешу керувань (`ControlEntry[]`) |
-| GET | `/api/apps/history` | Історія значень застосунків (`log.csv`): `?key=&date=today\|ДДММРР`, chunked-потік |
-| POST | `/api/thermostat/airing` | Провітрювання: `?id=<id застосунку>&on=1\|0` — термостат кімнати не працює 15 хв (`on=0` — скасувати) |
-| POST | `/api/thermostat/warm` | «Мені холодно»: `?id=<id застосунку>&on=1\|0` — кімната гріється на 1 °C (стеля 24 °C, до 60 хв), налаштування не змінюються (`on=0` — скасувати) |
-| GET | `/api/values/list` | Усі доступні параметри (ключ + метадані) для конструктора застосунків |
-| GET | `/api/controls/list` | Усі доступні керування |
-| POST | `/api/controls/set` | Встановити стан керування: `{ "key": <uint32>, "value": <int> }` → `setControlValue` |
-| GET/POST | `/api/application/config` | Конфіг сторінки застосунків (`web_server.cpp`) |
+| GET | `/api/apps/catalog` | Catalogue of app types (`apps_catalog.json`) |
+| GET | `/api/apps/list` | Configured apps (`apps.json`) |
+| POST | `/api/apps/add` | Add an app |
+| POST | `/api/apps/delete` | Delete an app |
+| POST | `/api/settings/set` | Change the settings of one app: `{ "id": …, …preset/weather fields }` → `handleAppSettings`; `404 NOT_FOUND` — no such `id`. CORS allowed (a page of another controller). S3 from 2.0.1: thermostat setpoint `{ "id", "base", "nbase" }` (5–30 °C; the home-page app window) — writes `weather.base/nbase/hyst` and the mirrored `preset` limits (setpoint ∓ hysteresis); `503 BUSY` — the file is busy. The thermostat status (`/api/apps/status`) gives the current `base`/`nbase` |
+| GET | `/api/apps/display` | Data for rendering the cards on the main page |
+| GET | `/api/apps/status` | Current state of every app (the `handleAppByType` dispatcher). Since 1.1.109 `say: true` — Klavdia may speak the app's change OK ↔ WARN (`alert.klavdia` and the night filter allows it). For `value_control` since 1.1.110 `status` is the state after the alarm/normal delays, `meta` — a row per condition input |
+| GET | `/api/apps/cache` | Dump of the value cache (`ValueEntry[]`) |
+| GET | `/api/apps/ctrlcache` | Dump of the control cache (`ControlEntry[]`) |
+| GET | `/api/apps/history` | App value history (`log.csv`): `?key=&date=today\|DDMMYY`, chunked stream |
+| POST | `/api/thermostat/airing` | Airing: `?id=<app id>&on=1\|0` — the room thermostat is off for 15 min (`on=0` — cancel) |
+| POST | `/api/thermostat/warm` | "I'm cold": `?id=<app id>&on=1\|0` — the room warms up by 1 °C (ceiling 24 °C, up to 60 min), settings stay unchanged (`on=0` — cancel) |
+| GET | `/api/values/list` | All available parameters (key + metadata) for the app builder |
+| GET | `/api/controls/list` | All available controls |
+| POST | `/api/controls/set` | Set a control state: `{ "key": <uint32>, "value": <int> }` → `setControlValue(…, force)`: a manual command is sent even when the value has not changed (the device may have switched itself off) |
+| GET/POST | `/api/application/config` | Config of the apps page (`web_server.cpp`) |
+| GET | `/api/webhook?app=<id>` | ESP32-S3 (2.0.1+): the app's webhook `{url, method, type, body, header}` from `/webhooks.json`; secrets are masked `•••` (Telegram bot token, `key`/`token`/`secret`/`pass`/`sig` URL parameters, header value); no webhook → `{}` (`webhook.cpp`) |
+| POST | `/api/webhook/save` | `{app, url, method: POST\|GET, type: json\|form\|text, body (≤ 512 B), header}`; a field equal to its masked stored value keeps the stored value; empty `url` removes the webhook. Replaced via tmp + `sdReplaceFile` under `SdLock`. No PIN, like the apps |
+| POST / GET | `/api/webhook/test` | POST — the same fields + `name`, `text`, `v[]` (test values): the main loop sends the request once; GET — `{state: idle\|wait\|done\|error, code}` |
 
 ---
 
-## Пристрої та провізія (`server_device_provision.cpp`)
+## Devices and provisioning (`server_device_provision.cpp`)
 
-| Метод | Шлях | Опис |
+| Method | Path | Description |
 |---|---|---|
-| GET | `/api/devices/list` | Провізовані пристрої — `devices.json` потоком, як є |
-| POST | `/api/device/save` | Оновити пристрій: `id` + будь-які з `name`, `devicetype`, `application`, `pollInterval`, `viaId`, `absentMin` (BLE-мітка; 0 — прибрати) |
-| POST | `/api/devices/delete` | Видалити пристрій |
-| GET | `/api/device-types` | Типи пристроїв (`device_types.json`) |
-| GET | `/api/link/stats` | Якість зв'язку ESP-NOW / BLE з ОЗП: `{"links":[{addr, rssi, min, avg, seen, answered, polls, miss}]}` — `rssi`/`min`/`avg` дБм за останні 8 пакетів, `seen`/`answered` — секунд тому (`null` — не було), `polls`/`miss` — останні опитування ESP-NOW і скільки без відповіді |
-| GET | `/api/provision/list` | Кандидати на додавання — `provision.json` потоком, як є (`{"candidates":[…]}`) |
-| GET | `/api/provision/scan` | Запустити вікно провізії (BLE-скан / очікування HELLO) |
-| POST | `/api/provision/stop` | Зупинити провізію |
-| GET | `/api/provision/status` | Стан вікна провізії (активне / залишок часу) |
-| POST | `/api/provision/add` | Підтвердити кандидата → створити пристрій. **507**, якщо параметрів типу більше, ніж вільних слотів кешу (`MAX_VALUES` мінус зарезервовані): `{"error":"Немає вільних слотів: потрібно N, вільно M. …"}`. Стан heap додавання не блокує |
-| POST | `/api/provision/delete` | Відхилити кандидата |
+| GET | `/api/devices/list` | Provisioned devices — `devices.json` streamed as is |
+| POST | `/api/device/save` | Update a device: `id` + any of `name`, `devicetype`, `application`, `pollInterval`, `viaId`, `absentMin` (BLE tag; 0 — remove), `battThr` (battery replacement threshold, V; 0 — do not monitor) and `battChem` (`alk3`/`li3`/`nimh3`/`custom`, for the page) — 1.1.98 |
+| POST | `/api/devices/delete` | Delete a device |
+| GET | `/api/device-types` | Device types (`device_types.json`) |
+| GET | `/api/link/stats` | ESP-NOW / BLE link quality from RAM: `{"links":[{addr, rssi, min, avg, seen, answered, polls, miss}]}` — `rssi`/`min`/`avg` in dBm over the last 8 packets, `seen`/`answered` — seconds ago (`null` — never), `polls`/`miss` — recent ESP-NOW polls and how many went unanswered |
+| GET | `/api/provision/list` | Candidates to add — `provision.json` streamed as is (`{"candidates":[…]}`) |
+| GET | `/api/provision/scan` | Open the provisioning window (BLE scan / waiting for HELLO); `rssi` — ignore weaker devices; `addr` — ask one RS-485 address; `rsall=1` — try RS-485 addresses 1–247 one per loop pass (~45 s, 1.1.98) |
+| POST | `/api/provision/stop` | Stop provisioning |
+| GET | `/api/provision/status` | Provisioning window state (active / time left); for `rsall`: `rsAll`, `rsChecked` (of 247), `rsFound`; `rekeyNode` / `rekeyAgo` (1.1.103) — an already added node whose key was just rotated, and how many ms ago |
+| POST | `/api/provision/add` | Confirm a candidate → create a device. **507** if the type has more parameters than there are free cache slots (`MAX_VALUES` minus reserved): `{"error":"…"}`. The heap state does not block adding |
+| POST | `/api/provision/delete` | Reject a candidate |
 
-Сторінка — `provisioning.html`.
+Page — `provisioning.html`.
 
 ---
 
-## Планувальник (`schedularAPI.cpp`)
+## Scheduler (`schedularAPI.cpp`)
 
-| Метод | Шлях | Опис |
+| Method | Path | Description |
 |---|---|---|
-| GET | `/api/scheduler/list` | Події розкладу (`scheduler.json`) |
-| POST | `/api/scheduler/save` | Зберегти події |
+| GET | `/api/scheduler/list` | Schedule events (`scheduler.json`). Also readable by the page of another controller from `/controllers.json` (CORS): `scheduler.html` shows the schedules of all controllers |
+| POST | `/api/scheduler/save` | Save events (the whole file; CORS as above). The page re-reads the list first and changes one event by `id` |
 
-Сторінка — `scheduler.html`. Виконання — `handleScheduler()` у циклі.
+Page — `scheduler.html`. Execution — `handleScheduler()` in the loop.
 
 ---
 
-## Контролери
+## Controllers
 
-| Метод | Шлях | Опис |
+| Method | Path | Description |
 |---|---|---|
-| GET | `/api/controllers` | Список контролерів (`controllers.json`: `name` ↔ `ip`) |
-| POST | `/api/controllers` | Зберегти список |
-| GET | `/api/control` (закоментовано) | — |
-| POST | `/api/control` | Пряма команда керування (ретрансляція / зовнішні) |
+| GET | `/api/controllers` | List of controllers (`controllers.json`: `name`, `ip`, `host`; the controller adds the ones it finds through mDNS `_domovyk._tcp` by itself) |
+| POST | `/api/controllers` | Save the list |
+| GET | `/api/icons` | The "Mine" icon set of the icon picker (`/icons.json`); no file → `{"icons":null}`, the page uses its default set (since 1.1.108) |
+| POST | `/api/icons` | Save the whole set `{"icons":[{"c":"fire","n":"Fire, boiler"},…]}`: up to 16 KB (413), JSON syntax is checked without parsing into memory (400), replaced via tmp + `sdReplaceFile` under `SdLock` (503 `BUSY` if the card is busy). No PIN, like saving apps on the same page |
+| POST | `/api/control` | A direct control command (relaying / external) |
 
 ---
 
-## Примітки щодо реалізації
+## Implementation notes
 
-- Великі відповіді формуються **потоково** через `Print& out` та хелпери
-  `jsonField/jsonString/jsonUInt/jsonFloat/jsonBool` (`server_applications.h`),
-  щоб не тримати весь JSON у пам'яті.
-- POST-и з тілом обробляються акумуляцією чанків у `static String body` до
-  `index + len == total`, потім `deserializeJson`.
-- Перед важкими операціями перевіряється heap
-  (`heap_caps_get_largest_free_block`, `heapOkForHeavyTask`).
+- Large responses are built **as a stream** through `Print& out` and the helpers
+  `jsonField/jsonString/jsonUInt/jsonFloat/jsonBool` (`server_applications.h`), so the whole JSON is never
+  held in memory.
+- POSTs with a body are handled by accumulating chunks in `static String body` until
+  `index + len == total`, then `deserializeJson`.
+- The heap is checked before heavy operations (`heap_caps_get_largest_free_block`, `heapOkForHeavyTask`).

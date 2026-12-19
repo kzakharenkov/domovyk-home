@@ -24,8 +24,10 @@ merged than a large refactor.
 
 ## Contributor License Agreement
 
-Before we can merge your first pull request, the CLA Assistant bot will ask you to sign our
-[Contributor License Agreement](CLA.md) with one click. You keep the copyright on your work; the CLA lets
+Before we can merge your first pull request, the CLA Assistant check will ask you to sign our
+[Contributor License Agreement](CLA.md): read it and post the comment
+`I have read the CLA Document and I hereby sign the CLA` on your pull request. You sign once; later pull
+requests pass automatically. You keep the copyright on your work; the CLA lets
 the project distribute it under the open licences **and** under a commercial licence, which funds the
 project. Without it we cannot accept code.
 

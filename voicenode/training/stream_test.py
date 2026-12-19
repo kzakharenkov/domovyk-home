@@ -1,5 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 # Потоковий прогін моделі на WAV — так само, як на пристрої (microww.cc): ознаки pymicro-features,
 # 3 кадри за виклик, ковзне середнє з 5. Друкує спрацювання і найбільшу ймовірність щосекунди —
 # еталон для звірки з «MWW макс» / «WAKE» у консолі.

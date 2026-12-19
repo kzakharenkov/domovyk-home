@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #pragma once
 
 #include <stdbool.h>
@@ -19,5 +19,6 @@ void wakelogCommit(const char *reason, const char *text);           // кома�
 void wakelogDrop(void);                                             // була команда — забути
 
 void wakelogList(void);
+int wakelogCount(void);     // скільки записів на flash (сторінка)
 void wakelogDump(int n);      // n < 0 — усі; рядки «FW BEGIN n …», «PCM …», «FW END»
 void wakelogClear(void);

@@ -63,6 +63,31 @@
       ]
     },
     {
+      "id": 3,
+      "type": "ESP Relay",
+      "interface": "ESP",
+      "pollInterval": 30000,
+      "params": [
+        {
+          "name": "val0",
+          "paramType": ""
+        },
+        {
+          "name": "val1",
+          "paramType": ""
+        },
+        {
+          "name": "val2",
+          "paramType": ""
+        }
+      ],
+      "controls": [
+        {
+          "name": "pswitch"
+        }
+      ]
+    },
+    {
       "id": 100,
       "type": "Rest server",
       "pollInterval": 10000,
@@ -131,6 +156,19 @@
         {
           "name": "mains_state",
           "paramType": 5
+        },
+        {
+          "name": "l2_state",
+          "paramType": 5
+        },
+        {
+          "name": "l3_state",
+          "paramType": 5
+        }
+      ],
+      "controls": [
+        {
+          "name": "relay"
         }
       ]
     },

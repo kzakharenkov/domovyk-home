@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 // voicenode — голосовий вузол розумного будинку:
 // INMP441 → «Клавдія» (microWakeWord) → фраза → Groq Whisper → ШІ (gpt-oss) → дії на контролері
 // (ctrl.c) і коротка відповідь у консоль USB.
@@ -20,9 +20,12 @@
 #include "config.h"
 #include "see.h"
 #include "ctrl.h"
+#include "fwupdate.h"
 #include "display.h"
 #include "alarm.h"
 #include "remind.h"
+#include "notes.h"
+#include "news.h"
 #include "console_cmds.h"
 #include "led.h"
 #include "mic.h"
@@ -99,9 +102,12 @@ void app_main(void) {
     else if (webStart() != ESP_OK) ESP_LOGE(TAG, "веб-сторінка не запустилась");
 
     if (ctrlInit() != ESP_OK) ESP_LOGE(TAG, "клієнт контролера не запустився");
+    if (fwUpdateInit() != ESP_OK) ESP_LOGE(TAG, "оновлення по повітрю не запустилось");
     if (displayInit() != ESP_OK) ESP_LOGW(TAG, "дисплей не запустився");
     if (alarmInit() != ESP_OK) ESP_LOGE(TAG, "будильник не запустився");
     if (remindInit() != ESP_OK) ESP_LOGE(TAG, "нагадування не запустились");
+    if (notesInit() != ESP_OK) ESP_LOGE(TAG, "пам'ятки не запустились");
+    if (newsInit() != ESP_OK) ESP_LOGE(TAG, "новини не запустились");
     if (ttsInit() != ESP_OK) ESP_LOGE(TAG, "озвучення не запустилось");
     if (sttInit() != ESP_OK) ESP_LOGE(TAG, "хмарне розпізнавання не запустилось");
 

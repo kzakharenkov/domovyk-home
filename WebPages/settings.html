@@ -8,9 +8,9 @@
       content="width=device-width, initial-scale=1.0">
 
 <title>Налаштування</title>
-<link rel="stylesheet"
-      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<link rel="stylesheet" href="fa.css">
 <link rel="stylesheet" href="common.css">
+<script src="ctlswitch.js" defer></script>
 
 <style>
 .container-narrow {
@@ -20,6 +20,11 @@
 .field label {
   font-size: 1em;
 }
+
+/* гучність: число й ▶ пробний звук */
+.vol-row { display: flex; gap: 8px; }
+.vol-row input { flex: 1; min-width: 0; }
+.vol-row .vol-test { flex: none; width: 48px; padding: 0; }
 
 .status {
   margin-top: 12px;
@@ -52,6 +57,11 @@ button {
 #pinInput { padding-right: 40px; }
 </style>
 
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="app.webmanifest">
+  <meta name="theme-color" content="#24594A">
 </head>
 
 <body>
@@ -111,11 +121,23 @@ button {
     <input id="ota_pin">
   </div>
 
+  <!-- З 2.0: OTA приймає лише образ, підписаний ключем релізів; власна збірка — з цим дозволом або через USB -->
+  <div class="field" id="customFwBox" style="display:none">
+    <label style="display:flex;gap:8px;align-items:center;font-weight:normal">
+      <input type="checkbox" id="allow_custom_fw" style="width:auto">
+      <span>Дозволити власну прошивку (без підпису релізу)</span>
+    </label>
+    <div style="font-size:.9em;margin-top:6px">Лише якщо ви самі збираєте прошивку. Увімкнено — оновлення
+      приймає будь-який образ, і зловмисник, що знає PIN, зможе поставити свою прошивку.</div>
+  </div>
+
   <h3>Telegram</h3>
 
   <div class="field">
     <label>Chat ID</label>
     <input id="tg_chatid">
+    <button type="button" class="btn btn-secondary" style="margin-top:6px" onclick="findTelegramChat()">Знайти чат</button>
+    <div id="tgFind" style="font-size:.9em;margin-top:6px"></div>
   </div>
 
   <div class="field">
@@ -135,12 +157,7 @@ button {
     <input id="go_key">
   </div>
 
- <h3>Weather</h3>
 
-  <div class="field">
-    <label>Token</label>
-    <input id="w_token">
-  </div>
 
   <button onclick="saveSecuritySettingsUI()">
     Зберегти
@@ -218,6 +235,7 @@ let securityToken = null;
 
 let securityUnlocked = false;
 let uiToken = null;
+let afterPin = null;   // що зробити після входу за PIN (збереження налаштувань)
 
 const tooltip = document.getElementById('tooltip');
 let tooltipTimer = null;
@@ -278,6 +296,9 @@ function renderControllers(list)
 
     row.className =
       'controller-row';
+
+    // ім'я в мережі — контролер дописує сам, коли знаходить інші контролери (mDNS)
+    row.dataset.host = ctrl.host || '';
 
     row.innerHTML = `
       <input
@@ -353,10 +374,9 @@ rows.forEach(row => {
   if (!name || !ip)
     return;
 
-  controllers.push({
-    name,
-    ip
-  });
+  const ctrl = { name, ip };
+  if (row.dataset.host) ctrl.host = row.dataset.host;
+  controllers.push(ctrl);
 });
 
   const url =
@@ -427,6 +447,14 @@ async function submitPin()
 
         closePinModal();
 
+        // вхід просило збереження налаштувань — зберігаємо, картку безпеки не відкриваємо
+        if (afterPin) {
+            const next = afterPin;
+            afterPin = null;
+            await next();
+            return;
+        }
+
         document
             .getElementById('securityCard')
             .style.display = 'block';
@@ -456,6 +484,7 @@ async function loadSettings() {
 
 function requestSecurityAccess()
 {
+     afterPin = null;   // вхід — для картки безпеки, не для збереження
      openPinModal(null);
 }
 
@@ -478,6 +507,11 @@ console.log("Load security settings");
     document.getElementById('ota_pin').value =
         cfg.security?.ota_pin || '';
 
+    // Поле є лише в прошивці з підписаною OTA (2.x)
+    const hasCustomFw = cfg.security && 'allow_custom_fw' in cfg.security;
+    document.getElementById('customFwBox').style.display = hasCustomFw ? '' : 'none';
+    document.getElementById('allow_custom_fw').checked = !!cfg.security?.allow_custom_fw;
+
     document.getElementById('tg_chatid').value =
         cfg.telegram?.chatid || '';
 
@@ -489,10 +523,62 @@ console.log("Load security settings");
 	document.getElementById('go_key').value =
         cfg.Google?.key || '';
 		
-	document.getElementById('w_token').value =
-        cfg.weather?.token || '';
 		
 }
+// ===== «Знайти чат» Telegram: контролер один раз питає getUpdates =====
+// Спершу напишіть боту /start (або будь-що) — тоді чат з'явиться тут
+async function findTelegramChat()
+{
+    const box = document.getElementById('tgFind');
+    const token = document.getElementById('tg_token').value.trim();
+    if (!token) { box.textContent = 'Спершу вставте токен бота.'; return; }
+    box.textContent = 'Шукаю… Якщо ще не писали боту — напишіть йому /start і натисніть ще раз.';
+    try {
+        const r = await fetch(`/api/telegram/findchat?token=${securityToken}`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token })
+        });
+        if (!r.ok) throw new Error();
+    } catch (e) { box.textContent = 'Не вдалося запустити пошук.'; return; }
+
+    for (let i = 0; i < 30; i++) {
+        await new Promise(res => setTimeout(res, 1000));
+        let s;
+        try { s = await (await fetch(`/api/telegram/findchat?token=${securityToken}`)).json(); }
+        catch (e) { continue; }
+        if (s.state === 'wait') continue;
+        if (s.state === 'error') {
+            box.textContent = s.error === 'Unauthorized' ? 'Telegram не прийняв токен — перевірте його.'
+                : 'Помилка: ' + (s.error || 'невідома');
+            return;
+        }
+        if (s.state === 'done') { showTelegramChats(s.chats || []); return; }
+    }
+    box.textContent = 'Контролер зайнятий — спробуйте за хвилину.';
+}
+
+function showTelegramChats(chats)
+{
+    const box = document.getElementById('tgFind');
+    box.textContent = '';
+    if (!chats.length) {
+        box.textContent = 'Чатів не знайдено. Напишіть боту /start у Telegram і натисніть «Знайти чат» ще раз.';
+        return;
+    }
+    const p = document.createElement('div');
+    p.textContent = 'Знайдено — виберіть свій чат і натисніть «Зберегти»:';
+    box.appendChild(p);
+    chats.forEach(c => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn btn-secondary';
+        b.style.margin = '4px 6px 0 0';
+        b.textContent = (c.name || 'чат') + ' (' + c.id + ')';
+        b.onclick = () => { document.getElementById('tg_chatid').value = c.id; };
+        box.appendChild(b);
+    });
+}
+
 async function saveSecuritySettingsUI()
 {
     const payload =
@@ -509,7 +595,10 @@ async function saveSecuritySettingsUI()
         security:
         {
             ota_pin:
-                document.getElementById('ota_pin').value
+                document.getElementById('ota_pin').value,
+
+            ...(document.getElementById('customFwBox').style.display === 'none' ? {} :
+                { allow_custom_fw: document.getElementById('allow_custom_fw').checked })
         },
 
         telegram:
@@ -529,12 +618,6 @@ async function saveSecuritySettingsUI()
 
             key:
                 document.getElementById('go_key').value
-        },
-		weather:
-        {
-           
-            token:
-                document.getElementById('w_token').value
         }
     };
 
@@ -572,8 +655,25 @@ function renderSettings() {
 
     let inputHtml = '';
 
+    // ===== ГУЧНІСТЬ (id 8 — удень, 9 — уночі): число й ▶ пробний звук із введеною гучністю =====
+    if (s.type === 'number' && (s.id === 8 || s.id === 9)) {
+
+      inputHtml = `
+        <div class="vol-row">
+          <input
+            type="number"
+            min="0"
+            max="100"
+            id="${s.id}"
+            value="${s.value}">
+          <button type="button" class="vol-test" data-vol="${s.id}"
+            title="Пробний звук з цією гучністю">▶</button>
+        </div>
+      `;
+    }
+
     // ===== NUMBER =====
-    if (s.type === 'number') {
+    else if (s.type === 'number') {
 
       inputHtml = `
         <input
@@ -621,6 +721,23 @@ function renderSettings() {
   });
 }
 
+// ▶ біля гучності: програти звук на контролері з гучністю з поля (ще без збереження)
+async function testVolume(id) {
+  const el = document.getElementById(id);
+  const vol = Math.max(0, Math.min(100, Number(el && el.value) || 0));
+  try {
+    const files = ((await (await fetch('/api/audio/list')).json()).files || []);
+    const file = files.includes('BOOT.wav') ? 'BOOT.wav' : files[0];
+    if (!file) return;
+    await fetch('/api/audio/play?file=' + encodeURIComponent(file) + '&vol=' + vol, { method: 'POST' });
+  } catch (e) {}
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('.vol-test');
+  if (b) testVolume(b.dataset.vol);
+});
+
 async function saveSettings() {
 
   settings.forEach(s => {
@@ -641,7 +758,14 @@ async function saveSettings() {
     }
   });
 
-  const res = await fetch('/api/settings', {
+  // Зберігати налаштування можна лише після входу за PIN
+  if (!uiToken) {
+    afterPin = saveSettings;
+    openPinModal();
+    return;
+  }
+
+  const res = await fetch(`/api/settings?token=${encodeURIComponent(uiToken)}`, {
 
     method:'POST',
 
@@ -653,6 +777,14 @@ async function saveSettings() {
       settings
     })
   });
+
+  if (res.status === 401 || res.status === 403) {
+    // токен застарів (вхід з іншої сторінки чи перезапуск) — ще раз PIN і збереження
+    uiToken = null;
+    afterPin = saveSettings;
+    openPinModal();
+    return;
+  }
 
   if (res.ok)
     document.getElementById('status').textContent =

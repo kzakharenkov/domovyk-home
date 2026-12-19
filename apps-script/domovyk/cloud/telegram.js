@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 // Сповіщення в Telegram. Чатів може бути кілька: властивість telegram_chat — ID через кому
 // (майстер «Налаштувати», крок «Telegram»; старий запис з одним ID працює як і раніше).
 function telegramChatIds_() {

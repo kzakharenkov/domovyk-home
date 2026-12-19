@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 // ============================================================
 // Вікно для конструктора додатків (окремий проєкт «Domovyk — конструктор»,
 // apps-script/domovyk/runner/). Код користувача виконується ТАМ, а не тут: у цього

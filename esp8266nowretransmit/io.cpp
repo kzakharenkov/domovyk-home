@@ -1,9 +1,10 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #include <Arduino.h>
 #include <ESP8266WiFi.h>
 #include <espnow.h>
 #include "io.h"
+#include "ds.h"   // sensorEnd() — живлення J3 перед вимкненням
 #include "esp_now_manager.h"
 #include "provision.h"
 #include "config.h"
@@ -91,6 +92,17 @@ static void waitPowerLoss(uint32_t relatch)
             sendDone();
             lastDone = millis();
         }
+        // Кнопку провізії натиснули, поки модуль живий (живлення не від U1 — адаптер на J1, або ще
+        // тримається): перезапуск — setup() побачить кнопку й піде в провізію. Без цього від адаптера
+        // кнопка працювала лише першу секунду після старту (2026-12-06). Позначку знімаємо — це не
+        // «швидкий перезапуск» після власного вимкнення
+        if (digitalRead(PROVISION_BUTTON) == LOW)
+        {
+            writePowerMark(0, 0);
+            Serial.println("Provision button: restart");
+            Serial.flush();
+            ESP.restart();
+        }
         if (relatch < POWER_RELATCH_MAX && millis() - start > POWER_OFF_TIMEOUT)
         {
             writePowerMark(POWER_RELATCH_MAGIC, relatch + 1);
@@ -147,10 +159,28 @@ bool quickWakeSuppressed()
 }
 
 // Напруга батареї, В: ADC 0…1,0 В (1023) через дільник R24/R25. Читається раз за пробудження
+// Напруга батареї під навантаженням (радіо вже ввімкнене) — свідомо: важливо, чи тримає батарея саме
+// момент передачі. Медіана BATT_SAMPLES зчитувань через 1 мс (~15 мс, порівнянно з RC R24/R25·C11 ≈ 18 мс):
+// поодиноке зчитування АЦП ESP8266 при працюючому радіо давало викиди (2026-12-07). Міряємо раз за старт
+#define BATT_SAMPLES 15
 float batteryVoltage()
 {
     static float v = -1.0f;
-    if (v < 0) v = analogRead(A0) / 1023.0f * BATTERY_ADC_RATIO;
+    if (v >= 0) return v;
+
+    uint16_t s[BATT_SAMPLES];
+    for (uint8_t i = 0; i < BATT_SAMPLES; i++) {
+        s[i] = analogRead(A0);
+        if (i + 1 < BATT_SAMPLES) delay(1);
+    }
+    // сортування вставками — 15 значень
+    for (uint8_t i = 1; i < BATT_SAMPLES; i++) {
+        uint16_t x = s[i];
+        int8_t j = i - 1;
+        while (j >= 0 && s[j] > x) { s[j + 1] = s[j]; j--; }
+        s[j + 1] = x;
+    }
+    v = s[BATT_SAMPLES / 2] / 1023.0f * BATTERY_ADC_RATIO;
     return v;
 }
 #endif
@@ -162,6 +192,7 @@ void power_off()
     if (!eventDone) return;
     if (digitalRead(PROVISION_BUTTON) == LOW) return;   // тримають кнопку — йде до провізії
 #ifdef VER3
+    sensorEnd();   // живлення J3 — геть (і в провізії/OTA, де живлення ще тримається)
     delay(10);   // esp_now_send асинхронний: дати піти останньому повтору
     // Спершу вимкнути радіо: інакше ESP під навантаженням посадить C4 і перезапуститься
     esp_now_deinit();

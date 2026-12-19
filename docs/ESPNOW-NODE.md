@@ -1,296 +1,278 @@
-# Прошивка ESP-NOW-вузла (ESP8266)
+# ESP-NOW node firmware (ESP8266)
 
-Тека [`esp8266nowretransmit/`](../esp8266nowretransmit/) — окремий скетч для **ESP8266**
-(не ESP32). Це прошивка бездротових вузлів, які контролер опитує по ESP-NOW:
-кімнатний термостат (DS18B20 + реле) і датчик подій (`VER3`, `door`). Той самий вузол уміє
-пересилати чужі пакети далі — звідси назва `retransmit`.
+> Українською: [uk/ESPNOW-NODE.md](uk/ESPNOW-NODE.md)
 
-Протокол з боку контролера описано в [`ESPNOW-PROTOCOL.md`](ESPNOW-PROTOCOL.md);
-тут — те, що робить сам вузол.
+The [`esp8266nowretransmit/`](../esp8266nowretransmit/) folder is a separate sketch for the **ESP8266** (not
+the ESP32). It is the firmware of the wireless nodes the controller polls over ESP-NOW: a room thermostat
+(DS18B20 + relay) and an event sensor (`VER3`, `door`). The same node can forward other nodes' packets —
+hence the name `retransmit`.
 
-> Перевірено збіркою: `esp8266:esp8266@3.1.2`, плата `generic`, бібліотека `OneWire`.
-> Ядро встановлене для `arduino-cli` на машині розробки; прошивка через UART —
+The controller side of the protocol is described in [`ESPNOW-PROTOCOL.md`](ESPNOW-PROTOCOL.md); this document
+covers what the node itself does.
+
+> Verified by building: `esp8266:esp8266@3.1.2`, board `generic`, the `OneWire` library. Flashing over UART —
 > [`tools/esp8266/README.md`](../tools/esp8266/README.md).
 
 ---
 
-## 1. Файли
+## 1. Files
 
-| Файл | Призначення |
+| File | Purpose |
 |---|---|
 | `esp8266nowretransmit.ino` | `setup()` / `loop()` |
-| `config.h` | Варіант плати (`VER1` / `VER3`), піни, таймінги, `DEBUG_NOW` |
-| `esp_now_manager.cpp/.h` | Формат пакетів, прийом, відправка, ретрансляція |
-| `EspNowCrypto.cpp/.h` | XOR-шифрування, nonce, CRC16 — **байт-у-байт той самий файл, що в `main/`** |
-| `provision.cpp/.h` | Конфіг у EEPROM, кнопка провізії, генерація ключа |
-| `ds.cpp/.h` | Неблокуюче читання DS18B20 |
-| `io.cpp/.h` | Реле, керування власним живленням, контакт дверей |
+| `config.h` | Board variant (`VER1` / `VER3`), pins, timings, `DEBUG_NOW` |
+| `esp_now_manager.cpp/.h` | Packet format, receiving, sending, forwarding |
+| `EspNowCrypto.cpp/.h` | XOR encryption, nonce, CRC16 — **byte for byte the same file as in `controller_s3/`** |
+| `provision.cpp/.h` | Config in EEPROM, provisioning button, key generation |
+| `ds.cpp/.h` | Non-blocking DS18B20 reading |
+| `io.cpp/.h` | Relay, self-power control, door contact |
 
-`EspNowPacketV3`, `HelloPacket`, `MsgType` продубльовано з `main/espnow_manager.h` —
-структури мають збігатися побайтно, спільного заголовка немає.
+`EspNowPacketV3`, `HelloPacket`, `MsgType` are duplicated from `controller_s3/espnow_manager.h` — the structures must
+match byte for byte; there is no shared header.
 
 ---
 
-## 2. Варіанти плати (`config.h`)
+## 2. Board variants (`config.h`)
 
-Увімкнений має бути рівно один `#define`.
+Exactly one `#define` must be enabled.
 
-| | `VER1` — термостат | `VER3` — датчик дверей | `SOLAR` — вуличний (ESP-01) |
+| | `VER1` — thermostat | `VER3` — door sensor | `SOLAR` — outdoor (ESP-01) |
 |---|---|---|---|
-| `DEVICE_TYPE` (іде в HELLO) | 2 | 0 | 0 |
-| Реле `RELAY_PIN` | GPIO 2 | GPIO 2 | — |
-| Кнопка провізії | GPIO 0 | GPIO 16 | GPIO 0 (= SDA), лише 8 с після ввімкнення |
+| `DEVICE_TYPE` (sent in HELLO) | 2 | 0 | 0 |
+| Relay `RELAY_PIN` | GPIO 2 | GPIO 2 | — |
+| Provisioning button | GPIO 0 | GPIO 16 | GPIO 0 (= SDA), only for 8 s after power-on |
 | DS18B20 `DS_PIN` | GPIO 3 (RX) | GPIO 13 | — |
 | I²C (AHT10, INA226) | — | — | SDA GPIO 0, SCL GPIO 2 |
-| `POWER_PIN` (DONE TPL5110) | — | GPIO 12 | — |
-| `CONTACT_PIN` (контакт / струс) | — | GPIO 14 | — |
+| `POWER_PIN` (DONE of TPL5110) | — | GPIO 12 | — |
+| `CONTACT_PIN` (contact / shock) | — | GPIO 14 | — |
 
-У репозиторії зараз увімкнено `VER3`. Тип датчика задає `SENSOR_KIND` у `config.h`:
-`SENSOR_DOOR` — шле стан контакту (1 — замкнений), `SENSOR_SHOCK` («кіт») — завжди
-`value = 1`, як `catsensor`. Читання типу з R36/R37 (SDA/SCL) ще не реалізовано.
+`VER3` is enabled in the repository. The sensor kind is set by `SENSOR_KIND` in `config.h`: `SENSOR_DOOR`
+sends the contact state (1 — closed), `SENSOR_SHOCK` ("the cat") always sends `value = 1`. Reading the kind
+from R36/R37 (SDA/SCL) is not implemented yet.
 
-- **Термостат** живе постійно: міряє температуру, відповідає на `MSG_POLL`, виконує
-  `MSG_CMD`.
-- **Датчик подій** (плата `hardware/espnow-sensor-spx`, ревізія E) живе частки секунди:
-  живлення вмикає U1 TPL5110 від фронту контакту, `POWER_PIN` до `setup()` у третьому
-  стані (R38 тримає LOW). Першим ділом `setup()` ставить `POWER_PIN` = HIGH: через D3 він
-  сам тримає EN, тож живлення не залежить від того, коли закінчиться імпульс U1. Вузол
-  шле `MSG_STATE` з запитом підтвердження й повторює його з паузою 20–40 мс, доки
-  контролер не відповість `MSG_EVENT_ACK`, але не довше `EVENT_ACK_WINDOW` = 1 с
-  (`ESPNOW-PROTOCOL.md`, розд. 4а); після ACK ще 30 мс чекає команду OTA/INFO. Далі
-  вимикає радіо, з 1.0.12 ще `POWER_SETTLE_MS` = 300 мс чекає, і подає на `POWER_PIN` DONE
-  (фронт LOW→HIGH, далі знову LOW) раз на 50 мс, поки живлення не зникне: LOW відпускає EN.
-  Пауза — проти самоперезапуску: на холоді й розряді батарея після передачі різко
-  відновлюється, затвори Q2/Q6 відстають, C12 тримає DELAY/M_DRV, і DONE у цей момент U1
-  сприйняв би разом із «ручним ввімкненням» (у даташиті ігнорування DONE при високому M_DRV
-  не обіцяно). Вузол без конфігурації чекає кнопку провізії 3 с, натиснута кнопка
-  вимикання не дає. Опитувати його марно — він сам шле `MSG_STATE`.
-- **Захист від зациклення (1.0.12).** Позначка `POWER_OFF_MAGIC` у RTC-пам'яті переживає
-  лише коротке знеструмлення, тож старт із нею — швидкий перезапуск після власного
-  вимкнення. Їх лічить `quickWakeCheck()`; на `QUICK_WAKE_LIMIT` = 5-му поспіль вузол не
-  вмикає радіо й одразу знімає живлення (кнопка провізії — виняток). Лічильник скидає
-  довше знеструмлення. Так було 10.11 з вузлом 240: ~1 перезапуск/с півтори години.
-- **Батарея (1.0.12).** `fvalue[1]` (`val1`) — напруга батареї, В: ADC через дільник R24/R25
-  (`BATTERY_ADC_RATIO` = 1220/220, `ADC_TOUT`); до 1.0.12 там був `ESP.getVcc()` — 3,3 В після
-  стабілізатора, що про батарею не казало нічого. На платі з дільником від EN (рев. E від
-  11.11) він струму в спокої не бере; на старих — від `Power` (~3,7 мкА постійно). Без
-  дільника `val1` ≈ 0.
+- **The thermostat** is always on: it measures the temperature, answers `MSG_POLL`, executes `MSG_CMD`.
+- **The event sensor** (board `hardware/espnow-sensor-spx`, revision E) lives for a fraction of a second:
+  power is switched on by U1 TPL5110 on a contact edge, `POWER_PIN` is high-impedance before `setup()` (R38
+  holds it LOW). The very first thing `setup()` does is set `POWER_PIN` = HIGH: through D3 it holds EN by
+  itself, so power no longer depends on when U1's pulse ends. The node sends `MSG_STATE` with an
+  acknowledgement request and repeats it with a 20–40 ms pause until the controller answers `MSG_EVENT_ACK`,
+  but no longer than `EVENT_ACK_WINDOW` = 1 s (`ESPNOW-PROTOCOL.md`, section 4a); after the ACK it waits
+  another 30 ms for an OTA/INFO command. Then it turns the radio off, since 1.0.12 waits another
+  `POWER_SETTLE_MS` = 300 ms, and pulses DONE on `POWER_PIN` (an edge LOW→HIGH, then LOW again) every 50 ms
+  until power is gone: LOW releases EN. The pause prevents a self-restart: in the cold and with a low battery
+  the battery voltage jumps back sharply after the transmission, the gates of Q2/Q6 lag, C12 holds
+  DELAY/M_DRV, and at that moment U1 would take DONE together with a "manual power-on" (the datasheet does
+  not promise that DONE is ignored while M_DRV is high). A node without a config waits 3 s for the
+  provisioning button; while the button is pressed the node does not switch off. Polling it is pointless —
+  it sends `MSG_STATE` by itself.
+- **Loop protection (1.0.12).** The `POWER_OFF_MAGIC` mark in RTC memory survives only a short power loss,
+  so a start with it is a quick restart after the node's own switch-off. `quickWakeCheck()` counts them; on
+  the `QUICK_WAKE_LIMIT` = 5th in a row the node does not turn the radio on and cuts power at once (the
+  provisioning button is the exception). A longer power loss resets the counter. This happened once with a
+  node restarting about once a second for an hour and a half.
+- **Battery (1.0.12).** `fvalue[1]` (`val1`) is the battery voltage, V: ADC through the R24/R25 divider
+  (`BATTERY_ADC_RATIO` = 1220/220, `ADC_TOUT`); before 1.0.12 it was `ESP.getVcc()` — 3.3 V after the
+  regulator, which said nothing about the battery. On a board with the divider fed from EN (revision E) it
+  draws no current at rest; on older ones it is fed from `Power` (~3.7 µA all the time). Without the divider
+  `val1` ≈ 0.
 
-- **Вуличний датчик** (`SOLAR`, `solar.cpp`, з 1.0.8 — замінює окремий скетч `esp8266solar`)
-  живе постійно. AHT10 дає температуру й вологість, INA226 — струм малої еталонної панелі
-  («датчик сонця»). STATE іде на опитування і раз на 5 хв: val0 — температура, val1 —
-  вологість, val2 — струм у мА. Ці поля такі самі, як у старій прошивці. При збоях вузол
-  відновлює шину (до 9 тактів SCL) і заново ініціалізує датчики. Кнопка ділить GPIO0 із
-  SDA, тому її слухають лише перші `PROVISION_WINDOW` = 8 с після ввімкнення, до старту
-  I²C (BUG-32). Провізія: увімкнути вузол і протягом 8 с затиснути кнопку. Тримати
-  GPIO0 у нулі під час подачі живлення не можна — ESP8266 завантажиться в режим прошивки.
+- **The outdoor sensor** (`SOLAR`, `solar.cpp`, since 1.0.8) is always on. An AHT10 gives temperature and
+  humidity, an INA226 — the current of a small reference panel ("the sun sensor"). STATE is sent on a poll
+  and every 5 minutes: val0 — temperature, val1 — humidity, val2 — current in mA. On errors the node recovers
+  the bus (up to 9 SCL clocks) and re-initialises the sensors. The button shares GPIO0 with SDA, so it is only
+  read during the first `PROVISION_WINDOW` = 8 s after power-on, before I²C starts (BUG-32). Provisioning:
+  power the node on and hold the button within 8 s. Do not hold GPIO0 low while applying power — the ESP8266
+  would boot into flashing mode.
 
-`DS_DEFINED` оголошено в `ds.h` безумовно, тож автомат DS18B20 крутиться і на датчику
-дверей (у `SOLAR` його вимкнено).
+`DS_DEFINED` is declared in `ds.h` unconditionally, so the DS18B20 state machine also runs on the door sensor
+(it is disabled for `SOLAR`).
 
 ---
 
-## 3. Життєвий цикл
+## 3. Life cycle
 
 ```
-setup():  Serial → кнопка → [не VER3: delay(1000)] → реле
+setup():  Serial → button → [not VER3: delay(1000)] → relay
           → WiFi STA + disconnect → loadConfig() (EEPROM) → esp_now_start()
 loop():   provisionMode() → hangleAction() → hangleDsSensor()
           → [VER3: sendEvent(getEventState()); power_off()]
-VER3:     setup() першим рядком — POWER_PIN = HIGH (утримання живлення)
+VER3:     the first line of setup() — POWER_PIN = HIGH (hold power)
 ```
 
-- `esp_now_start()` жорстко ставить **канал 1** (`ESPNOW_CHANNEL`), роль `SLAVE`, єдиний
-  peer — broadcast `FF:FF:FF:FF:FF:FF`. Контролер натомість працює на каналі своєї
-  Wi-Fi-мережі, тож зв'язок є лише коли роутер стоїть на каналі 1.
-- **Усе, що вузол передає, іде broadcast-ом.** Приймає він unicast на свою MAC і
-  broadcast.
-- Власні команди callback `onReceive()` не виконує — лише виставляє `action`
-  (`SEND_STATE` / `RUN_COMMAND`), а `hangleAction()` у `loop()` робить роботу. Слот
-  один: другий пакет до обробки першого його перезапише. Ретрансляція, навпаки,
-  відправляється прямо з callback.
-- Поки конфігу немає (`noconfig`), вузол не відповідає і подій не шле.
+- `esp_now_start()` hard-sets **channel 1** (`ESPNOW_CHANNEL`), role `SLAVE`, the only peer is the broadcast
+  `FF:FF:FF:FF:FF:FF`. The controller, on the other hand, works on its Wi-Fi network's channel, so the link
+  works only when the router is on channel 1.
+- **Everything the node transmits goes as a broadcast.** It receives unicast to its own MAC and broadcast.
+- The `onReceive()` callback does not execute its own commands — it only sets `action` (`SEND_STATE` /
+  `RUN_COMMAND`), and `hangleAction()` in `loop()` does the work. There is one slot: a second packet before
+  the first is handled overwrites it. Forwarding, on the contrary, is sent straight from the callback.
+- While there is no config (`noconfig`), the node does not answer and sends no events.
 
-### Конфіг у EEPROM
+### Config in EEPROM
 
 ```c
 struct DeviceConfig { uint8_t nodeId; uint8_t lmk[16]; uint8_t valid; };  // valid == 0xA5
 ```
 
-Адреса 0, `EEPROM.begin(64)`.
+Address 0, `EEPROM.begin(64)`.
 
-### Провізія
+### Provisioning
 
-Утримання кнопки понад 2 с: генерується **новий** LMK, `nodeId = (chipId % 254) + 1`,
-далі кожні 2 с (поки кнопку тримають) іде `HelloPacket` з новим ключем. Відпустили —
-провізію зупинено.
+Holding the button for more than 2 s: a **new** LMK is generated, `nodeId = (chipId % 254) + 1`, then every
+2 s (while the button is held) a `HelloPacket` with the new key is sent. Released — provisioning stops.
 
-З 1.0.8 новий ключ спершу живе лише в ОЗП, а вузол працює зі старим. У EEPROM ключ іде,
-коли вузол уперше розшифрував ним пакет контролера (зазвичай перше опитування після
-схвалення провізії). Випадкове натискання або завислий I²C більше не відрізають вузол
-(BUG-32). Вузол без конфігурації зберігає ключ одразу.
+Since 1.0.8 the new key first lives only in RAM, and the node keeps working with the old one. The key goes to
+EEPROM when the node first decrypts a controller packet with it (usually the first poll after provisioning is
+approved). An accidental press or a stuck I²C bus no longer cuts the node off (BUG-32). A node without a
+config saves the key at once.
 
-- LMK у `HelloPacket` передається **відкритим текстом** — провізію робити поруч із
-  контролером і недовго.
-- Кожне довге натискання міняє ключ; контролер підхоплює його через `tryUpdateLmk()`,
-  якщо в цей час відкрите вікно провізії.
-- `nodeId` виводиться з chip ID за модулем 254 — у двох вузлів він може збігтися.
-- `MSG_HELLO_ACK` вузол не обробляє.
+- The LMK in `HelloPacket` is sent **in the clear** — provision close to the controller and quickly.
+- Every long press changes the key; the controller picks it up through `tryUpdateLmk()` if the provisioning
+  window is open at that moment.
+- `nodeId` is derived from the chip ID modulo 254 — two nodes may get the same one.
+- The node does not handle `MSG_HELLO_ACK`.
 
 ---
 
-## 4. Прийом пакета (`onReceive`)
+## 4. Receiving a packet (`onReceive`)
 
-Порядок перевірок для пакета довжиною `sizeof(EspNowPacketV3)` з `version == 3`:
+The order of checks for a packet of length `sizeof(EspNowPacketV3)` with `version == 3`:
 
-1. `nonce` дорівнює `lastNonce` → відкинути. `lastNonce` — nonce останнього пакета в
-   ефірі: прийнятого **або власного відправленого** (так вузол не реагує на свій пакет,
-   повернутий ретранслятором). Пам'ятається лише один, оновлюється до перевірки CRC.
-2. CRC16 не збігся → відкинути.
-3. `pkt.nodeId != cfg.nodeId` → пакет не для нас. Якщо це відповідь вузла, якому ми
-   щойно ретранслювали, — переслати назад (розд. 5), інакше відкинути.
+1. `nonce` equals `lastNonce` → drop. `lastNonce` is the nonce of the last packet on air: received **or our
+   own sent one** (so the node ignores its own packet returned by a repeater). Only one is remembered; it is
+   updated before the CRC check.
+2. CRC16 does not match → drop.
+3. `pkt.nodeId != cfg.nodeId` → not for us. If it is the answer of a node we have just forwarded to — forward
+   it back (section 5), otherwise drop.
 4. `lastSeq = pkt.seq`.
-5. `pkt.targetId != 0` і `pkt.targetId != pkt.nodeId` → **ретрансляція** (розд. 5), кінець.
-6. Розшифрувати власним LMK, перевірити `signature == 0xBEEF`.
-7. За типом:
-   - `MSG_CMD` + `CMD_RELAY_SET`: `relayState = (value == 1)`, дія `RUN_COMMAND` →
-     `digitalWrite(RELAY_PIN, relayState)` і `MSG_ACK`.
-   - `MSG_POLL`: дія `SEND_STATE` → `MSG_STATE`.
+5. `pkt.targetId != 0` and `pkt.targetId != pkt.nodeId` → **forwarding** (section 5), done.
+6. Decrypt with our own LMK, check `signature == 0xBEEF`.
+7. By type:
+   - `MSG_CMD` + `CMD_RELAY_SET`: `relayState = (value == 1)`, action `RUN_COMMAND` →
+     `digitalWrite(RELAY_PIN, relayState)` and `MSG_ACK`.
+   - `MSG_POLL`: action `SEND_STATE` → `MSG_STATE`.
 
-### Що вузол передає
+### What the node sends
 
-| Пакет | `nodeId` | Вміст | Ключ |
+| Packet | `nodeId` | Contents | Key |
 |---|---|---|---|
-| `MSG_STATE` (відповідь на POLL) | свій | `value = relayState`, `fvalue[0] = температура` | свій LMK |
-| `MSG_STATE` (подія дверей) | свій | `value = fvalue[0] = 0/1` (1 = контакт замкнено на землю); з 1.0.4 `fvalue[1]` — напруга живлення модуля, В (`ESP.getVcc()`), з 1.0.12 — напруга батареї (ADC через R24/R25) | свій LMK |
-| `MSG_ACK` | свій | `seq = lastSeq`, `value = relayState` | свій LMK |
-| `HelloPacket` | свій | LMK, `device_type` | без шифрування |
+| `MSG_STATE` (answer to POLL) | own | `value = relayState`, `fvalue[0] = temperature` | own LMK |
+| `MSG_STATE` (door event) | own | `value = fvalue[0] = 0/1` (1 = contact closed to ground); since 1.0.4 `fvalue[1]` — module supply voltage, V (`ESP.getVcc()`), since 1.0.12 — battery voltage (ADC through R24/R25) | own LMK |
+| `MSG_ACK` | own | `seq = lastSeq`, `value = relayState` | own LMK |
+| `HelloPacket` | own | LMK, `device_type` | not encrypted |
 
-`fvalue[1]`, `fvalue[2]`, `targetId`, `sourceId` вузол не заповнює (нулі).
+The node leaves `fvalue[1]`, `fvalue[2]`, `targetId`, `sourceId` empty (zeros).
 
-Реле: `value == 1` → на піні HIGH. Контролер трактує це як «вимкнено» й інвертує
-значення на своєму боці (BUG-9 у `KNOWN-BUGS.md`). Після старту `relayState = true`.
+Relay: `value == 1` → HIGH on the pin. The controller treats this as "off" and inverts the value on its side
+(BUG-9 in `KNOWN-BUGS.md`). After start `relayState = true`.
 
 ---
 
-## 5. Ретрансляція
+## 5. Forwarding
 
-### 5.1. Шлях до вузла
+### 5.1. The way to the node
 
-Контролер для вузла з `viaId != 0` формує пакет: `nodeId = viaId`, `targetId = кінцевий`,
-payload шифрує LMK **кінцевого** вузла і шле unicast на **MAC ретранслятора** (шукає в
-`devices.json` пристрій із `nodeid == viaId`, MAC кешує в ОЗП до перезавантаження).
+For a node with `viaId != 0` the controller builds a packet: `nodeId = viaId`, `targetId = final`, encrypts
+the payload with the **final** node's LMK and sends it unicast to the **repeater's MAC** (it looks up the
+device with `nodeid == viaId` in `devices.json` and caches the MAC in RAM until a restart).
 
-Ретранслятор payload не розшифровує. Він:
+The repeater does not decrypt the payload. It:
 
-1. переписує `nodeId = targetId`;
-2. запам'ятовує `retransmitNodeId = targetId` і час `retransmitTs`;
-3. перераховує CRC (nonce лишається той самий);
-4. шле пакет broadcast-ом.
+1. rewrites `nodeId = targetId`;
+2. remembers `retransmitNodeId = targetId` and the time `retransmitTs`;
+3. recomputes the CRC (the nonce stays the same);
+4. broadcasts the packet.
 
-Кінцевий вузол бачить звичайний пакет «для себе», розшифровує своїм ключем і відповідає
-broadcast-ом зі своїм `nodeId`.
+The final node sees an ordinary packet "for itself", decrypts it with its key and answers with a broadcast
+carrying its own `nodeId`.
 
-### 5.2. Шлях назад
+### 5.2. The way back
 
-Ретранслятор, почувши `MSG_STATE` або `MSG_ACK` з `nodeId == retransmitNodeId` протягом
-`RETRANSMIT_REPLY_WINDOW = 3000` мс після ретрансляції, шле цей пакет broadcast-ом
-**без жодних змін**. Він зашифрований ключем кінцевого вузла, а контролер шукає ключ за
-`nodeId`, тож для контролера це звичайна відповідь вузла.
+When the repeater hears a `MSG_STATE` or `MSG_ACK` with `nodeId == retransmitNodeId` within
+`RETRANSMIT_REPLY_WINDOW = 3000` ms after forwarding, it broadcasts that packet **without any changes**. It is
+encrypted with the final node's key, and the controller looks up the key by `nodeId`, so for the controller
+this is an ordinary answer from the node.
 
 ```
-контролер ──unicast на MAC вузла 28──▶ вузол 28 ──broadcast──▶ вузол 242
-          (nodeId=28, targetId=242,              (nodeId=242, targetId=242)
-           payload під ключем 242)
-контролер ◀──broadcast, без змін── вузол 28 ◀──broadcast (nodeId=242)── вузол 242
+controller ──unicast to node 28's MAC──▶ node 28 ──broadcast──▶ node 242
+           (nodeId=28, targetId=242,               (nodeId=242, targetId=242)
+            payload under key 242)
+controller ◀──broadcast, unchanged── node 28 ◀──broadcast (nodeId=242)── node 242
 ```
 
-Дублікати гасяться за nonce:
-- кінцевий вузол відкидає власну відповідь, повернуту ретранслятором;
-- контролер відкидає другу копію відповіді (пряму й ретрансльовану) і власний запит,
-  повторений ретранслятором (`lastSeenNonce` в `onEspNowRecv()`).
+Duplicates are suppressed by nonce:
+- the final node drops its own answer returned by the repeater;
+- the controller drops the second copy of the answer (direct and forwarded) and its own request repeated by
+  the repeater (`lastSeenNonce` in `onEspNowRecv()`).
 
-### 5.3. Обмеження схеми
+### 5.3. Limits of the scheme
 
-- `retransmitNodeId` один — ретранслятор «пам'ятає» лише останнього адресата, і тільки
-  3 с. Події, які вузол шле сам (датчик дверей), назад не ретранслюються.
-- Ланцюжок із двох ретрансляторів неможливий: у пакеті одне поле `targetId`.
-- Ретрансльований broadcast чують усі вузли; чужі відкидають його за `nodeId`.
-- Вузол зі старою прошивкою (до 2026-10-10) як кінцевий працює, але на повернуту
-  ретранслятором власну відповідь шле зайвий пакет із `nodeId = 0`; як ретранслятор —
-  відповідь назад не пересилає.
+- There is one `retransmitNodeId` — the repeater remembers only the last addressee, and only for 3 s. Events
+  that a node sends by itself (the door sensor) are not forwarded back.
+- A chain of two repeaters is impossible: the packet has one `targetId` field.
+- A forwarded broadcast is heard by all nodes; the others drop it by `nodeId`.
+- A node with old firmware (before 2026-10-10) works as a final node, but sends an extra packet with
+  `nodeId = 0` in reply to its own answer returned by the repeater; as a repeater it does not forward the
+  answer back.
 
-### 5.4. Історія
+### 5.4. History
 
-До прошивки контролера 1.1.32 пакет ішов на MAC кінцевого вузла, а вузол не пересилав
-відповідь (BUG-13 у `KNOWN-BUGS.md`). Стара гілка `SEND_ACK_RETRANSMITTED` була
-недосяжна й прибрана.
-
----
-
-## 6. Дрібні особливості
-
-- `Serial.print` у `sendEvent()`, `power_off()`, `loadConfig()`, `saveConfig()`,
-  `provisionMode()` не закрито `#ifdef DEBUG_NOW`; без `DEBUG_NOW` порт не відкривається,
-  і вивід просто губиться.
-- `VER1`: DS18B20 висить на GPIO 3 (RX UART) — при ввімкненому `DEBUG_NOW` порт і датчик
-  ділять пін; кнопка й реле — на GPIO 0 і GPIO 2 (обидва впливають на режим завантаження).
-- `readTemperature18b20()` при збої повертає останнє вдале значення; до першого вдалого
-  читання `temperature == 0`.
-- `power_off()` після зняття живлення робить `delay(5000)` — це очікування, поки
-  згасне живлення, а не помилка.
-- Контролер не перевіряє `seq`, `targetId`, `sourceId` у прийнятих пакетах.
+Before controller firmware 1.1.32 the packet went to the final node's MAC, and the node did not forward the
+answer (BUG-13 in `KNOWN-BUGS.md`). The old `SEND_ACK_RETRANSMITTED` branch was unreachable and was removed.
 
 ---
 
-## 7. Чистка 2026-10-10
+## 6. Small details
 
-Код переформатовано (відступ 4 пробіли, дужки як у `main/`), прибрано закоментований
-код і зайві `#include`, `extern`-и перенесено в заголовки, `"IO.h"` → `"io.h"`.
-Чистка логіку не міняла: образи до і після неї **побайтно однакові** для обох варіантів
-плати (`VER1`, `VER3`). Зворотний шлях ретрансляції (розд. 5.2) додано окремо, після
-чистки.
+- `Serial.print` in `sendEvent()`, `power_off()`, `loadConfig()`, `saveConfig()`, `provisionMode()` is not
+  wrapped in `#ifdef DEBUG_NOW`; without `DEBUG_NOW` the port is not opened and the output is simply lost.
+- `VER1`: the DS18B20 sits on GPIO 3 (UART RX) — with `DEBUG_NOW` enabled the port and the sensor share the
+  pin; the button and the relay are on GPIO 0 and GPIO 2 (both affect the boot mode).
+- `readTemperature18b20()` returns the last good value on an error; before the first good reading
+  `temperature == 0`.
+- `power_off()` does `delay(5000)` after cutting power — this is waiting for the power to fade, not a bug.
+- The controller does not check `seq`, `targetId`, `sourceId` in received packets.
 
 ---
 
-## 9. OTA вузлів (esp8266nowretransmit 1.0.2, catsensor 1.0.1)
+## 7. Clean-up of 2026-10-10
 
-Протокол і схема — [`ESPNOW-PROTOCOL.md`](ESPNOW-PROTOCOL.md), розд. 8; сторінка —
-`update.html`.
+The code was reformatted (4-space indent, braces as in `controller_s3/`), commented-out code and unneeded `#include`s
+were removed, `extern`s were moved to headers, `"IO.h"` → `"io.h"`. The clean-up did not change the logic:
+the images before and after are **byte-identical** for both board variants (`VER1`, `VER3`). The way back
+for forwarding (section 5.2) was added separately, after the clean-up.
 
-- `node_ota.cpp/.h` — **однакові** в обох скетчах; `EspNowCrypto.*` — однакові в трьох місцях.
-- `version.h` у кожному скетчі: `NODE_FW_VERSION`, `NODE_FW_VARIANT`, `NODE_FW_NAME`.
-  Маркер `CLDLS-NODE:<name>;` вшито в образ через `sendInfo()`.
-- `esp8266nowretransmit`: `CMD_INFO` → `SEND_INFO`, `EspNowOtaPacket` → `RUN_OTA` (виконує
-  `loop()`, як решту дій). Після OTA перший старт шле `MSG_INFO` з результатом —
-  через 500 мс і 3 рази (`OTA_INFO_*`). На esp_28 після успішного OTA ці пакети не доходили
-  жодного разу (причина не встановлена), тож з 1.0.2 результат іде ще й услід за відповіддю
-  на перші 3 `MSG_POLL` (`scheduleOtaReport`) — опитувані вузли підтверджують OTA за 30–90 с.
-- `catsensor`: після події слухає ефір `LISTEN_WINDOW = 100` мс; на `CMD_INFO` відповідає
-  й подовжує вікно, на OTA оновлюється (живлення тримає сам). Перший старт після OTA —
-  лише `MSG_INFO`, без події.
-- Варіант `esp8266nowretransmit` можна задати ззовні: `-DVER1` перекриває типовий `VER3`.
+---
 
-### Збірка
+## 8. Node OTA (esp8266nowretransmit 1.0.2 and later)
 
-`arduino-cli`, ядро `esp8266:esp8266@3.1.2`, плата `generic`, **`eesz=1M`**
-(1MB, FS:none, OTA ~502 КБ):
+Protocol and sequence — [`ESPNOW-PROTOCOL.md`](ESPNOW-PROTOCOL.md), section 8; page — `update.html`.
+
+- `node_ota.cpp/.h` must stay identical in every node sketch; `EspNowCrypto.*` — identical to `controller_s3/`.
+- `version.h` in the sketch: `NODE_FW_VERSION`, `NODE_FW_VARIANT`, `NODE_FW_NAME`. The marker
+  `CLDLS-NODE:<name>;` is built into the image through `sendInfo()`.
+- `CMD_INFO` → `SEND_INFO`, `EspNowOtaPacket` → `RUN_OTA` (executed by `loop()`, like the other actions).
+  After OTA the first start sends `MSG_INFO` with the result — after 500 ms and 3 times (`OTA_INFO_*`). On one
+  node these packets never arrived after a successful OTA (the cause was not found), so since 1.0.2 the result
+  also follows the answers to the first 3 `MSG_POLL`s (`scheduleOtaReport`) — polled nodes confirm OTA within
+  30–90 s.
+- The variant can be set from outside: `-DVER1` overrides the default `VER3`.
+
+### Building
+
+`arduino-cli`, core `esp8266:esp8266@3.1.2`, board `generic`, **`eesz=1M`** (1MB, FS:none, OTA ~502 KB):
 
 ```
-arduino-cli compile -b esp8266:esp8266:generic:eesz=1M catsensor
 arduino-cli compile -b esp8266:esp8266:generic:eesz=1M esp8266nowretransmit
 arduino-cli compile -b esp8266:esp8266:generic:eesz=1M --build-property "compiler.cpp.extra_flags=-DVER1" esp8266nowretransmit
 ```
 
-Готові образи в репозиторії: `catsensor/catsensor.bin`, `esp8266nowretransmit/node_door.bin`,
-`esp8266nowretransmit/node_thermostat.bin` (~300 КБ кожен).
+Ready images (`node_door.bin`, `node_thermostat.bin`, ~300 KB each) are attached to the GitHub releases.
 
-**ESP-01 з 512 КБ flash** (старі модулі; esptool пише `Auto-detected Flash size: 512KB`):
-образ під 1 МБ на них не годиться — EEPROM (`0xFB000`) за межами чипа, конфіг не зберігається.
-Для catsensor є `catsensor/catsensor_512k.bin` (`eesz=512K`, EEPROM `0x7B000`) — лише UART:
-OTA на 512 КБ неможливе (образ ~291 КБ > ~246 КБ під OTA), контролер відхилить його за `fw.free`.
+**ESP-01 with 512 KB flash** (old modules; esptool prints `Auto-detected Flash size: 512KB`): an image built
+for 1 MB does not work on them — the EEPROM (`0xFB000`) is outside the chip and the config is not saved. OTA
+on 512 KB is impossible (the image does not fit twice); build with `eesz=512K` and flash over UART only.
 
-Перша прошивка з OTA — лише через UART: порядок, параметри `arduino-cli upload`
-(`ResetMethod=ck`) і скрипти діагностики — у [`tools/esp8266/README.md`](../tools/esp8266/README.md).
-**Перед OTA вузлів із самоутриманням живлення —
-див. BUG-15 у `KNOWN-BUGS.md`.**
+The first flashing with OTA support is UART only: the order, the `arduino-cli upload` parameters
+(`ResetMethod=ck`) and diagnostic scripts are in [`tools/esp8266/README.md`](../tools/esp8266/README.md).
+**Before OTA of nodes that hold their own power — see BUG-15 in `KNOWN-BUGS.md`.**

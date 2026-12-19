@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 #include "stt.h"
 
 #include <ctype.h>
@@ -15,6 +15,7 @@
 #include "esp_timer.h"
 #include "cJSON.h"
 
+#include "talk.h"
 #include "assistant.h"
 #include "alarm.h"
 #include "config.h"
@@ -126,7 +127,7 @@ static void noCommand(const char *why, const char *text) {
     if (!gFollow) {
         snprintf(gFwWhy, sizeof(gFwWhy), "%s: %s", why, text ? text : "");
         gFollowReq = true;
-    } else if (strstr(gFwWhy, "лавді") || strstr(gFwWhy, "ЛАВДІ")) {
+    } else if (strstr(gFwWhy, "лавді") || strstr(gFwWhy, "ЛАВДІ") || strstr(gFwWhy, "laudi") || strstr(gFwWhy, "LAUDI")) {
         // Whisper чув саме «Клавдію» — спрацювання справжнє, лише команду не розібрано: це не
         // негатив для дотренування
         printf("FW не зберігаю — у фразі було слово активації\n");
@@ -136,10 +137,14 @@ static void noCommand(const char *why, const char *text) {
     }
 }
 
-// Не почула — сигнал і (лише після звичайного WAKE) ще одна спроба без слова активації
+// Не почула — сигнал і (лише після звичайного WAKE) ще одна спроба без слова активації.
+// Здебільшого це хибне спрацювання на різкий звук: дзенькання дратувало, тож сигнал — лише за
+// налаштуванням (unsureBeep, типово вимкнено); світлодіод і запис у wakelog лишаються завжди
 static void notHeard(const char *why, const char *text) {
     ledSet(LED_ERR);
-    spkBeep(SPK_BEEP_UNSURE);
+    bool beep = configLock()->unsureBeep;
+    configUnlock(false);
+    if (beep) spkBeep(SPK_BEEP_UNSURE);
     noCommand(why, text);
 }
 
@@ -357,7 +362,9 @@ static int sendPhrase(char *text, size_t textSize) {
     int n = 0;
 #define PART(...) do { if (n < cap) n += __VA_ARGS__; } while (0)
     PART(formPart(head + n, cap - n, "model", model));
-    PART(formPart(head + n, cap - n, "language", "uk"));
+    // Відповіді англійською — і розпізнавання англійською: з «uk» Whisper калічив англійські фрази, а українську
+    // фразу з «en» він перекладає англійською — ШІ розуміє обидві
+    PART(formPart(head + n, cap - n, "language", cfgReplyEn() ? "en" : "uk"));
     PART(formPart(head + n, cap - n, "response_format", "json"));
     PART(formPart(head + n, cap - n, "temperature", "0"));
     PART(formPart(head + n, cap - n, "prompt", prompt));
@@ -424,6 +431,7 @@ static void respond(const char *text) {
     char reply[STT_REPLY_MAX];
     bool listen = false;
     bool ok = assistantHandle(text, reply, sizeof(reply), &listen);
+    talkAdd(text, reply);
     bool spoken = reply[0] && ttsSay(reply);
     ledSet(ok ? LED_OK : LED_ERR);
     // Голосу немає (вимкнено, немає ключа чи мережі) — хоча б сигнал; увімкнений нічник — сам собі відповідь

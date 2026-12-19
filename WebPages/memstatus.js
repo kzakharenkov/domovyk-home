@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 // ===== Стан пам'яті контролера (спільне для provisioning.html і application.html) =====
 // GET /api/system/memory → значок у шапці (🟢/🟡/🔴 + слоти) і банер на 🟡/🔴.
 // Оновлюється при завантаженні сторінки та відкритті форми додавання, без опитування.

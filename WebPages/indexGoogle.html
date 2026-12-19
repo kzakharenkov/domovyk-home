@@ -131,6 +131,23 @@
 
 
 
+.weather-ico {
+  font-size: 1.5em;
+  line-height: 1.2;
+}
+
+.weather-sun {
+  min-height: 1.2em;
+  color: #c77700;
+  font-weight: 600;
+}
+
+.weather-sun-note {
+  font-size: 0.75em;
+  color: #c77700;
+  margin-top: 2px;
+}
+
 .weather-hour img {
   width: 28px;
   height: 28px;
@@ -1037,51 +1054,80 @@ function updateTitle(state) {
     `Поточний стан на ${iso}`;
 }
 
-let WEATHER_API_KEY = "";
 let LAT = 0;
 let LON = 0;
+let SOLAR = {};   // { "РРРР-ММ-ДД ГГ": кВт·год } — прогноз сонця енергоменеджера
 
+// Код погоди WMO (Open-Meteo) → значок
+// значки — HTML-сутностями: HtmlService ламає сторінку на 4-байтних символах (емодзі) у скрипті
+function weatherIcon(code, isDay) {
+  if (code === 0) return isDay ? '&#x2600;&#xFE0F;' : '&#x1F319;';
+  if (code <= 2) return isDay ? '&#x1F324;&#xFE0F;' : '&#x2601;&#xFE0F;';
+  if (code === 3) return '&#x2601;&#xFE0F;';
+  if (code <= 48) return '&#x1F32B;&#xFE0F;';
+  if (code <= 57) return '&#x1F326;&#xFE0F;';
+  if (code <= 67) return '&#x1F327;&#xFE0F;';
+  if (code <= 77) return '&#x1F328;&#xFE0F;';
+  if (code <= 82) return '&#x1F327;&#xFE0F;';
+  if (code <= 86) return '&#x1F328;&#xFE0F;';
+  return '&#x26C8;&#xFE0F;';
+}
+
+// Прогноз — з Open-Meteo без ключа. Запит іде з браузера (IP глядача), а не з Google,
+// тож спільний ліміт IP Google його не стосується
 async function loadWeather() {
   try {
-    const url = 'https://api.weatherapi.com/v1/forecast.json' +
-            '?key=' + WEATHER_API_KEY +
-            '&q=' + LAT + ',' + LON +
-            '&days=2' +
-            '&aqi=no&alerts=no';
+    if (!LAT && !LON) return;
+    const url =
+      'https:' + '/' + '/' + 'api.open-meteo.com/v1/forecast?latitude=' + LAT + '&longitude=' + LON +
+      '&hourly=temperature_2m,weather_code,is_day&forecast_days=2&timezone=auto';
 
     const res = await fetch(url);
     const data = await res.json();
 
-    const now = new Date();
-    const allHours = [
-      ...data.forecast.forecastday[0].hour,
-      ...data.forecast.forecastday[1].hour
-    ];
-
-    // 24 години від поточної
-    const next24h = allHours
-      .filter(h => new Date(h.time) >= now)
+    const h = data.hourly;
+    const next24h = h.time
+      .map((t, i) => ({ time: t.replace('T', ' '), temp_c: h.temperature_2m[i], code: h.weather_code[i], day: h.is_day[i] }))
+      .filter(x => new Date(x.time.replace(' ', 'T')).getTime() >= Date.now() - 3600000)
       .slice(0, 24);
 
     const container = document.getElementById('weatherHours');
     container.innerHTML = '';
+
+    // рядок сонця — лише коли енергоменеджер дав прогноз
+    const hasSun = Object.keys(SOLAR).length > 0;
 
     next24h.forEach(h => {
       const hour = document.createElement('div');
       hour.className = 'weather-hour';
 
       const time = h.time.split(' ')[1];
+      const sun = SOLAR[h.time.slice(0, 13)];
 
-      hour.title = `${time} — ${h.temp_c}°C`;
+      // без вкладених шаблонних рядків — HtmlService їх не розуміє
+      hour.title = time + ' — ' + h.temp_c + '°C' +
+        (sun ? '; сонце ≈ ' + sun.toFixed(1) + ' кВт·год за годину' : '');
 
-      hour.innerHTML = `
-        <div>${time}</div>
-        <img src="https:${h.condition.icon}" alt="">
-        <div>${Math.round(h.temp_c)}°</div>
-      `;
+      hour.innerHTML =
+        '<div>' + time + '</div>' +
+        '<div class="weather-ico">' + weatherIcon(h.code, h.day) + '</div>' +
+        '<div>' + Math.round(h.temp_c) + '°</div>' +
+        (hasSun ? '<div class="weather-sun">' + (sun ? sun.toFixed(1) : '') + '</div>' : '');
 
       container.appendChild(hour);
     });
+
+    if (hasSun) {
+      const note = document.createElement('div');
+      note.className = 'weather-sun-note';
+      // сума погодинного прогнозу енергоменеджера за показані години
+      const total = next24h.reduce((s, x) => s + (SOLAR[x.time.slice(0, 13)] || 0), 0);
+      note.textContent = '☀ Генерація: ' + total.toFixed(1) + ' кВт·год';
+      note.title = 'Прогноз сонячної генерації енергоменеджера за показані години; під кожною годиною — кВт·год за цю годину';
+      container.after(note);
+      const old = container.parentNode.querySelectorAll('.weather-sun-note');
+      for (let i = 0; i < old.length - 1; i++) old[i].remove();
+    }
 
   } catch (e) {
     console.error('Weather load error', e);
@@ -1659,21 +1705,18 @@ document.getElementById('btnRestart').addEventListener('click', async () => {
 
 async function init()
 {  
-const cfg =  await GetWeatherConfig();
-
-if (cfg.error)
-{
-  console.error(cfg.error);
-  return;
-}
-
-LAT =  cfg.lat;
-
-LON =  cfg.lon;
-
-WEATHER_API_KEY = cfg.weatherToken;
-
-  await loadWeather();
+  // Погода — з Open-Meteo за координатами контролера; без них решта сторінки однаково працює
+  try {
+    const cfg = await GetWeatherConfig();
+    if (cfg && !cfg.error) {
+      LAT = cfg.lat;
+      LON = cfg.lon;
+      SOLAR = cfg.solar || {};
+      await loadWeather();
+    }
+  } catch (e) {
+    console.error(e);
+  }
 
   await loadStatusBar();
 

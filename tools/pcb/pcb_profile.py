@@ -1,5 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (c) 2026 Kirill Zakharenkov
 # Профілі виготовлення для tools/pcb. Обирається змінною PCB_PROFILE (типово fab).
 # (Назва не «profile.py» — так зветься модуль стандартної бібліотеки Python.)
 #   fab    — заводська двошарова: сигнали 0,25 мм, зазор 0,2 мм, рідке зшивання заливок (крок 20 мм);

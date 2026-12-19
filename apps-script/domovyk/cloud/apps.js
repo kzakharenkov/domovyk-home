@@ -1,5 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (c) 2026 Kirill Zakharenkov
 // Застарілі елементи cloud_status — прибираються при першому ж записі статусів:
 // cloud_test — від налагодження; thunderstorm — найперший id «Грози» (без
 // контролера), що лишався другою хмаринкою в шапці дешборда.

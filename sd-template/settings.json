@@ -25,16 +25,28 @@
       "value": 30.52
     },
     {
-      "id": 5,
-      "name": "Ім'я в мережі (адреса ім'я.local)",
-      "type": "text",
-      "value": "domovyk"
-    },
-    {
       "id": 6,
       "name": "Мова (uk / en)",
       "type": "text",
       "value": "uk"
+    },
+    {
+      "id": 7,
+      "name": "Часовий пояс (POSIX TZ)",
+      "type": "text",
+      "value": "EET-2EEST,M3.5.0/3,M10.5.0/4"
+    },
+    {
+      "id": 8,
+      "name": "Гучність сповіщень, %",
+      "type": "number",
+      "value": 80
+    },
+    {
+      "id": 9,
+      "name": "Гучність уночі, %",
+      "type": "number",
+      "value": 30
     }
   ]
 }

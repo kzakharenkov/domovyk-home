@@ -14,6 +14,8 @@ abstract: >-
   web interface live on the controller itself, so the house keeps working without the internet. Wireless
   ESP-NOW sensors and relays, energy meters over RS-485, apps (thermostat, EV charger, solar, alarms),
   scheduler, voice notifications and an optional Google Apps Script cloud with Telegram.
+  Licenses: firmware and tools GPL-3.0-or-later, cloud scripts AGPL-3.0-or-later, hardware
+  CERN-OHL-S-2.0, documentation and media CC-BY-SA-4.0 (see LICENSE).
 keywords:
   - smart home
   - home automation
@@ -21,8 +23,5 @@ keywords:
   - ESP32-S3
   - ESP-NOW
   - offline-first
-license:
-  - GPL-3.0-or-later
-  - AGPL-3.0-or-later
-  - CERN-OHL-S-2.0
-  - CC-BY-SA-4.0
+# Zenodo accepts a single license string here; the other licenses are listed in the abstract and LICENSE
+license: GPL-3.0-or-later

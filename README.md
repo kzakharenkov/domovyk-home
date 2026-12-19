@@ -1,5 +1,7 @@
 # Domovyk — a cloudless smart home
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25416296.svg)](https://doi.org/10.5281/zenodo.25416296)
+
 **[Українською нижче](#domovyk--розумний-дім-без-хмари)**
 
 Domovyk is an open smart-home and energy controller for a private house, built on an ESP32-S3. All the logic,
@@ -56,6 +58,9 @@ comes without any warranty. Read the [terms and liability](https://domovyk.spiln
 
 Developed by [Spilno studio](https://spilno.pro). © 2026 Kirill Zakharenkov, Mykhailo Virych.
 
+**Cite:** [doi:10.5281/zenodo.25416296](https://doi.org/10.5281/zenodo.25416296) (all versions, archived on Zenodo) —
+see [CITATION.cff](CITATION.cff).
+
 ---
 
 # Domovyk — розумний дім без хмари
@@ -79,6 +84,9 @@ Domovyk — відкритий контролер розумного будин�
 **Ліцензії:** код — GPL-3.0-or-later, хмарні скрипти — AGPL-3.0-or-later, плати — CERN-OHL-S-2.0,
 документація й медіа — CC BY-SA 4.0 ([LICENSE](LICENSE)); комерційна ліцензія — за запитом. Назва й логотип —
 [TRADEMARK.md](TRADEMARK.md). Як долучитися — [CONTRIBUTING.md](CONTRIBUTING.md).
+
+**Цитування:** [doi:10.5281/zenodo.25416296](https://doi.org/10.5281/zenodo.25416296) (усі версії, архів Zenodo) —
+див. [CITATION.cff](CITATION.cff).
 
 **На власний ризик.** Частина плат працює з мережею 230 В; Domovyk не є сертифікованою системою безпеки чи
 сигналізації й надається без гарантій. Перед збиранням прочитайте [умови й відповідальність](https://domovyk.spilno.pro/legal/).

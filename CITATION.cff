@@ -1,6 +1,11 @@
 cff-version: 1.2.0
 message: "If you use or refer to Domovyk, please cite it as below."
 title: "Domovyk — a cloudless smart home"
+doi: 10.5281/zenodo.25416296
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.25416296
+    description: Concept DOI — all versions (Zenodo)
 type: software
 authors:
   - given-names: Kirill

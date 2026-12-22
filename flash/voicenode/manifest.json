@@ -1,0 +1,32 @@
+{
+  "name": "Domovyk — Klavdia (voicenode)",
+  "version": "1.2.13",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        {
+          "path": "bootloader-1.2.13.bin",
+          "offset": 0
+        },
+        {
+          "path": "partitions-1.2.13.bin",
+          "offset": 32768
+        },
+        {
+          "path": "voicenode-1.2.13.bin",
+          "offset": 65536
+        },
+        {
+          "path": "srmodels-1.2.13.bin",
+          "offset": 7405568
+        },
+        {
+          "path": "ota_data_initial-1.2.13.bin",
+          "offset": 15794176
+        }
+      ]
+    }
+  ]
+}

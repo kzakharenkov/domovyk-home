@@ -1,0 +1,17 @@
+{
+  "name": "Domovyk — relay node",
+  "version": "1.0.19",
+  "new_install_prompt_erase": true,
+  "new_install_improv_wait_time": 0,
+  "builds": [
+    {
+      "chipFamily": "ESP8266",
+      "parts": [
+        {
+          "path": "relay-1.0.19.bin",
+          "offset": 0
+        }
+      ]
+    }
+  ]
+}

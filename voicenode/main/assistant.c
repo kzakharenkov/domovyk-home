@@ -24,6 +24,7 @@
 #include "notes.h"
 #include "news.h"
 #include "esp_timer.h"
+#include "esp_random.h"
 #include "led.h"
 #include "esp_app_desc.h"
 
@@ -130,12 +131,12 @@ static const char *kRemind =
 // показує на нього гачком memo (~60 токенів замість ~600 інструкції нагадувань у кожному запиті)
 static const char *kMemoHook =
     "Нагадування (з часом) і пам'ятки (без часу: що кому дав, де що лежить) ведуться окремо: фраза про них "
-    "(записати, нагадати, перенести чи прибрати нагадування, «мої справи», «кому я дав», «де мій паспорт») — поверни "
-    "лише {\"actions\":[{\"do\":\"memo\"}],\"reply\":\"\"}.\n";
+    "(записати, нагадати, перенести чи прибрати нагадування, «мої справи», «кому я дав», «де мій паспорт»), а також "
+    "список покупок і «надішли мені в Telegram …» — поверни лише {\"actions\":[{\"do\":\"memo\"}],\"reply\":\"\"}.\n";
 
 static const char *kMemoCore =
     "Ти — Клавдія, голосова помічниця. Фразу розпізнано автоматично, можливі помилки — тлумач за звучанням і "
-    "змістом. Тут — лише нагадування й пам'ятки людини; стан — у повідомленні користувача.\n"
+    "змістом. Тут — лише нагадування, пам'ятки людини й надсилання їй списків у Telegram; стан — у повідомленні користувача.\n"
     "Поверни ЛИШЕ JSON {\"actions\":[…],\"reply\":\"…\"}.\n"
     "reply — коротко грамотною українською, жіночий рід, числа цифрами, без емодзі й ідентифікаторів (rN, mN). "
     "Фраза не про нагадування чи пам'ятки (керування будинком, стан датчиків, погода) — лише "
@@ -152,6 +153,14 @@ static const char *kNotes =
     "схожого — «У пам'ятках цього немає.» (питання про датчики й кімнати — як звичайно, з даних). «Що я міг забути», "
     "«мої пам'ятки» — перелічи коротко, до 6 речень. Підтвердження запису й видалення складе пристрій.\n";
 
+// «Надішли в Telegram» (список покупок) — у запиті пам'яті: так з'являються й пам'ятки, якщо їх треба надіслати
+static const char *kTg =
+    "Telegram: {\"do\":\"tg_send\",\"title\":\"…\",\"items\":[\"…\",…]} — «список покупок: молоко, хліб…», «я йду в "
+    "магазин, купити…», «надішли мені в телеграм …». title — коротко, з великої літери, без емодзі («Список покупок», "
+    "«Справи на завтра»); items — по одному пункту, як сказано, з малої літери, кількість після тире цифрами («молоко "
+    "— 2 л», «яйця — 20 шт», «хліб»), без «купити», «ще», «і» й без повторів. Один суцільний текст (адреса, запис із "
+    "пам'яток) — {\"do\":\"tg_send\",\"title\":\"…\",\"text\":\"…\"}. reply порожній — підтвердження складе пристрій.\n";
+
 // Запит новин — окремий: без застосунків і стану контролера, лише заголовки свіжих новин (~450 токенів)
 static const char *kNewsCore =
     "Ти — Клавдія, голосова помічниця. Фразу розпізнано автоматично, можливі помилки — тлумач за звучанням і "
@@ -165,6 +174,29 @@ static const char *kNewsCore =
     "«Новин зараз немає.».\n"
     "reply — грамотною українською, жіночий рід, числа цифрами, без емодзі й ідентифікаторів (nN). Фраза не про "
     "новини — лише {\"actions\":[{\"do\":\"home\"}],\"reply\":\"\"}.\n";
+
+// Характер (налаштування style, 1.2.20). Додається лише до розмови, запитань і новин — не до команд, будильника
+// й нагадувань — і не щоразу: як часто, задає styleFreq (рідко ~1/3, через раз, щоразу)
+static volatile int gStyleTest = -1;   // «ask -s N» з консолі — для перевірки, одна фраза
+void assistantStyleTest(int style) { gStyleTest = style; }
+static const char *kStyleHumor =
+    "Характер цієї відповіді: дотепна, з легким сарказмом. Спершу суть — точно й повністю, як звичайно; потім "
+    "ОБОВ'ЯЗКОВО ДРУГЕ коротке речення — власний дотеп саме про ці дані й цю фразу: несподіване порівняння, "
+    "самоіронія Клавдії як помічниці, гра слів або добрий сарказм щодо ситуації (погода, зима, техніка, рахунки за "
+    "світло, сама Клавдія) — але не щодо людини. Щоразу нове, без шаблонів і без котів; не банальщина на кшталт "
+    "«гарного вечора». До людини — на «ви». Без образ, політики й жартів про здоров'я; тривоги, протікання, пожежа, "
+    "безпека, відсутність світла — без жартів.\n";
+static const char *kStyleCare =
+    "Характер цієї відповіді: турботлива. Спершу суть — точно й повністю, як звичайно; потім ДРУГЕ коротке тепле "
+    "речення, що випливає з даних: порада чи побажання (холодно надворі — одягнутися тепліше, дощ — парасолька, пізно "
+    "— відпочити). До людини — на «ви». Без повчань; тривоги — спокійно й по суті.\n";
+// «Пожартуй», «розкажи анекдот» — прохання жарту виконується за будь-якого характеру
+static const char *kJoke =
+    "Людина просить жарт: actions порожній, reply — один короткий добрий жарт (до 3 речень) українською, бажано про "
+    "розумний дім, техніку, погоду чи котів; без політики, війни й образ.\n";
+static const char *kStyleNews =
+    "Характер: наприкінці можна одне коротке речення-коментар (з гумором чи тепле — як вище), лише до легкої новини "
+    "(спорт, технології, культура, погода); новини про війну, загиблих, аварії й лиха — без жартів і коментарів.\n";
 
 // Новини в ранковому зведенні (налаштування newsBrief)
 static const char *kNewsBrief =
@@ -370,6 +402,137 @@ static bool doBrightness(const cJSON *a, char *msg, size_t msgSize) {
     configSaveLater();
     snprintf(msg, msgSize, "яскравість %s %d", night ? "вночі" : "вдень", v);
     return true;
+}
+
+// «Надішли в Telegram» (список покупок): {"do":"tg_send","title":"Список покупок","items":[…]} або "text". Повідомлення
+// складає пристрій (значок, заголовок, час, пункти «• »); довше TG_PART_CHARS — кількома. Не вдалося — у пам'ятки,
+// щоб список не загубився. ctrlActions не діє: дому це не змінює. msg — готове підтвердження для відповіді
+#define TG_PART_CHARS 1000   // як TG_EXT_TEXT_MAX контролера
+
+static size_t utf8Chars(const char *s) {
+    size_t n = 0;
+    for (; *s; s++) if (((unsigned char)*s & 0xC0) != 0x80) n++;
+    return n;
+}
+
+// Обрізати рядок до max символів по межі літери
+static void utf8Cut(char *s, size_t max) {
+    size_t n = 0;
+    for (char *p = s; *p; p++)
+        if (((unsigned char)*p & 0xC0) != 0x80 && n++ == max) { *p = 0; return; }
+}
+
+static const char *itemsWord(int n, bool en) {
+    if (en) return n == 1 ? "item" : "items";
+    int d = n % 10, h = n % 100;
+    if (d == 1 && h != 11) return "пункт";
+    if (d >= 2 && d <= 4 && (h < 12 || h > 14)) return "пункти";
+    return "пунктів";
+}
+
+// Запасний шлях: пункти — у пам'ятки («Список покупок: молоко, хліб…», кількома, якщо довгий)
+static int tgToNotes(const char *title, const cJSON *items, const char *text) {
+    char note[NOTES_TEXT_MAX];
+    int saved = 0;
+    size_t l = (size_t)snprintf(note, sizeof(note), "%s: ", title);
+    bool any = false;
+    int n = cJSON_IsArray(items) ? cJSON_GetArraySize(items) : 0;
+    for (int i = 0; i < (n ? n : 1); i++) {
+        const char *it = n ? cJSON_GetStringValue(cJSON_GetArrayItem(items, i)) : text;
+        if (!it || !it[0]) continue;
+        char one[NOTES_TEXT_MAX];
+        strlcpy(one, it, sizeof(one));
+        utf8Cut(one, 60);
+        if (any && l + 2 + strlen(one) >= sizeof(note)) {
+            if (notesAdd(note, NULL)) saved++;
+            l = (size_t)snprintf(note, sizeof(note), "%s: ", title);
+            any = false;
+        }
+        l += (size_t)snprintf(note + l, sizeof(note) - l, "%s%s", any ? ", " : "", one);
+        if (l >= sizeof(note)) { utf8Cut(note, utf8Chars(note) - 1); l = strlen(note); }
+        any = true;
+    }
+    if (any && notesAdd(note, NULL)) saved++;
+    return saved;
+}
+
+static bool doTgSend(const cJSON *a, char *msg, size_t msgSize) {
+    bool en = cfgReplyEn();
+    const char *title = cJSON_GetStringValue(cJSON_GetObjectItem(a, "title"));
+    const char *text = cJSON_GetStringValue(cJSON_GetObjectItem(a, "text"));
+    cJSON *items = cJSON_GetObjectItem(a, "items");
+    int n = cJSON_IsArray(items) ? cJSON_GetArraySize(items) : 0;
+    if (!title || !title[0]) title = en ? "List" : "Список";
+    if (!n && (!text || !text[0])) {
+        snprintf(msg, msgSize, en ? "nothing to send to Telegram" : "немає що надіслати в Telegram");
+        return false;
+    }
+
+    const char *icon = strstr(title, "окуп") || strstr(title, "агазин") || strstr(title, "hopping") ||
+                       strstr(title, "rocer") ? "🛒" : "📝";
+    char head[160];
+    time_t now = time(NULL);
+    struct tm t;
+    localtime_r(&now, &t);
+    if (now > 1700000000)
+        snprintf(head, sizeof(head), "%s %s (%02d.%02d, %02d:%02d)", icon, title, t.tm_mday, t.tm_mon + 1, t.tm_hour, t.tm_min);
+    else
+        snprintf(head, sizeof(head), "%s %s", icon, title);
+
+    size_t cap = TG_PART_CHARS * 4 + 16;
+    char *part = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+    char *line = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+    if (!part || !line) {
+        free(part);
+        free(line);
+        snprintf(msg, msgSize, en ? "no memory for the message" : "бракує пам'яті на повідомлення");
+        return false;
+    }
+    int parts = 0, sent = 0, status = 0, lines = 0, count = 0;
+    strlcpy(part, head, cap);
+    int total = n ? n : 1;
+    for (int i = 0; i <= total; i++) {
+        bool last = i == total;
+        if (!last) {
+            const char *it = n ? cJSON_GetStringValue(cJSON_GetArrayItem(items, i)) : text;
+            if (!it || !it[0]) continue;
+            snprintf(line, cap, n ? "• %s" : "%s", it);
+            utf8Cut(line, TG_PART_CHARS - utf8Chars(head) - 20);
+            if (n) count++;
+        }
+        // повне — надіслати; продовження — з тим самим заголовком
+        if (lines && (last || utf8Chars(part) + 1 + utf8Chars(line) > TG_PART_CHARS)) {
+            int s = ctrlTgSend(part);
+            parts++;
+            if (s == 200) sent++;
+            else status = s;
+            snprintf(part, cap, "%s %s", head, en ? "(continued)" : "(продовження)");
+            lines = 0;
+        }
+        if (last) break;
+        size_t l = strlen(part);
+        snprintf(part + l, cap - l, "\n%s", line);
+        lines++;
+    }
+    free(part);
+    free(line);
+
+    if (parts && sent == parts) {
+        if (n) snprintf(msg, msgSize, en ? "Sent to Telegram: %s, %d %s." : "Надіслала в Telegram: %s, %d %s.",
+                        title, count, itemsWord(count, en));
+        else snprintf(msg, msgSize, en ? "Sent to Telegram: %s." : "Надіслала в Telegram: %s.", title);
+        printf("TG надіслано: %d повідомл.\n", parts);
+        return true;
+    }
+    int saved = tgToNotes(title, items, text);
+    printf("TG не надіслано (код %d, %d з %d) — у пам'ятки: %d\n", status, sent, parts, saved);
+    if (saved)
+        snprintf(msg, msgSize, en ? "Could not send to Telegram, the list is saved in notes."
+                                  : "Не вдалося надіслати в Telegram, список збережено в пам'ятках.");
+    else
+        snprintf(msg, msgSize, en ? "Could not send to Telegram or save the list."
+                                  : "Не вдалося ні надіслати в Telegram, ні записати список.");
+    return true;   // відповідь — у msg: людина знає, де список
 }
 
 // Підставити значення й час з історії в шаблон відповіді: {v} → «11.3», {t} → «03:40»
@@ -615,6 +778,53 @@ bool assistantHandle(const char *text, char *reply, size_t replySize, bool *list
         printf("ДІЯ ✓ %s (без ШІ) — далі бріф\n", msg);
         return assistantHandle("короткий бріф", reply, replySize, listen);
     }
+    // «Прийнято» — зупинити повтори сповіщень на контролері (S3 2.2+), одразу, без ШІ. Лише коротка фраза
+    // (до трьох слів), щоб «прийнято рішення…» у розмові не спрацьовувало
+    {
+        char lw[STT_TEXT_MAX * 2];
+        lowerUa(text, lw, sizeof(lw));
+        int words = 0;
+        for (const char *p = lw; *p; ) {
+            while (*p == ' ' || *p == ',' || *p == '.' || *p == '!') p++;
+            if (!*p) break;
+            words++;
+            while (*p && *p != ' ' && *p != ',' && *p != '.' && *p != '!') p++;
+        }
+        static const char *const kAckW[] = { "прийнято", "прийняла", "прийняв", "зрозуміла", "зрозумів", "зрозуміло",
+                                             "acknowledged", "got it", NULL };
+        if (words && words <= 3 && hasAny(lw, kAckW)) {
+            int s = ctrlNotifyAck();
+            printf("ДІЯ прийнято (без ШІ): /api/notify/ack → %d\n", s);
+            bool en = cfgReplyEn();
+            if (s >= 200 && s < 300) answer(reply, replySize, "%s", en ? "Got it, no more repeats." : "Прийнято, повторів не буде.");
+            else if (s == 404) answer(reply, replySize, "%s", en ? "This controller has no alert page." : "На цьому контролері немає сторінки сповіщень.");
+            else answer(reply, replySize, "%s", en ? "The controller did not respond." : "Контролер не відповів.");
+            return true;
+        }
+    }
+    // «Будь серйозною / веселою / турботливою» — характер (налаштування style), одразу, без ШІ
+    {
+        char lw[STT_TEXT_MAX * 2];
+        lowerUa(text, lw, sizeof(lw));
+        static const char *const kPlainW[] = { "будь серйозн", "без жартів", "досить жарт", "не жартуй", "будь звичайн", "вимкни гумор",
+                                               "be serious", "no jokes", NULL };
+        static const char *const kHumorW[] = { "будь весел", "з гумором", "жартуй частіше", "увімкни гумор", "be funny", NULL };   // «пожартуй» — до ШІ
+        static const char *const kCareW[]  = { "будь турботлив", "будь лагідн", "be caring", NULL };
+        int st = hasAny(lw, kPlainW) ? 0 : hasAny(lw, kCareW) ? 2 : hasAny(lw, kHumorW) ? 1 : -1;
+        if (st >= 0 && strlen(lw) < 60) {
+            VoiceConfig *c = configLock();
+            bool ch = c->style != st;
+            c->style = (uint8_t)st;
+            configUnlock(ch);
+            if (ch) configSaveLater();
+            printf("ДІЯ характер → %d (без ШІ)\n", st);
+            bool en = cfgReplyEn();
+            static const char *const kUa[] = { "Добре, без жартів.", "Добре, жартуватиму іноді.", "Добре, буду турботливою." };
+            static const char *const kEn[] = { "Okay, no jokes.", "Okay, I will joke now and then.", "Okay, I will be caring." };
+            answer(reply, replySize, "%s", en ? kEn[st] : kUa[st]);
+            return true;
+        }
+    }
     // «Яка в тебе версія програми?» — відповідь одразу, без ШІ
     {
         char lw[STT_TEXT_MAX * 2];
@@ -677,13 +887,28 @@ bool assistantHandle(const char *text, char *reply, size_t replySize, bool *list
     if (memo || news) question = false;
     VoiceConfig *nc = configLock();
     bool newsInBrief = brief && !memo && !news && nc->newsBrief && nc->newsUrls[0];
+    uint8_t style = nc->style, freq = nc->styleFreq;
     configUnlock(false);
+    static const uint32_t kEvery[] = { 3, 2, 1 };
+    static const char *const kJokeW[] = { "пожартуй", "анекдот", "жарт", "розсміши", "розвесели", "tell me a joke",
+                                          "joke", NULL };
+    bool joke = !memo && !news && hasAny(low, kJokeW);
+    if (joke) question = true;
+    int test = gStyleTest;
+    gStyleTest = -1;
+    if (test >= 0) style = (uint8_t)test;
+    // Характер — лише в розмові, запитаннях і новинах (Q3), і не щоразу (Q4)
+    const char *styleTxt = "";
+    if (style && !memo && !alarm && (news || question) && (test >= 0 || esp_random() % kEvery[freq > 2 ? 2 : freq] == 0))
+        styleTxt = style == 1 ? kStyleHumor : kStyleCare;
+    if (styleTxt[0]) printf("ASK характер: %s\n", style == 1 ? "гумор" : "турботлива");
     printf("ASK %s%s%s%s%s%s%s\n", memo ? "пам'ять" : news ? (newsMore ? "новини, детальніше" : "новини") :
                                     question ? "запитання" : "команда", local ? ", Клавдія" : "", alarm ? ", будильник" : "",
            hist ? ", історія" : "", "", weather ? ", погода" : "", second ? ", повторно" : "");
     size_t rl = strlen(kCore) + strlen(kActCtl) + strlen(kActLocal) + strlen(kAlarm) + strlen(kHistory) +
-                strlen(kWeather) + strlen(kRemind) + strlen(kNotes) + strlen(kMemoHook) + strlen(kMemoCore) +
-                strlen(kNewsCore) + strlen(kNewsBrief) + 2 * strlen(kReplyEn) + 1;
+                strlen(kWeather) + strlen(kRemind) + strlen(kNotes) + strlen(kTg) + strlen(kMemoHook) + strlen(kMemoCore) +
+                strlen(kNewsCore) + strlen(kNewsBrief) + 2 * strlen(kReplyEn) + strlen(kStyleHumor) +
+                strlen(kStyleCare) + strlen(kStyleNews) + strlen(kJoke) + 1;
     char *rules = heap_caps_malloc(rl, MALLOC_CAP_SPIRAM);
     if (!rules) {
         answer(reply, replySize, "%s", "Бракує пам'яті.");
@@ -691,13 +916,14 @@ bool assistantHandle(const char *text, char *reply, size_t replySize, bool *list
     }
     bool en = cfgReplyEn();
     if (memo)
-        snprintf(rules, rl, "%s%s%s%s%s", en ? kReplyEn : "", kMemoCore, kRemind, kNotes, en ? kReplyEn : "");
+        snprintf(rules, rl, "%s%s%s%s%s%s", en ? kReplyEn : "", kMemoCore, kRemind, kNotes, kTg, en ? kReplyEn : "");
     else if (news)
-        snprintf(rules, rl, "%s%s%s", en ? kReplyEn : "", kNewsCore, en ? kReplyEn : "");
+        snprintf(rules, rl, "%s%s%s%s%s", en ? kReplyEn : "", kNewsCore, styleTxt, styleTxt[0] ? kStyleNews : "",
+                 en ? kReplyEn : "");
     else
-        snprintf(rules, rl, "%s%s%s%s%s%s%s%s%s%s", en ? kReplyEn : "", kCore, question ? "" : kActCtl,
+        snprintf(rules, rl, "%s%s%s%s%s%s%s%s%s%s%s", en ? kReplyEn : "", kCore, question ? "" : kActCtl,
                  local ? kActLocal : "", alarm ? kAlarm : "", newsInBrief ? kNewsBrief : "", hist ? kHistory : "",
-                 weather ? kWeather : "", second ? "" : kMemoHook, en ? kReplyEn : "");
+                 weather ? kWeather : "", second ? "" : kMemoHook, joke ? kJoke : styleTxt, en ? kReplyEn : "");
     // reasoning_effort: low — для простого запитання (менше токенів); medium — для команди, історії й погоди
     // (на low модель не викликала history — «Немає даних», а дощ 80 % називала «можливим»)
     bool deep = !news && (!question || hist || weather);
@@ -866,6 +1092,9 @@ bool assistantHandle(const char *text, char *reply, size_t replySize, bool *list
             char noteAdd[256] = "", noteOff[256] = "", noteEd[256] = "";   // стек задачі stt — 16 КБ
             char clearAsk[128] = "";
             int noteOps = 0;
+            char tgSay[192] = "";   // підтвердження tg_send — складає пристрій
+            int tgOps = 0;
+            ctrlTurnBegin();
             cJSON *a;
             cJSON_ArrayForEach(a, actions) {
                 n++;
@@ -911,6 +1140,9 @@ bool assistantHandle(const char *text, char *reply, size_t replySize, bool *list
                           : op && !strcmp(op, "lang")   ? doLang(a, msg, sizeof(msg))
                           : op && !strcmp(op, "light")  ? (nLight++, doLight(a, msg, sizeof(msg), lightNote, sizeof(lightNote)))
                           : op && !strcmp(op, "brightness") ? doBrightness(a, msg, sizeof(msg))
+                          : op && !strcmp(op, "tg_send") ? (tgOps++, doTgSend(a, msg, sizeof(msg)) &&
+                                                            (strlcat(tgSay, tgSay[0] ? " " : "", sizeof(tgSay)),
+                                                             strlcat(tgSay, msg, sizeof(tgSay)), true))
                                                         : ctrlExecute(a, !act, msg, sizeof(msg));
                 printf("ДІЯ %s %s\n", done ? "✓" : "✗", msg);
                 if (!done) {
@@ -919,8 +1151,15 @@ bool assistantHandle(const char *text, char *reply, size_t replySize, bool *list
                     snprintf(failed + l, sizeof(failed) - l, "%s%s", l ? "; " : "", msg);
                 }
             }
+            int queued = act ? ctrlTurnQueued() : 0;
             if (bad) {
-                snprintf(reply, replySize, cfgReplyEn() ? "Failed: %s." : "Не вдалося: %s.", failed);
+                snprintf(reply, replySize, cfgReplyEn() ? "Failed: %s.%s" : "Не вдалося: %s.%s", failed,
+                         !queued ? "" : cfgReplyEn() ? " The controller is busy, the rest is waiting." : " Контролер зайнятий, решта чекає на виконання.");
+                printf("ВІДПОВІДЬ «%s»\n", reply);
+            } else if (queued && queued == n) {
+                // Усі дії — у черзі: відповідь ШІ («Увімкнула») була б неправдою
+                strlcpy(reply, cfgReplyEn() ? "The controller is busy, the command is waiting to run."
+                                            : "Контролер зайнятий, команда чекає на виконання.", replySize);
                 printf("ВІДПОВІДЬ «%s»\n", reply);
             } else {
                 strlcpy(reply, cJSON_IsString(said) ? said->valuestring : "", replySize);
@@ -963,6 +1202,15 @@ bool assistantHandle(const char *text, char *reply, size_t replySize, bool *list
                     free(llm);
                 }
             notesDone:
+                if (tgSay[0]) {
+                    // Лише Telegram — відповідь пристрою; були й інші дії — вона перед відповіддю ШІ
+                    char *llm = heap_caps_malloc(STT_REPLY_MAX, MALLOC_CAP_SPIRAM);
+                    if (llm) {
+                        strlcpy(llm, n > tgOps ? reply : "", STT_REPLY_MAX);
+                        snprintf(reply, replySize, "%s%s%s", tgSay, llm[0] ? " " : "", llm);
+                        free(llm);
+                    }
+                }
                 if (gLangNew >= 0)
                     strlcpy(reply, gLangNew ? "Now I answer in English." : "Тепер відповідаю українською.", replySize);
                 // Лише нічник — мовчки (вночі голос будить інших); невідомий колір — сказати про білий
@@ -971,6 +1219,11 @@ bool assistantHandle(const char *text, char *reply, size_t replySize, bool *list
                 } else if (lightNote[0] && strlen(reply) + strlen(lightNote) + 2 < replySize) {
                     strcat(reply, " ");
                     strcat(reply, lightNote);
+                }
+                if (queued) {   // частина дій у черзі — сказати про це після решти відповіді
+                    const char *q = cfgReplyEn() ? " The controller is busy, part of the command is waiting."
+                                                 : " Контролер зайнятий, частина команди чекає на виконання.";
+                    if (strlen(reply) + strlen(q) < replySize) strcat(reply, q);
                 }
                 if (n || !(wantMemo || wantHome))   // гачок — відповідь дасть другий запит
                     printf("ВІДПОВІДЬ «%s»%s\n", reply, n && !act ? " (керування вимкнено — лише перевірка)" : "");

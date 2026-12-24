@@ -14,6 +14,7 @@
 #include "freertos/task.h"
 
 #include "config.h"
+#include "assistant.h"
 #include "alarm.h"
 #include "remind.h"
 #include "notes.h"
@@ -219,7 +220,13 @@ static void textArg(int argc, char **argv, char *text, size_t size) {
 }
 
 static int askMain(int argc, char **argv) {
-    if (argc < 2) { printf("ask <фраза>\n"); return 1; }
+    // ask -s 1|2 <фраза> — з характером (гумор / турботлива) щоразу, для перевірки
+    if (argc >= 3 && !strcmp(argv[1], "-s")) {
+        assistantStyleTest(atoi(argv[2]));
+        argc -= 2;
+        argv += 2;
+    }
+    if (argc < 2) { printf("ask [-s 1|2] <фраза>\n"); return 1; }
     char text[STT_TEXT_MAX];
     textArg(argc, argv, text, sizeof(text));
     if (!sttAsk(text)) { printf("зайнято — попередня фраза ще обробляється\n"); return 1; }

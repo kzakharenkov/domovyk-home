@@ -91,6 +91,45 @@ bool readTemperature18b20(int pin, float *t)
 static bool sensPresent = false;
 static uint32_t sensConvStart = 0;
 
+#if SENSOR_KIND == SENSOR_LEAK
+// Протікання: XKC-Y26-NPN на J3 замість DS18B20. Живлення → пауза на встановлення → LEAK_SAMPLES
+// зчитувань, більшість голосів. Вузол між пробудженнями нічого не пам'ятає: шле сирий стан щоразу,
+// тривалість рахує контролер (застосунок «Час роботи пристрою»)
+static uint8_t leakState = 0;
+
+void sensorBegin()
+{
+    pinMode(SENS_EN_PIN, OUTPUT);
+    digitalWrite(SENS_EN_PIN, LOW);
+    pinMode(DS_PIN, INPUT);        // підтяжка — R17 до SENS_VCC
+    delay(LEAK_SETTLE_MS);
+
+    uint8_t wet = 0;
+    for (uint8_t i = 0; i < LEAK_SAMPLES; i++) {
+        if (i) delay(LEAK_SAMPLE_MS);
+        if (digitalRead(DS_PIN) == LOW) wet++;
+    }
+    leakState = wet * 2 > LEAK_SAMPLES ? 1 : 0;
+#ifdef DEBUG_NOW
+    Serial.printf("Leak: wet %u of %u -> %u\n", wet, LEAK_SAMPLES, leakState);
+#endif
+
+    // живлення датчика більше не потрібне (5 мА): знімаємо ще до радіо
+    digitalWrite(SENS_EN_PIN, HIGH);
+}
+
+uint8_t leakSensorState()
+{
+    return leakState;
+}
+
+float sensorTemperature()
+{
+    return NAN;
+}
+#elif SENSOR_KIND == SENSOR_KEYS
+// ключниця: sensorBegin() і sensorTemperature() — у keys.cpp
+#else
 void sensorBegin()
 {
     pinMode(SENS_EN_PIN, OUTPUT);
@@ -151,6 +190,7 @@ float sensorTemperature()
     #undef DS_FAIL
     return t = (raw & ~0x3) / 16.0f;                 // 10 біт: два молодші біти невизначені
 }
+#endif   // SENSOR_KIND
 
 void sensorEnd()
 {

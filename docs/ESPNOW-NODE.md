@@ -50,6 +50,24 @@ Exactly one `#define` must be enabled.
 sends the contact state (1 — closed), `SENSOR_SHOCK` ("the cat") always sends `value = 1`. Reading the kind
 from R36/R37 (SDA/SCL) is not implemented yet.
 
+`SENSOR_LEAK` (`-DSENSOR_KIND=3`, image variant `leak`, device type 4 "Leak sensor"): an XKC-Y26-NPN on J3,
+U1 in timer mode (R34, R1 47 k ≈ 6 min). On each wake-up the node powers the sensor (SENS_EN), waits 800 ms,
+reads GPIO13 five times and sends `val0` = 1 if most reads are LOW, `val1` = battery. What LOW means depends on
+the XKC-Y26 output mode: on the installed sensor (node 215) `val0` = 1 is dry and 0 is water. It keeps no state
+between wake-ups: how long the water runs is counted by the controller (the "Device run time" app, e.g. 60 min).
+
+`SENSOR_KEYS` (`-DSENSOR_KIND=4`, image variant `keys`, device type 5 "Key holder", since 1.0.21): board revision G,
+four hooks on J4 — GPIO4, GPIO5, GPIO14, GPIO13; a key on its hook shorts the line to GND. U1 runs as a timer (R34,
+R1 124 k ≈ 1 h) and U6 74LVC86 also wakes the module on any hook change. Before the radio starts the node switches
+SENS_EN on (R17 is GPIO13's pull-up), reads the four pins through the diodes with `INPUT_PULLUP` five times and sends
+`val0` = bits "key on hook" (bit 0 — K1), `val1` = battery, `val2` = 15 (slots 1–4 always in use); `CMD_KEY_FREE` is
+not needed. The type is not read from R36/R37 — SDA/SCL are hooks here. `KEYS_SOURCE=KEYS_DS18B20`
+(`-DKEYS_SOURCE=2`) builds the spare variant: a DS18B20 per hook on J3 whose DQ the hook switch breaks; ROMs live
+in 8 EEPROM slots (after the node config, `EEPROM_SIZE` 132), a new ROM takes the first free slot (no room —
+`val2` + 256), and after the event ACK the node waits 200 ms for `CMD_KEY_FREE` (4) and clears those slots.
+On the S3 controller (2.1.5) a key holder gets a 1 h poll interval (values expire after 3 h) and variant `keys`
+for OTA.
+
 - **The thermostat** is always on: it measures the temperature, answers `MSG_POLL`, executes `MSG_CMD`.
 - **The event sensor** (board `hardware/espnow-sensor-spx`, revision E) lives for a fraction of a second:
   power is switched on by U1 TPL5110 on a contact edge, `POWER_PIN` is high-impedance before `setup()` (R38
@@ -189,7 +207,8 @@ carrying its own `nodeId`.
 ### 5.2. The way back
 
 When the repeater hears a `MSG_STATE` or `MSG_ACK` with `nodeId == retransmitNodeId` within
-`RETRANSMIT_REPLY_WINDOW = 3000` ms after forwarding, it broadcasts that packet **without any changes**. It is
+`RETRANSMIT_REPLY_WINDOW = 3000` ms after forwarding, it broadcasts that packet **unchanged** (from 1.0.22 —
+only with `targetId = nodeId`, so other repeaters do not forward it again). It is
 encrypted with the final node's key, and the controller looks up the key by `nodeId`, so for the controller
 this is an ordinary answer from the node.
 
@@ -203,12 +222,15 @@ controller ◀──broadcast, unchanged── node 28 ◀──broadcast (nodeI
 Duplicates are suppressed by nonce:
 - the final node drops its own answer returned by the repeater;
 - the controller drops the second copy of the answer (direct and forwarded) and its own request repeated by
-  the repeater (`lastSeenNonce` in `onEspNowRecv()`).
+  the repeater (the last 16 nonces, `nonceSeen()` in `onEspNowRecv()`; a single `lastSeenNonce` before 2.1.6).
 
 ### 5.3. Limits of the scheme
 
 - There is one `retransmitNodeId` — the repeater remembers only the last addressee, and only for 3 s. Events
-  that a node sends by itself (the door sensor) are not forwarded back.
+  that a node sends by itself (the door sensor) were not forwarded before 1.0.22. Since 1.0.22 every node that
+  does not sleep forwards all events and the controller's `MSG_EVENT_ACK`, one hop, with a random 5–30 ms
+  pause (`forwardLater()` / `forwardLoop()`; `ESPNOW-PROTOCOL.md`, section 4a). So `viaId` matters only for
+  request-driven nodes.
 - A chain of two repeaters is impossible: the packet has one `targetId` field.
 - A forwarded broadcast is heard by all nodes; the others drop it by `nodeId`.
 - A node with old firmware (before 2026-10-10) works as a final node, but sends an extra packet with

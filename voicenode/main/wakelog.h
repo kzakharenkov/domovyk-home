@@ -22,3 +22,10 @@ void wakelogList(void);
 int wakelogCount(void);     // скільки записів на flash (сторінка)
 void wakelogDump(int n);      // n < 0 — усі; рядки «FW BEGIN n …», «PCM …», «FW END»
 void wakelogClear(void);
+
+// Сторінка ноди й сервер збору (1.2.16): перелік, звук, видалення одного запису
+#include <stdio.h>
+typedef void (*WakelogFn)(void *ctx, int n, const char *when, float prob, const char *why, const char *text, long bytes);
+void wakelogEach(WakelogFn fn, void *ctx);   // від старих до нових
+FILE *wakelogOpenRaw(int n, long *bytes);    // PCM 16 кГц 16 біт моно; закрити fclose
+bool wakelogDelete(int n);

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <errno.h>
+#include <algorithm>
 #include <unistd.h>
 #include <esp_timer.h>
 #include <esp_system.h>
@@ -36,6 +37,15 @@
 #define LOGS_PAGE_MAX      32768
 #define LOGS_PAGE_BUSY_MS  15000  // запас, якщо onDisconnect не прийде
 #define DEBUG_LOG_PATH     SD_DIR_LOGS "/debug.csv"
+#define LOG_ARCHIVES_MAX   16     // імен архівів журналу у /api/log/archives
+
+// Архів журналу після ротації: debug_РРММДД_ГГХХСС.csv (debug_log.cpp, rotateDebugLog)
+static bool isLogArchiveName(const String& n)
+{
+  if (n.length() != 23 || !n.startsWith("debug_") || !n.endsWith(".csv") || n[12] != '_') return false;
+  for (int i = 6; i < 19; i++) if (i != 12 && !isDigit(n[i])) return false;
+  return true;
+}
 #include "cloudsync.h"
 
 AsyncWebServer server(80);
@@ -627,6 +637,7 @@ void setupWebServer() {
 
   setupOTAAsync();
   setupRestApi();   // /api/data та /api/rest/* (extdata.cpp)
+  setupBoardioApi();   // /api/gpio — виводи J5/J6 (boardio.cpp)
   setupftp();
   setupUIauth();
   setupControlApi();
@@ -645,11 +656,12 @@ void setupWebServer() {
   setupDebudLogApi();
   securityApiSetup();
   setupNodeOtaApi();
+  setupExploreApi();
   setupVoiceOtaApi();     // OTA Клавдії: образ у флеші, нода забирає сама
   setupMemoryApi();
   setupRemoteControllersAPI();
   setupIconsAPI();        // набір іконок «Мої» сторінки застосунків
-  setupWebhookApi();      // вебхуки застосунків (/webhooks.json)
+  setupNotifyApi();       // сповіщення й канали (/notifications.json, /channels.json)
   // CORS: POST з JSON від сторінки іншого контролера — спершу OPTIONS
   corsPreflight("/api/auth/ui");
   corsPreflight("/api/settings/set");
@@ -727,11 +739,19 @@ server.on("/api/settings", HTTP_POST, [](AsyncWebServerRequest *request){}, NULL
   // з ~500 шматків під SdLock вичерпувала heap і вішала веб-сервер (2026-11-23).
   //   GET /api/log/page?before=N[&size=S] — S байт перед зміщенням N (без N — хвіст файлу)
   //   GET /api/log/page?from=N[&size=S]   — від зміщення N до кінця, не більше S (дозавантаження)
+  //   &file=debug_РРММДД_ГГХХСС.csv — те саме з архіву після ротації (з 2.1.11; інші імена — 400)
   // Межі сторінки — заголовки X-Log-Start / X-Log-End / X-Log-Size; рядки, розрізані межею,
   // дорізає сторінка. Одночасно — лише один запит (інакше 503 BUSY).
   server.on("/api/log/page", HTTP_GET, [](AsyncWebServerRequest *request) {
     if (!checkUiAuth(request)) return;
     static volatile uint32_t busySince = 0;            // 0 — вільно
+
+    String path = DEBUG_LOG_PATH;
+    if (request->hasParam("file")) {
+      String n = request->getParam("file")->value();
+      if (!isLogArchiveName(n)) { request->send(400, "text/plain", "BAD_FILE"); return; }
+      path = String(SD_DIR_LOGS "/") + n;
+    }
 
     uint32_t now = millis();
     if (busySince && now - busySince < LOGS_PAGE_BUSY_MS) {
@@ -750,8 +770,10 @@ server.on("/api/settings", HTTP_POST, [](AsyncWebServerRequest *request){}, NULL
       SdLock sdGuard(LOGS_OPEN_LOCK_MS);
       if (!sdGuard) { request->send(503, "text/plain", "SD_BUSY"); return; }
 
-      File f = LittleFS.open(DEBUG_LOG_PATH, FILE_READ);
-      if (f) { fileSize = f.size(); f.close(); }
+      File f = LittleFS.open(path, FILE_READ);
+      if (!f) { request->send(404, "text/plain", "NO_FILE"); return; }
+      fileSize = f.size();
+      f.close();
     }
 
     size_t start, end;
@@ -773,14 +795,14 @@ server.on("/api/settings", HTTP_POST, [](AsyncWebServerRequest *request){}, NULL
     AsyncWebServerResponse* r = request->beginResponse(
       "text/plain; charset=utf-8",
       len,
-      [start, len](uint8_t* buf, size_t maxLen, size_t index) -> size_t
+      [start, len, path](uint8_t* buf, size_t maxLen, size_t index) -> size_t
       {
         if (index >= len) { busySince = 0; return 0; }
 
         SdLock sdGuard(LOGS_CHUNK_LOCK_MS);
         if (!sdGuard) return RESPONSE_TRY_AGAIN;
 
-        File f = LittleFS.open(DEBUG_LOG_PATH, FILE_READ);
+        File f = LittleFS.open(path, FILE_READ);
         if (!f) return 0;
 
         size_t want = len - index;
@@ -797,6 +819,42 @@ server.on("/api/settings", HTTP_POST, [](AsyncWebServerRequest *request){}, NULL
     r->addHeader("X-Log-End", String(end));
     r->addHeader("X-Log-Size", String(fileSize));
     r->addHeader("Access-Control-Expose-Headers", "X-Log-Start, X-Log-End, X-Log-Size");
+    request->send(r);
+  });
+
+  // Архіви журналу, новіші першими: ["debug_261222_125022.csv", …] — logs.html дочитує їх
+  // тими самими сторінками, коли фільтр сягає раніше за початок debug.csv (з 2.1.11)
+  server.on("/api/log/archives", HTTP_GET, [](AsyncWebServerRequest *request) {
+    if (!checkUiAuth(request)) return;
+    String names[LOG_ARCHIVES_MAX];
+    int n = 0;
+    {
+      SdLock sdGuard(LOGS_OPEN_LOCK_MS);
+      if (!sdGuard) { request->send(503, "text/plain", "SD_BUSY"); return; }
+      File dir = LittleFS.open(SD_DIR_LOGS);
+      if (dir && dir.isDirectory()) {
+        for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
+          String nm = f.name();
+          f.close();
+          int sl = nm.lastIndexOf('/');
+          if (sl >= 0) nm = nm.substring(sl + 1);
+          if (!isLogArchiveName(nm)) continue;
+          if (n < LOG_ARCHIVES_MAX) names[n++] = nm;
+          else {                                         // тримаємо найновіші
+            int mi = 0;
+            for (int i = 1; i < n; i++) if (names[i] < names[mi]) mi = i;
+            if (names[mi] < nm) names[mi] = nm;
+          }
+        }
+      }
+      if (dir) dir.close();
+    }
+    std::sort(names, names + n, [](const String& a, const String& b) { return a > b; });
+    AsyncResponseStream* r = request->beginResponseStream("application/json");
+    r->print('[');
+    for (int i = 0; i < n; i++) { if (i) r->print(','); r->print('"'); r->print(names[i]); r->print('"'); }
+    r->print(']');
+    r->addHeader("Cache-Control", "no-cache");
     request->send(r);
   });
 
@@ -1189,6 +1247,7 @@ doc["ip"] = ip;
   // ключа погоди тут більше немає: /api/info читається без PIN, сторінка бере Open-Meteo без ключа
   doc["lat"]=lat;
   doc["lon"]=lng;
+  doc["alerts"] = notifyActiveCount();   // тривог, що тривають, — червона цифра на дзвонику
   doc["battLow"] = battMonLowCount();   // датчиків з батареєю нижче порогу — червона батарейка на головній
   // час роботи без перезапуску і причина останнього — перевірка «доби без перезапусків» одним запитом
   doc["uptime"] = (uint32_t)(esp_timer_get_time() / 1000000ULL);

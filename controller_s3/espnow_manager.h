@@ -27,6 +27,13 @@ enum MsgType : uint8_t {
 #define CMD_RELAY_SET 1
 #define CMD_INFO      2
 #define CMD_OTA       3
+#define CMD_KEY_FREE  4   // ключниця (2.1.0): value — біти слотів, які вузол має забути
+
+// Ключниця (тип пристрою 5, 2.1.0): val0 — біти «ключ на гачку», val2 — біти зайнятих слотів
+// (+256 — новий гачок не вмістився). Контролер розкладає val0 на параметри key1…key8
+#define DEVTYPE_KEY_HOLDER 5
+#define KEY_SLOTS          8
+#define KEY_NO_ROOM        256
 
 // MSG_STATE.cmd: вузол чекає MSG_EVENT_ACK і повторює подію, доки його немає.
 // Старий контролер поле cmd у STATE не читає — для нього це звичайний STATE

@@ -55,6 +55,8 @@ static const char* variantName(uint8_t v)
         case NODE_VARIANT_THERMOSTAT: return "thermostat";
         case NODE_VARIANT_DOOR:       return "door";
         case NODE_VARIANT_SOLAR:      return "solar";
+        case NODE_VARIANT_LEAK:       return "leak";
+        case NODE_VARIANT_KEYS:       return "keys";
         case NODE_VARIANT_CATSENSOR:  return "catsensor";
     }
     return "";
@@ -355,6 +357,25 @@ static uint8_t nodeParam(AsyncWebServerRequest* request)
     return (uint8_t)request->getParam("node")->value().toInt();
 }
 
+// Образи попередніх оновлень лишались у флеші (по ~300 КБ на вузол); на сьомому вузлі LittleFS
+// заповнився і новий файл уже не записувався — «Файл не прийнято» (2026-12-21)
+static void clearOldImages()
+{
+    File dir = LittleFS.open(NODE_FW_DIR);
+    if (!dir || !dir.isDirectory()) return;
+
+    char names[16][40];
+    uint8_t count = 0;
+    for (File f = dir.openNextFile(); f && count < 16; f = dir.openNextFile()) {
+        if (!f.isDirectory())
+            snprintf(names[count++], sizeof(names[0]), NODE_FW_DIR "/%s", f.name());
+        f.close();
+    }
+    dir.close();
+
+    for (uint8_t i = 0; i < count; i++) LittleFS.remove(names[i]);
+}
+
 static void handleUploadChunk(AsyncWebServerRequest* request, String filename,
                               size_t index, uint8_t* data, size_t len, bool final)
 {
@@ -374,6 +395,7 @@ static void handleUploadChunk(AsyncWebServerRequest* request, String filename,
         if (!tokenOk || !upNode || otaJob.active) return;
 
         if (!LittleFS.exists(NODE_FW_DIR)) LittleFS.mkdir(NODE_FW_DIR);
+        else clearOldImages();   // оновлення одне за раз: усі образи в /fw уже віддані
 
         char path[40];
         fwPath(path, sizeof(path), upNode, true);

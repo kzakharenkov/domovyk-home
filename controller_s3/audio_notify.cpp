@@ -7,6 +7,7 @@
 #include "data.h"   // uiLang, soundVolDay/Night
 #include "time_manager.h"   // isNightHours
 #include "esp_heap_caps.h"
+#include "voice_out.h"
 
 #include "AudioFileSourceLittleFS.h"
 #include "AudioGeneratorWAV.h"
@@ -24,10 +25,29 @@ static uint8_t qTail = 0;
 static uint8_t qCount = 0;
 static bool audioBusy = false;
 
+static portMUX_TYPE i2sMux = portMUX_INITIALIZER_UNLOCKED;
+static uint8_t i2sOwner = 0;
+
+bool audioClaimI2s(uint8_t who)
+{
+  portENTER_CRITICAL(&i2sMux);
+  bool ok = i2sOwner == 0 || i2sOwner == who;
+  if (ok) i2sOwner = who;
+  portEXIT_CRITICAL(&i2sMux);
+  return ok;
+}
+
+void audioReleaseI2s(uint8_t who)
+{
+  portENTER_CRITICAL(&i2sMux);
+  if (i2sOwner == who) i2sOwner = 0;
+  portEXIT_CRITICAL(&i2sMux);
+}
+
 void initAudioNotify()
 {
   out = new AudioOutputI2S();
-  out->SetPinout(3, 8, 1);  // BCLK, LRC, DOUT (DevKit-30: 26 / 25 / 22)
+  out->SetPinout(AUDIO_PIN_BCLK, AUDIO_PIN_LRC, AUDIO_PIN_DOUT);  // DevKit-30: 26 / 25 / 22
   out->SetGain(0.8);
   // DMA-буфери I2S виділяються на кожен звук і звільняються після нього. Типово бібліотека бере
   // 5 × 2304 Б (~11,5 КБ суцільними блоками) — саме на старті звуку heap падав до ~6 КБ.
@@ -41,6 +61,7 @@ static void releasePlayer()
   if (wav) { wav->stop(); delete wav; wav = nullptr; }
   if (file) { delete file; file = nullptr; }
   audioBusy = false;
+  audioReleaseI2s(AUDIO_OWNER_WAV);
 }
 
 /* ==== QUEUE ==== */
@@ -102,6 +123,9 @@ static void startNext()
 {
   if (audioBusy || qCount == 0)
     return;
+  // I2S тримає голос Клавдії — сповіщення лишається в черзі
+  if (!audioClaimI2s(AUDIO_OWNER_WAV))
+    return;
 
   AudioNotifyItem& it = queue[qHead];
 
@@ -122,12 +146,14 @@ static void startNext()
   if (!path[0] || !LittleFS.exists(path))
   {
     debugLog(LOG_AUDIO, "Missing file: %s", path);
+    audioReleaseI2s(AUDIO_OWNER_WAV);
     return;
   }
 
   if (vol <= 0)
   {
     debugLog(LOG_AUDIO, "Гучність 0 — без звуку: %s", path);
+    audioReleaseI2s(AUDIO_OWNER_WAV);
     return;
   }
   out->SetGain(volToGain(vol));
@@ -166,6 +192,7 @@ void audioNotifyLoop()
 
   // --- Далі логіка старту нового звуку ---
   if (audioBusy || qCount == 0) return;
+  if (voiceOutActive()) return;    // говорить Клавдія — сповіщення після неї
   if (telegramCanSend()) return;   // TG і I2S не одночасно, але TG без пам'яті звук не блокує
 
   // WAV із флешу потребує кількох КБ, не 32 КБ як TLS

@@ -304,6 +304,7 @@ public:
   bool canHandle(AsyncWebServerRequest* request) override
   {
     const String& url = request->url();
+    webTraceRequest(url, request->method());   // для траси Task WDT (debug_log.cpp)
     if (url.startsWith("/api/auth/") || url == "/api/restart" || url == "/update") return false;
     // Поки дозволено OTA — решту не обслуговуємо: відкриті сторінки опитували контролер під час заливки,
     // їхні відповіді (8–15 КБ) з'їдали й дробили пам'ять, і прийом прошивки ставав (06.12, «Немає даних

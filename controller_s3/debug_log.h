@@ -72,6 +72,8 @@ void PrintResetReason(void);
 void loopWatchStart();
 void loopWatchBeat();
 void loopWatchStep(const char* step);
+// Останні запити до вебсервера (2.1.2): після рестарту через Task WDT видно, який обробник завис
+void webTraceRequest(const String& url, int method);
 // Повний прохід звичайного режиму (або стан, що сам себе обмежує: OTA, наповнення файлів, підключення Wi-Fi).
 // 5 хв без нього — рестарт; loopWatchHold() — що зупиняє цикл раніше (у лог після старту)
 void loopWatchFull();

@@ -425,6 +425,7 @@ void sdFillInit() {
 }
 
 void sdFillTick() {
+  if (wifiClientBusy) return;   // обмін з хмарою ще триває (з 2.1.10 цикл під час нього не стоїть)
   if (setupMode && leanLimited && millis() - leanStart > LEAN_MAX_MS) {
     setupMode = false;   // main.ino запустить BLE і решту; завантаження триває у звичайному режимі
     debugLog(LOG_CORE, "[FS] файли не оновлено за 10 хв — звичайний режим, спроби тривають");

@@ -35,6 +35,15 @@ static char gLine[FW_LINE];     // причина й текст для зада�
 
 void wakelogHold(const int16_t *pcm, size_t samples, float prob) {
     if (gWriting) return;
+    // 1.2.22: лише коли ввімкнено на сторінці («Зберігати хибні спрацювання»); типово вимкнено —
+    // без сервера збору записи нікому не потрібні. Вимкнено — і буфер у PSRAM не береться
+    VoiceConfig *cfg = configLock();
+    bool keep = cfg->fwKeep;
+    configUnlock(false);
+    if (!keep) {
+        gHeld = false;
+        return;
+    }
     if (!gHold) gHold = heap_caps_malloc(HOLD_MAX * sizeof(int16_t), MALLOC_CAP_SPIRAM);
     if (!gHold) return;
     if (samples > HOLD_MAX) {
@@ -144,6 +153,14 @@ void wakelogCommit(const char *reason, const char *text) {
     size_t n = 0;
     for (const char *s = text ? text : ""; *s && n + 1 < sizeof(clean); s++)
         clean[n++] = (*s == '|' || *s == '\n' || *s == '\r') ? ' ' : *s;
+    // Обрізали посеред літери UTF-8 — прибрати недописану (інакше /api/fw віддає зіпсований JSON)
+    size_t i = n;
+    while (i > 0 && ((unsigned char)clean[i - 1] & 0xC0) == 0x80) i--;
+    if (i > 0 && (unsigned char)clean[i - 1] >= 0xC0) {
+        unsigned char lead = clean[i - 1];
+        size_t want = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
+        if (n - (i - 1) < want) n = i - 1;
+    }
     clean[n] = 0;
     snprintf(gLine, sizeof(gLine), "%s|%.3f|%s|%s", when, gHoldProb, reason, clean);
     gWriting = true;
@@ -237,4 +254,44 @@ void wakelogClear(void) {
     }
     unlink(FW_INDEX);
     printf("FW записи видалено\n");
+}
+
+// ---------------------------------------------------------------- для сторінки й сервера (1.2.16)
+
+void wakelogEach(WakelogFn fn, void *ctx) {
+    FILE *f = fopen(FW_INDEX, "r");
+    if (!f) return;
+    char *line = heap_caps_malloc(FW_LINE + 8, MALLOC_CAP_SPIRAM);   // стек задачі httpd невеликий
+    if (!line) { fclose(f); return; }
+    while (fgets(line, FW_LINE + 8, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        int n = atoi(line);
+        char p[48];
+        rawPath(p, sizeof(p), n);
+        struct stat st;
+        if (n <= 0 || stat(p, &st) != 0) continue;
+        // n|час|p|причина|текст
+        char *fld[5] = { line, "", "", "", "" };
+        char *s = line;
+        for (int i = 1; i < 5 && (s = strchr(s, '|')); i++) { *s++ = 0; fld[i] = s; }
+        fn(ctx, n, fld[1], atof(fld[2]), fld[3], fld[4], (long)st.st_size);
+    }
+    free(line);
+    fclose(f);
+}
+
+FILE *wakelogOpenRaw(int n, long *bytes) {
+    char p[48];
+    rawPath(p, sizeof(p), n);
+    struct stat st;
+    if (n <= 0 || stat(p, &st) != 0) return NULL;
+    if (bytes) *bytes = (long)st.st_size;
+    return fopen(p, "rb");
+}
+
+// Лише звук: рядок індексу зникне при наступному записі, номери не повторюються
+bool wakelogDelete(int n) {
+    char p[48];
+    rawPath(p, sizeof(p), n);
+    return n > 0 && unlink(p) == 0;
 }

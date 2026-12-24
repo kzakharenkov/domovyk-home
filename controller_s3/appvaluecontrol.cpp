@@ -12,6 +12,8 @@ bool ValueStateDirty = true;
 
 static bool app_enabled = true;
 
+extern bool timeIsValid;
+
 #define VC_TICK_MS      5000      // оцінка умов; затримки — з цим кроком
 #define VC_NODATA_MS    300000UL  // «немає даних» — після 5 хв без значення
 #define VC_EQ_TOL       0.01f     // «=» і «≠» для дробових значень — з допуском
@@ -38,6 +40,14 @@ static uint8_t parseOp(const char* s)
     return VC_GT;
 }
 
+// "HH:MM" → хвилини доби; -1 — не час
+static int parseHm(const char* s)
+{
+    int h, m;
+    if (!s || sscanf(s, "%d:%d", &h, &m) != 2 || h < 0 || h > 23 || m < 0 || m > 59) return -1;
+    return h * 60 + m;
+}
+
 // Умови застосунку: новий формат conds[] або старий (одне значення, межі llimit/hlimit)
 static uint8_t readConds(JsonObject app, VcCond* c, bool& any, bool& legacy)
 {
@@ -53,6 +63,19 @@ static uint8_t readConds(JsonObject app, VcCond* c, bool& any, bool& legacy)
         for (JsonObject o : arr)
         {
             if (n >= VC_MAX_CONDS) break;
+
+            // «час доби»: без входу, лише межі
+            if (strcmp(o["src"] | "", "time") == 0)
+            {
+                int f = parseHm(o["from"] | ""), t = parseHm(o["to"] | "");
+                if (f < 0 || t < 0 || f == t) continue;
+                c[n] = VcCond();
+                c[n].time = true;
+                c[n].from = f;
+                c[n].to = t;
+                n++;
+                continue;
+            }
 
             uint32_t key = o["key"] | 0u;
             if (!key) continue;
@@ -87,6 +110,17 @@ static uint8_t readConds(JsonObject app, VcCond* c, bool& any, bool& legacy)
 // Значення входу умови: false — даних немає
 static bool condInput(const VcCond& c, float& x)
 {
+    // «час доби»: x — хвилина доби; час не встановлено (немає NTP і RTC) — даних немає
+    if (c.time)
+    {
+        if (!timeIsValid) return false;
+        time_t now = time(nullptr);
+        struct tm tm;
+        localtime_r(&now, &tm);
+        x = tm.tm_hour * 60 + tm.tm_min;
+        return true;
+    }
+
     if (c.ctrl)
     {
         int s;
@@ -100,6 +134,9 @@ static bool condInput(const VcCond& c, float& x)
 
 static bool condTrue(const VcCond& c, float x, bool was = false)
 {
+    if (c.time)
+        return c.from < c.to ? (x >= c.from && x < c.to) : (x >= c.from || x < c.to);
+
     // гістерезис: умова, що вже виконувалась, тримається в смузі h за порогом
     if (was && c.h > 0)
     {
@@ -229,11 +266,10 @@ void loadValueStateKeys()
 
 // ===== Логіка =====
 
-// «Немає даних» — одразу в Telegram (не через тривогу застосунку: у неї свої тексти й звуки)
+// «Немає даних» — системне сповіщення sys:nodata (не через тривогу застосунку: у неї свої тексти й звуки);
+// ніч і канали — у сповіщенні на сторінці сповіщень (з 2.2.0)
 static void noDataNotify(ValueState& vs, bool lost)
 {
-    if (!vs.night && isNightHours()) return;
-
     bool en = strcmp(uiLang, "en") == 0;
     char msg[128];
 
@@ -242,7 +278,7 @@ static void noDataNotify(ValueState& vs, bool lost)
     else
         snprintf(msg, sizeof(msg), en ? "🆗 %s: data is coming again" : "🆗 %s: дані знову надходять", vs.name);
 
-    tgEnqueue(String(msg));
+    notifySystem("sys:nodata", lost, vs.name, String(msg));
 }
 
 void processValueStateLogic() {
@@ -416,8 +452,10 @@ static void writeCondMeta(Print& out, bool& firstField, JsonObject app, const Vc
 
     for (uint8_t i = 0; i < n; i++)
     {
+        if (c[i].time) continue;   // «час доби» на картці не показуємо: це не вхід
+
         bool dup = false;
-        for (uint8_t j = 0; j < i; j++) dup = dup || c[j].key == c[i].key;
+        for (uint8_t j = 0; j < i; j++) dup = dup || (!c[j].time && c[j].key == c[i].key);
         if (dup) continue;
 
         float x = 0;
@@ -481,7 +519,7 @@ bool handleValueStates(
     // перший виміряний вхід — для «value» (рядок стану, графік)
     int first = -1;
     for (uint8_t i = 0; i < n && first < 0; i++)
-        if (!c[i].ctrl) first = i;
+        if (!c[i].ctrl && !c[i].time) first = i;
 
     float value = 0;
     bool haveValue = first >= 0 && getValue(c[first].key, value);
@@ -499,7 +537,7 @@ bool handleValueStates(
     bool online = n > 0;
     for (uint8_t i = 0; i < n; i++)
     {
-        if (c[i].ctrl) continue;
+        if (c[i].ctrl || c[i].time) continue;
         ValueEntry* ve = getEntry(c[i].key);
         online = online && ve && ve->online;
     }

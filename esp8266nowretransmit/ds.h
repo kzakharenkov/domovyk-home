@@ -16,4 +16,5 @@ void hangleDsSensor();
 void sensorBegin();
 float sensorTemperature();
 void sensorEnd();
+uint8_t leakSensorState();   // SENSOR_LEAK: 1 — вода є (більшість зчитувань за пробудження)
 #endif

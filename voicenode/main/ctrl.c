@@ -17,10 +17,13 @@
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "lwip/netdb.h"
+#include "lwip/sockets.h"
 
 #include "config.h"
 #include "see.h"
 #include "stt.h"
+#include "talk.h"
 
 static const char *TAG = "ctrl";
 
@@ -33,6 +36,11 @@ static const char *TAG = "ctrl";
 #define CTRL_BUSY_WAIT_MS 12000    // контролер зайнятий хмарою (429 / не приймає) — скільки чекати
 #define HISTORY_TIMEOUT_MS 12000   // журнал за день — контролер читає з SD; відповідає й за 8–15 с
 #define ALERTS_EVERY_MS  30000    // тривоги для дисплея
+#define POSTQ_MAX        4        // команд у черзі, поки контролер зайнятий
+#define POSTQ_WAIT_MS    30000    // довше людина вже не чекає — тоді «не вдалося»
+#define POSTQ_EVERY_MS   3000     // повтор кожні 3 с
+#define POST_QUEUED      202      // httpPost не вдався, команда в черзі (не HTTP-код контролера)
+#define DNS_SLOTS        MAX_CTL
 
 typedef struct {
     char   name[48];
@@ -84,7 +92,67 @@ static void sbf(Sb *s, const char *fmt, ...) {
 
 // GET → тіло в PSRAM (звільняти free); NULL — помилка. https — з набором кореневих сертифікатів
 // *codeOut (може бути NULL): HTTP-статус; 0 — не з'єдналось
-static char *httpGetMax(const char *url, size_t bodyMax, int timeoutMs, int *codeOut) {
+// ---------------------------------------------------------------- адреса *.local
+// mDNS-ім'я контролера (domovyk-main.local) розв'язувалось перед кожним запитом і інколи не встигало —
+// команда «не приймалась». Тепер IP запам'ятовується; запит без з'єднання — IP забуваємо, наступний
+// запит спитає mDNS знову.
+
+typedef struct { char host[64]; char ip[16]; } DnsSlot;
+static DnsSlot gDns[DNS_SLOTS];
+static SemaphoreHandle_t gDnsMx;
+
+// «http://host[:порт]/…» → host і решта (з «:порт»); false — не http або не *.local
+static bool localHost(const char *url, char *host, size_t size, const char **rest) {
+    if (strncmp(url, "http://", 7)) return false;
+    const char *p = url + 7;
+    size_t n = strcspn(p, ":/?");
+    if (n == 0 || n >= size || n < 7 || strncmp(p + n - 6, ".local", 6)) return false;
+    memcpy(host, p, n);
+    host[n] = 0;
+    *rest = p + n;
+    return true;
+}
+
+static void resolvedUrl(const char *url, char *out, size_t size) {
+    char host[64], ip[16] = "";
+    const char *rest;
+    if (!gDnsMx || !localHost(url, host, sizeof(host), &rest)) { strlcpy(out, url, size); return; }
+    xSemaphoreTake(gDnsMx, portMAX_DELAY);
+    for (int i = 0; i < DNS_SLOTS; i++) if (!strcmp(gDns[i].host, host)) strcpy(ip, gDns[i].ip);
+    xSemaphoreGive(gDnsMx);
+    if (!ip[0]) {
+        struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *res = NULL;
+        if (getaddrinfo(host, NULL, &hints, &res) == 0 && res) {
+            inet_ntoa_r(((struct sockaddr_in *)res->ai_addr)->sin_addr, ip, sizeof(ip));
+            xSemaphoreTake(gDnsMx, portMAX_DELAY);
+            int slot = 0;
+            for (int i = 0; i < DNS_SLOTS; i++) {
+                if (!strcmp(gDns[i].host, host)) { slot = i; break; }
+                if (!gDns[i].host[0]) slot = i;
+            }
+            strlcpy(gDns[slot].host, host, sizeof(gDns[slot].host));
+            strlcpy(gDns[slot].ip, ip, sizeof(gDns[slot].ip));
+            xSemaphoreGive(gDnsMx);
+            ESP_LOGI(TAG, "%s → %s", host, ip);
+        }
+        if (res) freeaddrinfo(res);
+    }
+    if (ip[0]) snprintf(out, size, "http://%s%s", ip, rest);
+    else strlcpy(out, url, size);
+}
+
+static void dnsForget(const char *url) {
+    char host[64];
+    const char *rest;
+    if (!gDnsMx || !localHost(url, host, sizeof(host), &rest)) return;
+    xSemaphoreTake(gDnsMx, portMAX_DELAY);
+    for (int i = 0; i < DNS_SLOTS; i++) if (!strcmp(gDns[i].host, host)) gDns[i].ip[0] = 0;
+    xSemaphoreGive(gDnsMx);
+}
+
+static char *httpGetMax(const char *origUrl, size_t bodyMax, int timeoutMs, int *codeOut) {
+    char url[CFG_URL_MAX + 192];
+    resolvedUrl(origUrl, url, sizeof(url));
     esp_http_client_config_t cfg = { .url = url, .timeout_ms = timeoutMs };
     if (!strncmp(url, "https:", 6)) cfg.crt_bundle_attach = esp_crt_bundle_attach;
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
@@ -114,6 +182,7 @@ static char *httpGetMax(const char *url, size_t bodyMax, int timeoutMs, int *cod
         }
         if (buf) buf[n] = 0;
     }
+    if (!buf && code <= 0) dnsForget(origUrl);
     if (!buf && strncmp(url, "https:", 6)) {   // локальний контролер; у https-адресах буває ключ — не друкуємо
         const char *path = strchr(url + 7, '/');
         ESP_LOGW(TAG, "GET %.*s — невдало (%s, статус %d, %lld мс)", path ? (int)strcspn(path, "?") : 0,
@@ -150,8 +219,9 @@ static cJSON *getJson(const char *base, const char *path) {
 
 // POST JSON (body може бути NULL); повертає HTTP-статус або -1
 static int httpPost(const char *base, const char *path, const char *body) {
-    char url[CFG_URL_MAX + 160];
-    snprintf(url, sizeof(url), "%s%s", base, path);
+    char orig[CFG_URL_MAX + 160], url[CFG_URL_MAX + 160];
+    snprintf(orig, sizeof(orig), "%s%s", base, path);
+    resolvedUrl(orig, url, sizeof(url));
     esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = HTTP_TIMEOUT_MS };
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
     if (!h) return -1;
@@ -159,8 +229,154 @@ static int httpPost(const char *base, const char *path, const char *body) {
     if (body) esp_http_client_set_post_field(h, body, strlen(body));
     int status = esp_http_client_perform(h) == ESP_OK ? esp_http_client_get_status_code(h) : -1;
     esp_http_client_cleanup(h);
+    if (status <= 0) dnsForget(orig);
     ESP_LOGI(TAG, "POST %s → %d", path, status);
     return status;
+}
+
+// ---------------------------------------------------------------- черга команд
+// Контролер зайнятий (немає з'єднання, 429, 503) — команда не губиться: стає в чергу, Клавдія каже
+// «контролер зайнятий, команда чекає» і одразу слухає далі, а окрема задача повторює кожні 3 с до 30 с.
+// Вдалося — лише рядок у «Розмовах»; ні — вголос «Не вдалося виконати: …». Команди, що ставлять значення
+// (увімкнути, налаштування, розклад), повторювати безпечно. Нова команда з тим самим ключем (той самий
+// пристрій / налаштування) замінює ту, що чекає. Черга — лише в ОЗП.
+
+typedef struct {
+    bool     used;
+    uint32_t gen;                 // міняється при заміні — задача повтору не чіпає підмінений запис
+    char     base[CFG_URL_MAX];
+    char     path[160];
+    char    *body;                // PSRAM, може бути NULL
+    char     key[64];
+    char     what[200];           // що робимо — для «Розмов» і «Не вдалося виконати»
+    int64_t  deadline, next;      // мкс esp_timer
+} PostQ;
+
+static PostQ *gPq;                // POSTQ_MAX, PSRAM
+static SemaphoreHandle_t gPqMx;
+static TaskHandle_t gPqTask;
+static int gPqLast = -1;          // запис, доданий останнім: опис дописується, коли складено повідомлення
+static volatile int gTurnQueued;  // скільки дій цієї фрази стали в чергу
+
+static char *psDup(const char *s) {
+    if (!s) return NULL;
+    size_t n = strlen(s) + 1;
+    char *d = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+    if (d) memcpy(d, s, n);
+    return d;
+}
+
+static bool busyCode(int s) { return s <= 0 || s == 429 || s == 503; }
+
+// POST; не вдалося через зайнятість — у чергу (POST_QUEUED). key — що саме міняємо (для заміни)
+static int postOrQueue(const char *base, const char *path, const char *body, const char *key) {
+    int s = httpPost(base, path, body);
+    if (s == 200 || !busyCode(s) || !gPq) return s;
+    int64_t now = esp_timer_get_time();
+    xSemaphoreTake(gPqMx, portMAX_DELAY);
+    int slot = -1;
+    for (int i = 0; i < POSTQ_MAX && slot < 0; i++) if (gPq[i].used && !strcmp(gPq[i].key, key)) slot = i;
+    for (int i = 0; i < POSTQ_MAX && slot < 0; i++) if (!gPq[i].used) slot = i;
+    if (slot < 0) { xSemaphoreGive(gPqMx); return s; }   // черга повна — як раніше, «не прийняв»
+    PostQ *q = &gPq[slot];
+    free(q->body);
+    q->body = psDup(body);
+    if (body && !q->body) { q->used = false; xSemaphoreGive(gPqMx); return s; }
+    q->used = true;
+    q->gen++;
+    strlcpy(q->base, base, sizeof(q->base));
+    strlcpy(q->path, path, sizeof(q->path));
+    strlcpy(q->key, key, sizeof(q->key));
+    strlcpy(q->what, path, sizeof(q->what));
+    q->deadline = now + (int64_t)POSTQ_WAIT_MS * 1000;
+    q->next = now + (int64_t)POSTQ_EVERY_MS * 1000;
+    gPqLast = slot;
+    gTurnQueued++;
+    xSemaphoreGive(gPqMx);
+    ESP_LOGW(TAG, "контролер зайнятий (%d) — %s у черзі", s, path);
+    if (gPqTask) xTaskNotifyGive(gPqTask);
+    return POST_QUEUED;
+}
+
+// Опис щойно поставленої в чергу дії (повідомлення складається після запиту)
+static void queueDescribe(int s, const char *msg) {
+    if (s != POST_QUEUED || gPqLast < 0) return;
+    xSemaphoreTake(gPqMx, portMAX_DELAY);
+    strlcpy(gPq[gPqLast].what, msg, sizeof(gPq[gPqLast].what));
+    xSemaphoreGive(gPqMx);
+}
+
+static void sayLater(const char *text) {
+    int tries = 0;   // зайнята (говорить, слухає) — чекаємо до 10 с, як тривоги
+    while (!sttRemind(text) && ++tries < 50) vTaskDelay(pdMS_TO_TICKS(200));
+    if (tries >= 50) ESP_LOGW(TAG, "не озвучено — зайнята: «%s»", text);
+}
+
+static void postQueueTask(void *arg) {
+    static char base[CFG_URL_MAX], path[160], what[200];
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+        for (int i = 0; i < POSTQ_MAX; i++) {
+            int64_t now = esp_timer_get_time();
+            xSemaphoreTake(gPqMx, portMAX_DELAY);
+            PostQ *q = &gPq[i];
+            if (!q->used || now < q->next) { xSemaphoreGive(gPqMx); continue; }
+            uint32_t gen = q->gen;
+            strcpy(base, q->base); strcpy(path, q->path); strcpy(what, q->what);
+            char *body = psDup(q->body);
+            bool late = now > q->deadline;
+            xSemaphoreGive(gPqMx);
+
+            int s = late ? -1 : httpPost(base, path, body);
+            free(body);
+            bool done = s == 200, give = !done && (late || !busyCode(s) || esp_timer_get_time() > q->deadline);
+            xSemaphoreTake(gPqMx, portMAX_DELAY);
+            bool mine = q->used && q->gen == gen;
+            if (mine && (done || give)) { q->used = false; free(q->body); q->body = NULL; }
+            else if (mine) q->next = esp_timer_get_time() + (int64_t)POSTQ_EVERY_MS * 1000;
+            xSemaphoreGive(gPqMx);
+            if (!mine) continue;
+            char line[240];
+            if (done) {
+                ESP_LOGI(TAG, "з черги виконано: %s", what);
+                snprintf(line, sizeof(line), cfgReplyEn() ? "Done later: %s." : "Виконано з черги: %s.", what);
+                talkAdd(cfgReplyEn() ? "(command queue)" : "(черга команд)", line);
+            } else if (give) {
+                ESP_LOGW(TAG, "з черги не виконано (%d): %s", s, what);
+                snprintf(line, sizeof(line), cfgReplyEn() ? "Could not do it: %s." : "Не вдалося виконати: %s.", what);
+                talkAdd(cfgReplyEn() ? "(command queue)" : "(черга команд)", line);
+                sayLater(line);
+            }
+        }
+    }
+}
+
+void ctrlTurnBegin(void) { gTurnQueued = 0; gPqLast = -1; }
+int ctrlTurnQueued(void) { return gTurnQueued; }
+
+// «Прийнято» — зупинити повтори всіх сповіщень, що тривають (сторінка сповіщень S3 2.2+); 404 — її немає
+int ctrlNotifyAck(void) {
+    char base[CFG_URL_MAX];
+    VoiceConfig *cfg = configLock();
+    strlcpy(base, cfg->ctrlUrl, sizeof(base));
+    configUnlock(false);
+    if (!base[0]) return -1;
+    return httpPost(base, "/api/notify/ack", "{\"all\":true}");
+}
+
+int ctrlTgSend(const char *text) {
+    char base[CFG_URL_MAX];
+    VoiceConfig *cfg = configLock();
+    strlcpy(base, cfg->ctrlUrl, sizeof(base));
+    configUnlock(false);
+    if (!base[0]) return -1;
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "text", text);
+    char *body = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    int s = body ? httpPost(base, "/api/tg/send", body) : -1;
+    cJSON_free(body);
+    return s;
 }
 
 // ---------------------------------------------------------------- оновлення знімка
@@ -305,6 +521,12 @@ static void queueSay(const char *text, const char *label) {
 
 static void noteChanges(const cJSON *oldStatus, const cJSON *newStatus) {
     if (!oldStatus) return;
+    // Тривоги може промовляти й контролер через канал «Клавдія — голос» (S3 2.2) — тоді власне
+    // промовляння вимикають на сторінці, щоб не казати двічі
+    VoiceConfig *vc = configLock();
+    bool own = vc->alertsOwn;
+    configUnlock(false);
+    if (!own) return;
     const cJSON *st;
     cJSON_ArrayForEach(st, cJSON_GetObjectItem(newStatus, "status")) {
         if (!cJSON_IsTrue(cJSON_GetObjectItem(st, "say"))) continue;
@@ -659,6 +881,13 @@ esp_err_t ctrlInit(void) {
     if (!gApps) return ESP_ERR_NO_MEM;
     gMx = xSemaphoreCreateMutex();
     if (!gMx) return ESP_ERR_NO_MEM;
+    gDnsMx = xSemaphoreCreateMutex();
+    gPqMx = xSemaphoreCreateMutex();
+    gPq = heap_caps_calloc(POSTQ_MAX, sizeof(PostQ), MALLOC_CAP_SPIRAM);
+    if (!gDnsMx || !gPqMx || !gPq) return ESP_ERR_NO_MEM;
+    // Повтори черги — окрема задача, щоб розмова не чекала; стек у PSRAM (лише HTTP без TLS)
+    if (xTaskCreatePinnedToCoreWithCaps(postQueueTask, "ctrlq", 6 * 1024, NULL, 2, &gPqTask, 0, MALLOC_CAP_SPIRAM) != pdPASS)
+        return ESP_ERR_NO_MEM;
     // Стек — у PSRAM: внутрішньої пам'яті обмаль; задача не чіпає flash. 10 КБ — TLS до Open-Meteo
     if (xTaskCreatePinnedToCoreWithCaps(ctrlTask, "ctrl", 10 * 1024, NULL, 2, &gTask, 0, MALLOC_CAP_SPIRAM) != pdPASS)
         return ESP_ERR_NO_MEM;
@@ -1090,12 +1319,15 @@ static cJSON *freshApp(const char *base, const char *id, cJSON **root) {
     return *root ? cJSON_DetachItemViaPointer(listApps(*root), findById(listApps(*root), id)) : NULL;
 }
 
-static bool postApp(const char *base, cJSON *app) {
+// 200, POST_QUEUED або код помилки
+static int postApp(const char *base, cJSON *app) {
     char *body = cJSON_PrintUnformatted(app);
-    if (!body) return false;
-    int s = strlen(body) < 2000 ? httpPost(base, "/api/apps/add", body) : -2;   // контролер приймає до 2 КБ
+    if (!body) return -1;
+    char key[96];
+    snprintf(key, sizeof(key), "app:%s", cJSON_GetStringValue(cJSON_GetObjectItem(app, "id")) ?: "?");
+    int s = strlen(body) < 2000 ? postOrQueue(base, "/api/apps/add", body, key) : -2;   // контролер приймає до 2 КБ
     free(body);
-    return s == 200;
+    return s;
 }
 
 static bool execSchedule(const cJSON *a, int idx, bool dry, char *msg, size_t msgSize) {
@@ -1161,13 +1393,16 @@ static bool execSchedule(const cJSON *a, int idx, bool dry, char *msg, size_t ms
     if (!what.p) { snprintf(msg, msgSize, "для розкладу «%s» не вказано, що змінити", name); goto bad; }
 
     bool ok = true;
+    int s = 200;
     if (!dry) {
         char *body = cJSON_PrintUnformatted(root);
-        ok = body && httpPost(base, "/api/scheduler/save", body) == 200;
+        s = body ? postOrQueue(base, "/api/scheduler/save", body, "scheduler") : -1;
+        ok = s == 200 || s == POST_QUEUED;
         free(body);
     }
     snprintf(msg, msgSize, "%sрозклад «%s»:%s%s", dry ? "(перевірка) " : "", name, what.p,
              ok ? "" : " — контролер не прийняв");
+    queueDescribe(s, msg);
     free(what.p);
     cJSON_Delete(root);
     return ok;
@@ -1340,6 +1575,9 @@ bool ctrlExecute(const cJSON *a, bool dry, char *msg, size_t msgSize) {
     }
     const char *pre = dry ? "(перевірка) " : "";
     bool ok = false;
+    int s = 200;      // 200 / POST_QUEUED — прийнято (або в черзі)
+    char qkey[96];
+#define SENT(expr) (dry || (s = (expr)) == 200 || s == POST_QUEUED)
 
     if (!strcmp(op, "on") || !strcmp(op, "off")) {
         bool on = !strcmp(op, "on");
@@ -1347,7 +1585,8 @@ bool ctrlExecute(const cJSON *a, bool dry, char *msg, size_t msgSize) {
         else {
             char body[64];
             snprintf(body, sizeof(body), "{\"key\":%.0f,\"value\":%d}", key, on ? 1 : 0);
-            ok = dry || httpPost(base, "/api/controls/set", body) == 200;
+            snprintf(qkey, sizeof(qkey), "ctl:%.0f", key);
+            ok = SENT(postOrQueue(base, "/api/controls/set", body, qkey));
             snprintf(msg, msgSize, "%s«%s» %s%s", pre, label, on ? "увімкнено" : "вимкнено", ok ? "" : " — контролер не відповів");
         }
     } else if (!strcmp(op, "airing")) {
@@ -1357,7 +1596,8 @@ bool ctrlExecute(const cJSON *a, bool dry, char *msg, size_t msgSize) {
         else {
             char path[128];
             snprintf(path, sizeof(path), "/api/thermostat/airing?id=%s&on=%d", id, on ? 1 : 0);
-            ok = dry || httpPost(base, path, NULL) == 200;
+            snprintf(qkey, sizeof(qkey), "air:%s", id);
+            ok = SENT(postOrQueue(base, path, NULL, qkey));
             snprintf(msg, msgSize, "%s«%s»: провітрювання %s%s", pre, label, on ? "на 15 хв" : "скасовано",
                      ok ? "" : " — контролер не відповів");
         }
@@ -1368,7 +1608,8 @@ bool ctrlExecute(const cJSON *a, bool dry, char *msg, size_t msgSize) {
         else {
             char path[128];
             snprintf(path, sizeof(path), "/api/thermostat/warm?id=%s&on=%d", id, on ? 1 : 0);
-            ok = dry || httpPost(base, path, NULL) == 200;
+            snprintf(qkey, sizeof(qkey), "warm:%s", id);
+            ok = SENT(postOrQueue(base, path, NULL, qkey));
             snprintf(msg, msgSize, "%s«%s»: підігрів %s%s", pre, label, on ? "на 1 °C (до 60 хв)" : "скасовано",
                      ok ? "" : " — контролер не відповів");
         }
@@ -1388,7 +1629,8 @@ bool ctrlExecute(const cJSON *a, bool dry, char *msg, size_t msgSize) {
             else {
                 char body[160];
                 snprintf(body, sizeof(body), "{\"id\":\"%s\",\"%s\":%g}", id, name, val);
-                ok = dry || httpPost(base, "/api/settings/set", body) == 200;
+                snprintf(qkey, sizeof(qkey), "set:%s:%s", id, name);
+                ok = SENT(postOrQueue(base, "/api/settings/set", body, qkey));
                 snprintf(msg, msgSize, "%s«%s»: %s = %g%s", pre, label, name, val, ok ? "" : " — контролер не прийняв");
             }
         } else {
@@ -1400,7 +1642,7 @@ bool ctrlExecute(const cJSON *a, bool dry, char *msg, size_t msgSize) {
             else if (!settingAllowed(type, name, p->valuedouble, val, why, sizeof(why))) snprintf(msg, msgSize, "«%s» %s: %s", label, name, why);
             else {
                 cJSON_SetNumberValue(p, val);
-                ok = dry || postApp(base, app);
+                ok = SENT(postApp(base, app));
                 snprintf(msg, msgSize, "%s«%s»: %s = %g%s", pre, label, name, val, ok ? "" : " — контролер не прийняв");
             }
             cJSON_Delete(app);
@@ -1425,7 +1667,8 @@ bool ctrlExecute(const cJSON *a, bool dry, char *msg, size_t msgSize) {
             if (set > 30) set = 30;
             char body[128];
             snprintf(body, sizeof(body), "{\"id\":\"%s\",\"%s\":%.1f}", id, nightP ? "nbase" : "base", set);
-            ok = dry || httpPost(base, "/api/settings/set", body) == 200;
+            snprintf(qkey, sizeof(qkey), "set:%s:%s", id, nightP ? "nbase" : "base");
+            ok = SENT(postOrQueue(base, "/api/settings/set", body, qkey));
             if (add > 0.05)
                 snprintf(msg, msgSize, "%s«%s»: %s задана %.1f °C (з надбавкою в мороз — %g)%s", pre, label,
                          nightP ? "нічна" : "денна", set, t, ok ? "" : " — контролер не прийняв");
@@ -1436,6 +1679,8 @@ bool ctrlExecute(const cJSON *a, bool dry, char *msg, size_t msgSize) {
     } else {
         snprintf(msg, msgSize, "невідома дія «%s»", op);
     }
+#undef SENT
+    queueDescribe(s, msg);
 
     cJSON_Delete(userDef);
     return ok;

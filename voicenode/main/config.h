@@ -55,6 +55,12 @@ typedef struct {
     char         ttsModel[CFG_MODEL_MAX];
     char         ttsVoice[24];         // голос Gemini (Kore, Aoede, Leda…)
     int          volume;               // гучність динаміка 0–100
+    uint8_t      styleFreq;            // як часто характер: 0 — рідко (~1/3), 1 — через раз, 2 — щоразу (1.2.21)
+    uint8_t      style;                // характер: 0 — звичайна, 1 — з гумором, 2 — турботлива (1.2.20)
+    bool         alertsOwn;            // промовляти тривоги застосунків самій (опитування /api/apps/status); 1.2.19
+    bool         fwKeep;               // зберігати хибні спрацювання у /cfg/fw для дотренування (1.2.22; типово ні)
+    bool         spkRemote;            // мова й будильник — через динамік контролера (1.2.15, speaker.c); сигнали — свої
+    char         spkHost[64];          // куди слати звук, "host[:port]"; "" — хост із ctrlUrl, порт 8125
     int          brightDay;            // яскравість дисплея вдень 0–100
     int          brightNight;          // яскравість дисплея вночі 0–100 (0 — ледь світиться)
     AlarmCfg     alarms[ALARM_MAX];

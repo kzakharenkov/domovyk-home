@@ -150,6 +150,12 @@
           "name": "time",
           "label": "Час (хв)",
           "value": 30
+        },
+        {
+          "name": "inverse",
+          "label": "Працює, коли значення 0 (датчик протікання)",
+          "type": "bool",
+          "value": 0
         }
       ],
       "alert": {

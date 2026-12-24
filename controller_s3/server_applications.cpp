@@ -10,7 +10,8 @@
 #include "web.h"
 #include "app.h"
 #include "cloudsync.h"
-#include "webhook.h"
+#include "labels.h"
+#include "notify.h"
 
 extern AsyncWebServer server;
 
@@ -288,6 +289,12 @@ void setupApplicationApi()
 {
   server.on("/api/apps/display", HTTP_GET, handleAppDisplay);
   server.on("/api/values/list", HTTP_GET, handleValuesList);
+
+  // назви параметрів від користувача (2.1.0, labels.h) — для сторінки пристроїв
+  server.on("/api/labels", HTTP_GET, [](AsyncWebServerRequest* request) {
+    static size_t sizeHint = 512;
+    sendJsonStream(request, sizeHint, [](Print& out) { writeLabelsJson(out); });
+  });
   server.on("/api/controls/list", HTTP_GET, handleCtrlList);
   server.on("/api/apps/status", HTTP_GET, handleAppStatus);
   server.on("/api/apps/cache", HTTP_GET, handleCacheDump);
@@ -486,7 +493,7 @@ void setupApplicationApi()
     memoryStatusInvalidate();
 
     request->send(200, "application/json", "{\"status\":\"deleted\"}");
-    webhookAppsChanged();
+    notifyAppsChanged();
   });
   server.on(
     "/api/apps/add",
@@ -572,7 +579,7 @@ void setupApplicationApi()
     thermoStateDirty = true;
     solarStateDirty = true;
     detectorStateDirty = true;
-    webhookAppsChanged();   // «Керування пристроєм» з вебхуком — перечитати, за чим стежити
+    notifyAppsChanged();   // «Керування пристроєм» у сповіщеннях — перечитати, за чим стежити
   });
 
   server.on("/api/controls/set", HTTP_POST,
@@ -709,9 +716,15 @@ void writeValuesJson(Print& out)
     "devices",
     [&](const String & objJson)
   {
+    // лише потрібні поля: запис вузла з ключем, прошивкою й батареєю великий
+    StaticJsonDocument<96> filter;
+    filter["id"] = true;
+    filter["name"] = true;
+    filter["params"] = true;
+
     StaticJsonDocument<1024> doc;
 
-    if (deserializeJson(doc, objJson))
+    if (deserializeJson(doc, objJson, DeserializationOption::Filter(filter)))
       return;
 
     const char* devId =
@@ -763,13 +776,25 @@ void writeValuesJson(Print& out)
       jsonString(out, firstField, "param", param);
       jsonUInt(out, firstField, "paramType", paramType);
 
-      char label[96];
+      // ключ ключниці: key3 → «Ключ 3»; назва від користувача — через « · » (labels.h)
+      char base[REST_LABEL_LEN];
+      int keyNo = 0;
+      if (sscanf(param, "key%d", &keyNo) == 1 && keyNo > 0 && keyNo <= 8)
+        snprintf(base, sizeof(base), "Ключ %d", keyNo);
+      else
+        strlcpy(base, isRest ? restLabel : paramToName(param), sizeof(base));
+
+      char own[LABEL_NAME_LEN];
+      bool haveOwn = labelGet(key, own, sizeof(own));
+
+      char label[160];
       snprintf(
         label,
         sizeof(label),
-        "%s / %s",
+        haveOwn ? "%s / %s · %s" : "%s / %s",
         devName,
-        isRest ? restLabel : paramToName(param));
+        base,
+        own);
 
       jsonString(out, firstField, "label", label);
 
@@ -896,6 +921,7 @@ bool writeStatusJson(Print& out)
 
     out.printf("\"ts\":%u,", (uint32_t)now);
     out.printf("\"hour\":%d,", tm.tm_hour);
+    out.printf("\"min\":%d,", tm.tm_min);   // «час доби» в умовах (2.1.0)
 
     out.printf(
         "\"night\":%s,",
@@ -978,7 +1004,8 @@ void handleAppStatus(
   AsyncWebServerRequest *request)
 {
 
-  if (wifiClientBusy)
+  // Під час чекання відповіді Apps Script пам'ять під TLS уже виділено — коротку відповідь віддаємо (2.1.10)
+  if (wifiClientBusy && !cloudWaitingReply())
   {
     sendCors(request, 429);
     return;

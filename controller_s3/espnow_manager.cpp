@@ -10,6 +10,7 @@
 #include "core.h"
 #include "drivers.h"
 #include "data.h"
+#include "labels.h"
 
 uint8_t seqCounter = 0;
 uint8_t wifi_channel;
@@ -105,6 +106,30 @@ static void loadNodeKeys()
     debugLog(LOG_ESPNOW, "LMK у RAM: вузлів %u", nodeKeyCount);
 }
 
+// nonce недавніх пакетів в ефірі (прийнятих і власних). Ретранслятор повторює пакет з тим самим nonce, а з
+// вузлів 1.0.22 подію й ACK пересилає кожен ретранслятор, тож копії йдуть не підряд — пам'ятаємо кілька
+// останніх і відкидаємо дублікати ще в callback, щоб не читати devices.json на кожну копію.
+// Пишуть callback ESP-NOW і loop() (sendENCPacket) — під spinlock
+#define SEEN_NONCES 16
+static uint32_t seenNonces[SEEN_NONCES];
+static uint8_t seenNext = 0;
+static portMUX_TYPE seenMux = portMUX_INITIALIZER_UNLOCKED;
+
+// true — такий nonce уже був (дублікат); інакше запам'ятати його
+static bool nonceSeen(uint32_t nonce)
+{
+    bool seen = false;
+    portENTER_CRITICAL(&seenMux);
+    for (uint8_t i = 0; i < SEEN_NONCES; i++)
+        if (seenNonces[i] == nonce) { seen = true; break; }
+    if (!seen) {
+        seenNonces[seenNext] = nonce;
+        seenNext = (seenNext + 1) % SEEN_NONCES;
+    }
+    portEXIT_CRITICAL(&seenMux);
+    return seen;
+}
+
 // Подія вузла, що чекає підтвердження: відповісти одразу з callback. Викликається
 // лише для пакета, який став у чергу, — інакше вузол повторить подію сам.
 static void ackEventIfRequested(const uint8_t* data)
@@ -113,7 +138,8 @@ static void ackEventIfRequested(const uint8_t* data)
     memcpy(&pkt, data, sizeof(pkt));
 
     if (pkt.type != MSG_STATE) return;
-    if (pkt.targetId != 0) return;   // пакети вузлів targetId не заповнюють
+    // вузол targetId не заповнює; копія від ретранслятора (вузли 1.0.22) — з targetId = nodeId
+    if (pkt.targetId != 0 && pkt.targetId != pkt.nodeId) return;
 
     uint8_t lmk[16];
     if (!lookupNodeKey(pkt.nodeId, lmk)) return;
@@ -150,13 +176,9 @@ static void ackEventIfRequested(const uint8_t* data)
     ack.crc = 0;
     ack.crc = crc16((uint8_t*)&ack, sizeof(ack));
 
+    nonceSeen(ack.nonce);   // ретранслятори перешлють ACK датчикові — свою копію не обробляти
     sendBroadcast((const uint8_t*)&ack, sizeof(ack));
 }
-
-// nonce останнього пакета в ефірі (прийнятого або власного). Ретранслятор
-// повторює пакети з тим самим nonce — такі дублікати відкидаємо ще в callback,
-// щоб не читати devices.json на кожну копію.
-static volatile uint32_t lastSeenNonce = 0;
 
 // MAC ретрансляторів за nodeId. Заповнюється з devices.json за потреби й живе
 // до перезавантаження, щоб не перечитувати файл на кожну відправку.
@@ -236,6 +258,81 @@ void processEspNowPackets()
     }
 }
 
+// ===== Ключниця (2.1.0) =====
+
+// Слоти звільнено (вузол їх більше не займає): зняти позначку keyFree і назви цих ключів.
+// З циклу, після обходу devices.json — переписуємо файл під замком (CLAUDE.md §9.5)
+static void keyFreeDone(uint8_t nodeId, uint8_t done, const uint32_t* keyParam)
+{
+    SdLock sdGuard;
+    if (!sdGuard) return;
+
+    File out = LittleFS.open("/devices_tmp.json", FILE_WRITE);
+    if (!out) return;
+
+    out.print("{\"devices\":[");
+    bool first = true;
+
+    bool readOk = parseJsonArrayFromFile("/devices.json", "devices",
+        [&](const String& objJson)
+        {
+            StaticJsonDocument<1536> doc;
+            if (deserializeJson(doc, objJson)) { sdCopyRawObject(out, objJson, first); return; }
+
+            if ((doc["nodeid"] | 0) == nodeId && (doc["devicetype"] | -1) == DEVTYPE_KEY_HOLDER)
+            {
+                uint8_t f = (doc["keyFree"] | 0u) & ~done;
+                if (f) doc["keyFree"] = f;
+                else doc.remove("keyFree");
+            }
+
+            if (!first) out.print(",");
+            first = false;
+            serializeJson(doc, out);
+        });
+
+    out.print("]}");
+    out.close();
+
+    if (!sdReplaceFile("/devices_tmp.json", "/devices.json", readOk)) return;
+
+    uint32_t keys[KEY_SLOTS];
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < KEY_SLOTS; i++)
+        if ((done & (1 << i)) && keyParam[i]) keys[n++] = keyParam[i];
+    if (n) labelsRemove(keys, n);
+
+    debugLog(LOG_ESPNOW, "Ключниця node=%u: слоти 0x%02X звільнено", nodeId, done);
+}
+
+// mask — ключі на гачках, slots — зайняті слоти (+KEY_NO_ROOM). Значення ключа — 1 (на місці) / 0;
+// слот, який вузол не займає, не оновлюємо: параметр згасне сам, як у датчика, що мовчить
+static void keyHolderState(uint8_t nodeId, uint32_t mask, uint32_t slots, const uint32_t* keyParam,
+                           uint8_t keyFree, const uint8_t* mac, const uint8_t* lmk, uint8_t viaId)
+{
+    uint8_t used = slots & 0xFF;
+
+    for (uint8_t i = 0; i < KEY_SLOTS; i++)
+        if (keyParam[i] && (used & (1 << i)))
+            setValue(keyParam[i], (mask >> i) & 1 ? 1.0f : 0.0f);
+
+    if (!keyFree) return;
+
+    // ще зайняті — вузол чекає команду кілька сотень мс після STATE; не встигли — на наступному пробудженні
+    uint8_t pending = keyFree & used;
+    if (pending && mac)
+    {
+        uint8_t m[6], k[16];
+        memcpy(m, mac, 6);
+        memcpy(k, lmk, 16);
+        sendENCPacket(m, k, MSG_CMD, CMD_KEY_FREE, pending, viaId, nodeId);
+        debugLog(LOG_ESPNOW, "Ключниця node=%u: звільнити слоти 0x%02X", nodeId, pending);
+    }
+
+    uint8_t done = keyFree & ~used;
+    if (done) keyFreeDone(nodeId, done, keyParam);
+}
+
 void processEspNowPacket(const uint8_t* data, int len)
 {
     if (len != sizeof(EspNowPacketV3)) return;
@@ -267,6 +364,10 @@ void processEspNowPacket(const uint8_t* data, int len)
     uint8_t nodeMac[6];         // для статистики зв'язку (linkstat)
     bool haveMac = false;
     bool isRelay = false;       // вузол-реле: його стан (pkt.value) звіряємо із заданим
+    bool isKeys = false;        // ключниця: val0 — біти гачків, розкладаємо на key1…key8
+    uint32_t keyParam[KEY_SLOTS] = { 0 };
+    uint8_t keyFree = 0;        // слоти, які вузол має забути (позначка зі сторінки пристроїв)
+    uint8_t viaId = 0;
     parseJsonArrayFromFile("/devices.json", "devices",
         [&](const String& objJson)
         {
@@ -290,6 +391,15 @@ void processEspNowPacket(const uint8_t* data, int len)
             // реле: тип 3 «ESP Relay» або (старі записи з типом 0) прошивка реле «thermostat»
             isRelay = (doc["devicetype"] | -1) == 3 ||
                       strcmp(doc["fw"]["variant"] | "", "thermostat") == 0;
+            isKeys = (doc["devicetype"] | -1) == DEVTYPE_KEY_HOLDER;
+            if (isKeys && params)
+                for (uint8_t i = 0; i < KEY_SLOTS; i++) {
+                    char nm[6];
+                    snprintf(nm, sizeof(nm), "key%u", i + 1);
+                    keyParam[i] = params[nm] | 0u;
+                }
+            keyFree = doc["keyFree"] | 0u;
+            viaId = doc["viaId"] | 0;
             found = true;
         });
 
@@ -330,6 +440,10 @@ void processEspNowPacket(const uint8_t* data, int len)
         if(key1!=0 && !isnan(pkt.fvalue[1])) setValue(key1,pkt.fvalue[1]);
         if(key2!=0 && !isnan(pkt.fvalue[2])) setValue(key2,pkt.fvalue[2]);
 
+        if (isKeys && !isnan(pkt.fvalue[0]) && !isnan(pkt.fvalue[2]))
+            keyHolderState(pkt.nodeId, (uint32_t)pkt.fvalue[0], (uint32_t)pkt.fvalue[2],
+                           keyParam, keyFree, haveMac ? nodeMac : nullptr, lmk, viaId);
+
         controlNodeAlive(keyecontrol);   // непідтверджена команда реле — дослати одразу
 
         // Звірка стану реле. Після перезапуску живлення реле стартує вимкненим, а підтверджену раніше
@@ -358,6 +472,11 @@ void processEspNowPacket(const uint8_t* data, int len)
         if (keyecontrol != 0) acknowledgeControl(keyecontrol);
 
         if (haveMac) linkAlive(nodeMac);
+    }
+    else if (pkt.type == MSG_EXPLORE)
+    {
+        debugLog(LOG_ESPNOW, "EXPLORE node=%u seq=%u total=%u", pkt.nodeId, pkt.seq, pkt.cmd);
+        exploreOnPacket(pkt);
     }
     else if (pkt.type == MSG_INFO)
     {
@@ -565,7 +684,7 @@ void sendENCPacket(uint8_t* mac,uint8_t* lmk, uint8_t pkt_type,uint8_t cmd, uint
 
     pkt.crc = 0;
     pkt.crc = crc16((uint8_t*)&pkt, sizeof(pkt));
-    lastSeenNonce = pkt.nonce;   // власний пакет, повторений ретранслятором, не обробляти
+    nonceSeen(pkt.nonce);   // власний пакет, повторений ретранслятором, не обробляти
     setPollingPeer(mac);
     esp_now_send(mac, (uint8_t*)&pkt, sizeof(pkt));
 }
@@ -651,8 +770,9 @@ void onEspNowRecv(const esp_now_recv_info_t *info,
         uint32_t nonce;
         memcpy(&nonce, data + offsetof(EspNowPacketV3, nonce), sizeof(nonce));
 
-        if (nonce == lastSeenNonce) return;
-        lastSeenNonce = nonce;
+        exploreRx(mac, info->rx_ctrl->rssi, data);   // і копії: кожна — від іншого ретранслятора
+
+        if (nonceSeen(nonce)) return;
 
         // рівень сигналу того, кого чули в ефірі: для вузла за ретранслятором — ретранслятора
         linkRssi(mac, info->rx_ctrl->rssi);

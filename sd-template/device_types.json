@@ -88,6 +88,70 @@
       ]
     },
     {
+      "id": 4,
+      "type": "Leak sensor",
+      "interface": "ESP",
+      "pollInterval": 360000,
+      "params": [
+        {
+          "name": "val0",
+          "paramType": 5
+        },
+        {
+          "name": "val1",
+          "paramType": 2
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "Key holder",
+      "interface": "ESP",
+      "pollInterval": 3600000,
+      "params": [
+        {
+          "name": "key1",
+          "paramType": 5
+        },
+        {
+          "name": "key2",
+          "paramType": 5
+        },
+        {
+          "name": "key3",
+          "paramType": 5
+        },
+        {
+          "name": "key4",
+          "paramType": 5
+        },
+        {
+          "name": "key5",
+          "paramType": 5
+        },
+        {
+          "name": "key6",
+          "paramType": 5
+        },
+        {
+          "name": "key7",
+          "paramType": 5
+        },
+        {
+          "name": "key8",
+          "paramType": 5
+        },
+        {
+          "name": "val1",
+          "paramType": 2
+        },
+        {
+          "name": "val2",
+          "paramType": 0
+        }
+      ]
+    },
+    {
       "id": 100,
       "type": "Rest server",
       "pollInterval": 10000,
@@ -148,7 +212,7 @@
     },
     {
       "id": 101,
-      "type": "Mains monitor",
+      "type": "Плата контролера",
       "interface": "GPIO",
       "pollInterval": 3000,
       "system": true,

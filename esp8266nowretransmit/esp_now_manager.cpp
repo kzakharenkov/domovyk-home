@@ -10,6 +10,9 @@
 #include "EspNowCrypto.h"
 #include "node_ota.h"
 #include "version.h"
+#include "keys.h"
+#include "sniff.h"
+#include "explore.h"
 #include "config.h"
 #ifdef SOLAR
 #include "solar.h"
@@ -107,12 +110,21 @@ void sendState()
     pkt.nodeId = cfg.nodeId;
     pkt.value = relayState;
     pkt.fvalue[0] = temperature;
+#ifdef SNIFF_DIAG
+    // експеримент (sniff.h): замість температури й порожніх полів — результат прослуховування
+    pkt.fvalue[0] = sniffLayoutOk();
+    pkt.fvalue[1] = sniffCtrlRssi();
+    pkt.fvalue[2] = sniffNodeRssi();
+#endif
 #ifdef VER3
     // ті самі поля, що й у події: стан контакту, батарея, температура J3
     pkt.value = getEventState();
     pkt.fvalue[0] = pkt.value;
     pkt.fvalue[1] = batteryVoltage();
     pkt.fvalue[2] = sensorTemperature();
+#ifdef KEYS_DEFINED
+    pkt.fvalue[2] = keysSlots();        // ключниця: val2 — зайняті слоти
+#endif
 #endif
 #ifdef SOLAR
     // Ті самі поля, що й у старій прошивці esp8266solar: прив'язки val0..val2
@@ -153,7 +165,12 @@ void sendEvent(uint8_t state)
             ackTs = now;
             Serial.printf("Event ACK: %u ms, packets %u\n", (unsigned)(now - firstSend), sent);
         }
+#ifdef KEY_FREE_WAIT
+        // ключниця з DS18B20: контролер слідом за ACK може надіслати CMD_KEY_FREE
+        if (now - ackTs >= KEY_FREE_WAIT) eventDone = true;
+#else
         if (now - ackTs >= EVENT_ACK_GRACE) eventDone = true;
+#endif
         return;
     }
 
@@ -186,6 +203,9 @@ void sendEvent(uint8_t state)
 #ifdef VER3
     pkt.fvalue[1] = batteryVoltage();   // напруга батареї, В (R24/R25 на ADC) → параметр val1
     pkt.fvalue[2] = sensorTemperature();   // виносний DS18B20 на J3, °C → val2; NAN — сенсора немає
+#ifdef KEYS_DEFINED
+    pkt.fvalue[2] = keysSlots();           // ключниця: val2 — біти зайнятих слотів (+256 — немає місця)
+#endif
 #endif
 
     sendPacketV3(broadcastMac, pkt);
@@ -196,6 +216,56 @@ void sendEvent(uint8_t state)
         Serial.println(state);
     }
 }
+
+#ifdef EVENT_FORWARD
+// Пересилання подій і їх підтверджень (1.0.22), один перехід. Позначка — відкритий targetId: вузол шле STATE
+// з targetId = 0, контролер MSG_EVENT_ACK — з targetId = nodeId; копія від ретранслятора — навпаки, і таку
+// копію вже ніхто не пересилає. Старі вузли поле в цих пакетах не перевіряють, тож ACK-копію приймають;
+// S3 з 2.1.6 підтверджує й переслану подію, дублікати відкидає за nonce. Payload не чіпаємо (він зашифрований
+// ключем вузла), лише targetId і CRC
+struct ForwardEntry
+{
+    EspNowPacketV3 pkt;
+    uint32_t due;
+};
+
+static ForwardEntry fwdQueue[FORWARD_QUEUE];
+static volatile uint8_t fwdHead = 0, fwdTail = 0;
+
+static void markForwarded(EspNowPacketV3 &pkt, uint8_t targetId)
+{
+    pkt.targetId = targetId;
+    pkt.crc = 0;
+    pkt.crc = crc16((uint8_t*)&pkt, sizeof(pkt));
+}
+
+// З callback прийому: лише поставити копію в чергу, відправляє forwardLoop()
+static void forwardLater(const EspNowPacketV3 &pkt, uint8_t targetId)
+{
+    uint8_t next = (fwdHead + 1) % FORWARD_QUEUE;
+    if (next == fwdTail) return;
+
+    ForwardEntry &e = fwdQueue[fwdHead];
+    e.pkt = pkt;
+    markForwarded(e.pkt, targetId);
+    e.due = millis() + FORWARD_DELAY_MIN + os_random() % (FORWARD_DELAY_MAX - FORWARD_DELAY_MIN + 1);
+    fwdHead = next;
+}
+
+void forwardLoop()
+{
+    while (fwdTail != fwdHead)
+    {
+        ForwardEntry &e = fwdQueue[fwdTail];
+        if ((int32_t)(millis() - e.due) < 0) return;
+#ifdef DEBUG_NOW
+        Serial.printf("Forward: type %u node %u\n", e.pkt.type, e.pkt.nodeId);
+#endif
+        esp_now_send(broadcastMac, (uint8_t*)&e.pkt, sizeof(e.pkt));
+        fwdTail = (fwdTail + 1) % FORWARD_QUEUE;
+    }
+}
+#endif
 
 // Пересилає чужий пакет далі: payload не чіпає (він зашифрований ключем
 // кінцевого вузла), лише переставляє nodeId на адресата й перераховує CRC
@@ -260,6 +330,12 @@ void hangleAction()
 void onReceive(uint8_t *mac, uint8_t *data, uint8_t len)
 {
     if (len < 1) return;
+#ifdef SNIFF_DIAG
+    sniffOnEspNowRx(mac, data, len);
+#endif
+#ifdef EXPLORE
+    exploreRecord(mac, data, len);   // до перевірки nonce: копії від різних ретрансляторів — різні MAC
+#endif
 
     uint8_t version = data[0];
 
@@ -302,8 +378,21 @@ void onReceive(uint8_t *mac, uint8_t *data, uint8_t len)
 #ifdef DEBUG_NOW
                 Serial.println("Retransmit reply:");
 #endif
+#ifdef EVENT_FORWARD
+                markForwarded(pkt, pkt.nodeId);   // копію не пересилають інші ретранслятори
+                esp_now_send(broadcastMac, (uint8_t*)&pkt, sizeof(pkt));
+#else
                 esp_now_send(broadcastMac, data, len);
+#endif
+                return;
             }
+#ifdef EVENT_FORWARD
+            // Подія датчика (і відповідь будь-якого вузла) — контролерові; його підтвердження — датчикові
+            if ((pkt.type == MSG_STATE || pkt.type == MSG_EXPLORE) && pkt.targetId == 0)
+                forwardLater(pkt, pkt.nodeId);
+            else if (pkt.type == MSG_EVENT_ACK && pkt.targetId == pkt.nodeId)
+                forwardLater(pkt, 0);
+#endif
             return;
         }
         lastSeq = pkt.seq;
@@ -362,6 +451,20 @@ void onReceive(uint8_t *mac, uint8_t *data, uint8_t len)
                     action = SEND_INFO;
                     return;
                 }
+#ifdef EXPLORE
+                if (pkt.cmd == CMD_EXPLORE)
+                {
+                    exploreCommand(pkt.value);   // відповідь — з loop() (exploreLoop)
+                    return;
+                }
+#endif
+#if defined(KEYS_DEFINED) && KEYS_SOURCE == KEYS_DS18B20
+                if (pkt.cmd == CMD_KEY_FREE)
+                {
+                    keysFreeRequest(pkt.value);   // EEPROM — у loop() (keysLoop)
+                    return;
+                }
+#endif
                 break;
 
             case MSG_POLL:

@@ -42,6 +42,15 @@ void ctrlWhisperHint(char *out, size_t size);
 // Перевірити й виконати одну дію з відповіді ШІ. dry — лише описати, нічого не надсилати.
 // msg — людський опис зробленого або причини відмови.
 bool ctrlExecute(const cJSON *action, bool dry, char *msg, size_t msgSize);
+// Черга команд (1.2.16): контролер зайнятий — дія стає в чергу й повторюється у фоні до 30 с, ctrlExecute
+// повертає true. ctrlTurnBegin — перед діями однієї фрази, ctrlTurnQueued — скільки з них у черзі.
+void ctrlTurnBegin(void);
+int ctrlTurnQueued(void);
+
+// Текст у чат Telegram контролера (POST /api/tg/send, з 2.0.4): до 1000 символів. Повертає HTTP-код
+// (200 — у черзі контролера; 404 — старий контролер; 429/503 — частота, немає Telegram, черга), -1 — без зв'язку
+int ctrlNotifyAck(void);   // «прийнято»: POST /api/notify/ack {all:true}; HTTP-код або -1
+int ctrlTgSend(const char *text);
 
 // Історія значення застосунку з журналу контролера: дія ШІ {"do":"history","app":"aN",
 // "stat":"at|min|max|avg","from":"РРРР-ММ-ДД ГГ:ХХ","to":…}; value — значення, when — його час

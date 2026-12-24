@@ -201,6 +201,8 @@ static void handleUploadDone(AsyncWebServerRequest* request)
     request->send(200, "application/json", out);
 }
 
+const char* voiceNodeIp() { return nodeIp; }
+
 void setupVoiceOtaApi()
 {
     loadMeta();

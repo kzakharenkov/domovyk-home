@@ -14,6 +14,8 @@
 #define NODE_VARIANT_THERMOSTAT 1
 #define NODE_VARIANT_DOOR       3
 #define NODE_VARIANT_SOLAR      4    // вуличний датчик ESP-01: AHT10 + INA226
+#define NODE_VARIANT_LEAK       5    // плата датчика подій з XKC-Y26 на J3 (протікання)
+#define NODE_VARIANT_KEYS       6    // ключниця: плата датчика подій рев. G, гачки на J4
 #define NODE_VARIANT_CATSENSOR  10
 
 #define NODE_OTA_CONFIRM_TIMEOUT 300000  // після завантаження чекаємо MSG_INFO, мс

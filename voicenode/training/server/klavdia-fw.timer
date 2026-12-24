@@ -1,0 +1,12 @@
+# Раз на годину: на ноді вміщається лише 16 записів, новий затирає найстаріший
+[Unit]
+Description=Хибні спрацювання Клавдії: щогодини
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+RandomizedDelaySec=2min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

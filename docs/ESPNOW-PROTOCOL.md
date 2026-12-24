@@ -43,9 +43,17 @@ struct __attribute__((packed)) EspNowPacketV3 {
 | 7 | `MSG_INFO` | node → controller | Variant, version, flash — only on `CMD_INFO` and once after OTA (section 8) |
 | 8 | `MSG_OTA` | controller → node | OTA command (`EspNowOtaPacket`, section 8) |
 | 9 | `MSG_EVENT_ACK` | controller → node | Event received: `seq` — the one from `MSG_STATE` (section 4a) |
+| 10 | `MSG_EXPLORE` | relay → controller | Explore: joined (`seq` = 0xFF) or a report packet (section 4b) |
 
-Commands in `MSG_CMD.cmd`: `CMD_RELAY_SET = 1`, `CMD_INFO = 2`. In `MSG_STATE.cmd`: `STATE_ACK_REQ = 1` —
+Commands in `MSG_CMD.cmd`: `CMD_RELAY_SET = 1`, `CMD_INFO = 2`, `CMD_OTA = 3`, `CMD_KEY_FREE = 4` (S3 2.1.0, key
+holder: `value` — bits of the slots the node must forget), `CMD_EXPLORE = 5` (S3 2.1.7, section 4b). In `MSG_STATE.cmd`: `STATE_ACK_REQ = 1` —
 the node waits for `MSG_EVENT_ACK` (section 4a).
+
+**Key holder** (device type 5, S3 2.1.0): `fvalue[0]` — bits «key is on its hook» (slot 1 — bit 0), `fvalue[1]` —
+battery, `fvalue[2]` — bits of occupied slots, +256 when a new hook did not fit. The controller splits `fvalue[0]`
+into parameters `key1…key8` (only for occupied slots). If the device has `keyFree` (`devices.json`), right after
+`MSG_STATE` the controller sends `MSG_CMD` / `CMD_KEY_FREE` for the slots that are still occupied; the node waits
+for it a few hundred ms after `STATE`. A slot that is no longer occupied drops out of `keyFree` (and its name out of `/labels.json`).
 
 ### `HelloPacket`
 ```c
@@ -134,8 +142,47 @@ updated on every parsed packet. Queue overflows are counted and written to the d
 
 Compatibility: an old controller does not read the `cmd` field in `STATE` — for it these are ordinary
 repeats, the node uses the whole 1 s window and switches off. Old nodes do not set `cmd = 0` — a new
-controller does not answer them. A repeater forwards back only `STATE`/`ACK`, so it does not relay
-`MSG_EVENT_ACK`. A node behind a repeater gets no acknowledgement.
+controller does not answer them.
+
+**Event forwarding (nodes 1.0.22, controller S3 2.1.6).** Every node that does not sleep (not VER3) forwards
+each `MSG_STATE` with `targetId = 0` and each `MSG_EVENT_ACK` with `targetId = nodeId` once, after a random
+5–30 ms pause. The payload stays untouched; the copy only gets the other `targetId` (`STATE` → `nodeId`,
+`EVENT_ACK` → 0) and a new CRC. That mark makes it one hop: nobody forwards a copy again. Sensors need no new
+firmware: they do not check `targetId` in `EVENT_ACK`. The S3 acknowledges an event with either `targetId`
+and drops copies by the last 16 nonces. An older controller processes a forwarded event but does not
+acknowledge it. Before 1.0.22, a node behind a repeater got no acknowledgement.
+
+## 4b. Explore: who hears whom (nodes 1.0.23, controller S3 2.1.7)
+
+The `provisioning.html` wizard measures the links so you can choose repeaters. Normal work does not stop.
+
+1. `CMD_EXPLORE` with `value = 1` to each relay (a node that does not sleep), two rounds. The relay clears its
+   table, answers `MSG_EXPLORE` with `seq = 0xFF` and from then on records the RSSI of **every** V3 packet it
+   hears, by the sender's MAC (last 3 bytes; up to 24 senders: count, average, best). It records before the
+   nonce check, so copies from different repeaters count separately.
+2. The controller polls each relay 5 times, 200 ms apart: everyone hears its answer.
+3. The user wakes each sleeping sensor (Wake button). The controller marks a sensor as heard by its own
+   `STATE` or by a forwarded copy (section 4a).
+4. `CMD_EXPLORE` with `value = 2`: the relay sends its table in `MSG_EXPLORE` packets: `seq` — packet number,
+   `cmd` — entries in total, `value` — entries in this packet, `fvalue` — two 6-byte entries (MAC tail, average,
+   best, count). After 1.5 s the controller asks again for each missing packet alone
+   (`value = 0x80 | packet`, nodes 1.0.24, S3 2.1.8; up to 8 times), then keeps what it has (`partial`). On the S3
+   some packets of a burst are lost (BLE scan windows), so the relay spaces them 25–45 ms at random. Other relays forward `MSG_EXPLORE` one hop, like
+   `STATE`.
+5. `CMD_EXPLORE` with `value = 0`: leave the mode. Without explore commands for 2 min a relay leaves by itself;
+   during the wizard the controller repeats `value = 1` every 60 s. If the page stops asking for the state for
+   5 min, the controller aborts.
+
+**RSSI on the ESP8266.** ESP-NOW on the ESP8266 does not give RSSI, and promiscuous mode together with ESP-NOW
+does not work (1.0.98: no frames seen, the relay restarted). In the receive callback `data` points to the
+ESP-NOW payload at byte 39 of the 802.11 frame; before the frame the SDK puts the 12-byte `RxControl`, whose first
+byte is the RSSI stored as a positive number: dBm ≈ byte − 100 (one pair checked, ±3 dB). This is undocumented,
+so the frame header is checked first (0xD0, category 127, OUI 18:FE:34).
+
+The controller records the RSSI of everything it hears in this session itself. The page computes the advice:
+direct link worse than −85 dBm → via the relay with the best weaker hop, if both hops are at least −80;
+otherwise the best available. A repeater (`viaId`) matters only for nodes the controller polls; event sensors
+are forwarded by every relay that hears them.
 
 ---
 

@@ -63,6 +63,12 @@ static void setDefaults(VoiceConfig *c) {
     strcpy(c->ttsModel, "gemini-2.5-flash-native-audio-preview-12-2025");
     strcpy(c->ttsVoice, "Aoede");   // обрано на слух з Kore, Aoede, Leda, Despina
     c->volume = 100;
+    c->spkRemote = false;
+    c->alertsOwn = true;
+    c->fwKeep = false;
+    c->style = 0;
+    c->styleFreq = 1;
+    c->spkHost[0] = 0;
     c->brightDay = 100;
     c->brightNight = 0;
     memset(c->alarms, 0, sizeof(c->alarms));
@@ -127,6 +133,15 @@ static bool parseJson(const char *text, VoiceConfig *c) {
     if ((it = cJSON_GetObjectItem(root, "alarmVolume")) && cJSON_IsNumber(it)) c->alarmVolume = (int)clampf(it->valuedouble, 5, 100);
     if ((it = cJSON_GetObjectItem(root, "alarmBrief")) && cJSON_IsBool(it)) c->alarmBrief = cJSON_IsTrue(it);
     if ((it = cJSON_GetObjectItem(root, "unsureBeep")) && cJSON_IsBool(it)) c->unsureBeep = cJSON_IsTrue(it);
+    if ((it = cJSON_GetObjectItem(root, "spkRemote")) && cJSON_IsBool(it)) c->spkRemote = cJSON_IsTrue(it);
+    if ((it = cJSON_GetObjectItem(root, "alertsOwn")) && cJSON_IsBool(it)) c->alertsOwn = cJSON_IsTrue(it);
+    if ((it = cJSON_GetObjectItem(root, "fwKeep")) && cJSON_IsBool(it)) c->fwKeep = cJSON_IsTrue(it);
+    if ((it = cJSON_GetObjectItem(root, "style")) && cJSON_IsNumber(it) && it->valueint >= 0 && it->valueint <= 2)
+        c->style = (uint8_t)it->valueint;
+    if ((it = cJSON_GetObjectItem(root, "styleFreq")) && cJSON_IsNumber(it) && it->valueint >= 0 && it->valueint <= 2)
+        c->styleFreq = (uint8_t)it->valueint;
+    if ((it = cJSON_GetObjectItem(root, "spkHost")) && cJSON_IsString(it) && strlen(it->valuestring) < sizeof(c->spkHost))
+        strcpy(c->spkHost, it->valuestring);
     if ((it = cJSON_GetObjectItem(root, "newsUrls")) && cJSON_IsString(it) && strlen(it->valuestring) < sizeof(c->newsUrls))
         strcpy(c->newsUrls, it->valuestring);
     if ((it = cJSON_GetObjectItem(root, "newsMin")) && cJSON_IsNumber(it)) c->newsMin = (int)clampf(it->valuedouble, 15, 1440);
@@ -279,6 +294,12 @@ char *configToJson(void) {
     cJSON_AddNumberToObject(root, "alarmVolume", c->alarmVolume);
     cJSON_AddBoolToObject(root, "alarmBrief", c->alarmBrief);
     cJSON_AddBoolToObject(root, "unsureBeep", c->unsureBeep);
+    cJSON_AddBoolToObject(root, "spkRemote", c->spkRemote);
+    cJSON_AddBoolToObject(root, "alertsOwn", c->alertsOwn);
+    cJSON_AddBoolToObject(root, "fwKeep", c->fwKeep);
+    cJSON_AddNumberToObject(root, "style", c->style);
+    cJSON_AddNumberToObject(root, "styleFreq", c->styleFreq);
+    cJSON_AddStringToObject(root, "spkHost", c->spkHost);
     cJSON_AddStringToObject(root, "newsUrls", c->newsUrls);
     cJSON_AddNumberToObject(root, "newsMin", c->newsMin);
     cJSON_AddStringToObject(root, "newsTopics", c->newsTopics);

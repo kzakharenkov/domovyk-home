@@ -586,6 +586,7 @@ void sendGoogleCommandAck()
 {
     static uint32_t lastAckTry = 0;
     if (millis() - lastAckTry < 10000) return;
+    if (wifiClientBusy) return;   // знімок чекає відповідь Apps Script — ssl_client зайнятий
     lastAckTry = millis();
     if (!LittleFS.exists("/google_ack.json")) return;
     if (WiFi.status() != WL_CONNECTED) return;
@@ -634,14 +635,130 @@ void sendGoogleCommandAck()
         debugLog(LOG_GOOGLE,"[GoogleAck] Send failed");
     }
 }
+// Кроки запиту до Apps Script — нижче, біля executeGoogleRequest
+static bool googlePostBegin(const char* host, const char* path, size_t contentLength,
+                            void (*payloadWriter)(Print&, void*), void* context);
+static int  googleReplyReady(uint32_t start, uint32_t timeoutMs);
+static bool googleFollowRedirect();
+
+// Знімок стану — у три кроки, щоб цикл не стояв, поки Apps Script обробляє знімок (22.12: медіана 4,2 с,
+// до 11,5 с — цикл стояв ~6 с щохвилини). Блокують лише TLS-з'єднання й запис (~1 с кожне):
+//   1) з'єднання + POST (sendPostToGoogle) → CLOUD_WAIT_REPLY;
+//   2) на кожному проході циклу — лише перевірка, чи прийшла відповідь (cloudPollReply);
+//   3) переадресація, GET і тіло з командами у файл.
+// Увесь час wifiClientBusy = true: інші HTTPS-обміни, сесія BMS і OTA чекають кінця обміну
+// (друга TLS-сесія — ще ~40 КБ внутрішньої пам'яті), а решта циклу працює.
+enum CloudPhase : uint8_t { CLOUD_IDLE, CLOUD_WAIT_REPLY };
+static CloudPhase cloudPhase = CLOUD_IDLE;
+static uint32_t cloudStartMs   = 0;   // початок обміну
+static uint32_t cloudWaitMs    = 0;   // відправлено POST, чекаємо відповідь
+static uint32_t cloudBlockedMs = 0;   // скільки обмін тримав цикл (блокуючі кроки)
+static uint32_t cloudLargest   = 0;   // найбільший блок до обміну — для logBlockDrop
+
+// Підсумок у журнал раз на 10 хв: скільки тривали обміни й скільки з того стояв цикл
+#define CLOUD_STAT_MS     600000UL
+#define CLOUD_BLOCK_WARN  3000UL     // цикл простояв довше — окремий рядок одразу
+static uint32_t cloudStatTs = 0;
+static uint16_t cloudStatN = 0, cloudStatFail = 0;
+static uint32_t cloudStatTotal = 0, cloudStatBlocked = 0, cloudStatBlockMax = 0;
+
+bool cloudWaitingReply() { return cloudPhase == CLOUD_WAIT_REPLY; }
+
+static void cloudStat(bool ok)
+{
+  uint32_t total = millis() - cloudStartMs;
+  cloudStatN++;
+  if (!ok) cloudStatFail++;
+  cloudStatTotal += total;
+  cloudStatBlocked += cloudBlockedMs;
+  if (cloudBlockedMs > cloudStatBlockMax) cloudStatBlockMax = cloudBlockedMs;
+
+  if (cloudBlockedMs > CLOUD_BLOCK_WARN)
+    debugLog(LOG_CORE, "[Cloud] обмін %lu мс, цикл стояв %lu мс", (unsigned long)total, (unsigned long)cloudBlockedMs);
+
+  if (cloudStatTs == 0) cloudStatTs = millis();
+  if (millis() - cloudStatTs < CLOUD_STAT_MS) return;
+  debugLog(LOG_CORE, "[Cloud] за 10 хв: обмінів %u (невдалих %u), тривалість сер. %lu мс, цикл стояв сер. %lu мс, макс %lu мс",
+           cloudStatN, cloudStatFail,
+           (unsigned long)(cloudStatTotal / cloudStatN),
+           (unsigned long)(cloudStatBlocked / cloudStatN),
+           (unsigned long)cloudStatBlockMax);
+  cloudStatTs = millis();
+  cloudStatN = cloudStatFail = 0;
+  cloudStatTotal = cloudStatBlocked = cloudStatBlockMax = 0;
+}
+
+static void cloudFinish(bool ok)
+{
+  heapProbe("cloud: перед stop");
+  ssl_client.stop();
+  heapProbe("cloud: після stop");
+  logBlockDrop("хмара", cloudLargest);
+
+  cloudStat(ok);
+  cloudPhase = CLOUD_IDLE;
+  wifiClientBusy = false;
+  lastSync = millis();
+}
+
+// Обрив Wi-Fi посеред обміну: цикл переходить до підключення й сюди вже не повернеться
+void cloudAbort()
+{
+  if (cloudPhase != CLOUD_WAIT_REPLY) return;
+  debugLog(LOG_GOOGLE, "[Cloud] Обмін перервано: немає Wi-Fi");
+  cloudFinish(false);
+}
+
+// Крок 2–3: відповідь Apps Script прийшла — переадресація, команди у файл
+static void cloudPollReply()
+{
+  // ESP_SSLClient::available() з Ethernet.h у ядрі ще й чекає 10 мс — не на кожному проході циклу
+  static uint32_t lastPoll = 0;
+  if (millis() - lastPoll < 100) return;
+  lastPoll = millis();
+
+  int r = googleReplyReady(cloudWaitMs, GOOGLE_POST_WAIT_MS);
+  if (r == 0) return;   // ще думає — цикл іде далі
+
+  bool ok = false;
+  if (r > 0)
+  {
+    uint32_t t = millis();
+    if (!googleFollowRedirect())
+    {
+      debugLog(LOG_GOOGLE, "[Cloud] Request failed");
+    }
+    else if (!saveChunkedResponseToFile(ssl_client, "/google_commands.json"))
+    {
+      debugLog(LOG_GOOGLE, "[Cloud] Save commands failed");
+    }
+    else
+    {
+      ok = true;
+      debugLog(LOG_GOOGLE, "[Cloud] Commands downloaded");
+
+      // хмара прийняла знімок разом із прогнозом
+      if (forecastInPayload)
+        LittleFS.remove(FORECAST_FILE);
+    }
+    cloudBlockedMs += millis() - t;
+  }
+  cloudFinish(ok);
+}
+
 void sendPostToGoogle()
 {
+  if (cloudPhase == CLOUD_WAIT_REPLY)
+  {
+    cloudPollReply();
+    return;
+  }
+
   if (millis() - lastSync < CLOUD_SYNC_INTERVAL) return;
+  if (wifiClientBusy) return;   // інший HTTPS-обмін ще не скінчився
   if (WiFi.status() != WL_CONNECTED)  return;
   if (securityCfg.GoogleToken.isEmpty()) return;
   if (bmsHoldsRadio()) return;   // не морити відкритий BLE-лінк до BMS
-
-  wifiClientBusy = true;
 
   uint32_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
   debugLog(LOG_GOOGLE, "[MEM] free=%u largest=%u", ESP.getFreeHeap(), largest);
@@ -649,12 +766,14 @@ void sendPostToGoogle()
   if (largest < HEAP_SSL_BLOCK)
   {
     debugLog(LOG_GOOGLE, "[Cloud] Skip low memory");
-    wifiClientBusy = false;
     // наступна спроба — за 10 с, а не на кожному проході циклу (01.12: 13 спроб за секунду, кожна — запис у лог)
     lastSync = millis() - CLOUD_SYNC_INTERVAL + CLOUD_LOWMEM_RETRY_MS;
     return;
   }
 
+  wifiClientBusy = true;
+  cloudLargest = largest;
+  cloudStartMs = millis();
   forecastInPayload = false;
 
   CountClient counter;
@@ -665,41 +784,18 @@ void sendPostToGoogle()
   googleExecPath(path, sizeof(path));
   debugLog(LOG_GOOGLE, "[Cloud] POST size=%u", payloadLength);
 
-  bool requestOk = executeGoogleRequest("script.google.com", path, payloadLength, writeCloudPayloadCLB, nullptr);
-  if (!requestOk)
+  bool sent = googlePostBegin("script.google.com", path, payloadLength, writeCloudPayloadCLB, nullptr);
+  cloudBlockedMs = millis() - cloudStartMs;
+
+  if (!sent)
   {
     debugLog(LOG_GOOGLE, "[Cloud] Request failed");
-    goto cloud_finish;
+    cloudFinish(false);
+    return;
   }
 
-  // =====================================================
-  // BODY -> файл
-  // =====================================================
-
-  if (!saveChunkedResponseToFile(ssl_client, "/google_commands.json"))
-  {
-    debugLog(LOG_GOOGLE, "[Cloud] Save commands failed");
-
-    // LittleFS.remove("/google_commands.json");
-    goto cloud_finish;
-  }
-
-  debugLog(LOG_GOOGLE, "[Cloud] Commands downloaded");
-
-  // хмара прийняла знімок разом із прогнозом
-  if (forecastInPayload)
-    LittleFS.remove(FORECAST_FILE);
-
-cloud_finish:
-
-  heapProbe("cloud: перед stop");
-  ssl_client.stop();
-  heapProbe("cloud: після stop");
-  logBlockDrop("хмара", largest);
-
-  wifiClientBusy = false;
-
-  lastSync = millis();
+  cloudWaitMs = millis();
+  cloudPhase = CLOUD_WAIT_REPLY;
 }
 
 bool saveChunkedResponseToFile(
@@ -928,9 +1024,17 @@ void processCloudSync()
   sendPostToGoogle();
 }
 
-bool executeGoogleRequest(
-  const char* initialHost,
-  const char* initialPath,
+// ---------------------------------------------------------------------
+// Запит до Apps Script: POST → 302 → GET на script.googleusercontent.com.
+// Кроки окремо, щоб знімок не тримав цикл, поки Apps Script думає
+// (sendPostToGoogle); ACK команд — коротким блокуючим executeGoogleRequest.
+// wifiClientBusy ставить і знімає той, хто викликає.
+// ---------------------------------------------------------------------
+
+// Крок 1: TLS + POST. false — з'єднання не вдалось (ssl_client зупинено)
+static bool googlePostBegin(
+  const char* host,
+  const char* path,
   size_t contentLength,
   void (*payloadWriter)(
     Print&,
@@ -938,19 +1042,6 @@ bool executeGoogleRequest(
   ),
   void* context)
 {
-  char host[128];
-  char path[512];
-  char redirectUrl[768];
-
-  host[0] = 0;
-  path[0] = 0;
-  redirectUrl[0] = 0;
-
-  wifiClientBusy = true;
-
-  strlcpy(host, initialHost, sizeof(host));
-  strlcpy(path, initialPath, sizeof(path));
-
   ssl_client.setClient(&basic_client);
   ssl_client.setInsecure();
   ssl_client.setBufferSizes(3072, 1024);
@@ -959,10 +1050,6 @@ bool executeGoogleRequest(
   ssl_client.setSessionTimeout(15);
 #endif
 
-  // =====================================================
-  // STEP 1 : POST -> script.google.com
-  // =====================================================
-
   heapProbe("cloud: перед TLS 1");
   if (!ssl_client.connect(host, 443))
   {
@@ -970,7 +1057,6 @@ bool executeGoogleRequest(
       LOG_GOOGLE,
       "[Cloud] TLS connect failed"
     );
-    wifiClientBusy = false;
     ssl_client.stop();
     return false;
   }
@@ -995,37 +1081,44 @@ bool executeGoogleRequest(
 
   payloadWriter( ssl_client, context);
   heapProbe("cloud: TLS 1 + POST");
+  return true;
+}
 
-  //payloadWriter(ssl_client);
-
-  uint32_t start = millis();
-
-  // Apps Script обробляє знімок кілька секунд (30.11: ~5 с на 23 КБ) — 5 с замало, обмін щохвилини обривався
-  while (!ssl_client.available())
+// Крок 2, без очікування: 1 — відповідь прийшла, 0 — ще ні, -1 — з'єднання закрито або час вийшов
+// (ssl_client зупинено). Apps Script обробляє знімок кілька секунд (30.11: ~5 с на 23 КБ)
+static int googleReplyReady(uint32_t start, uint32_t timeoutMs)
+{
+  if (ssl_client.available())
   {
-    if (!ssl_client.connected())
-      break;
-
-    if (millis() - start > GOOGLE_POST_WAIT_MS)
-    {
-      debugLog(LOG_GOOGLE, "[Cloud] Немає відповіді за %u с", (unsigned)(GOOGLE_POST_WAIT_MS / 1000));
-      wifiClientBusy = false;
-      ssl_client.stop();
-      return false;
-    }
-
-    delay(10);
+    debugLog(LOG_GOOGLE, "[Cloud] Відповідь за %u мс", (unsigned)(millis() - start));
+    return 1;
   }
 
-  if (!ssl_client.available())
+  if (!ssl_client.connected())
   {
     debugLog(LOG_GOOGLE, "[Cloud] З'єднання закрито без відповіді (%u мс)", (unsigned)(millis() - start));
-    wifiClientBusy = false;
     ssl_client.stop();
-    return false;
+    return -1;
   }
 
-  debugLog(LOG_GOOGLE, "[Cloud] Відповідь за %u мс", (unsigned)(millis() - start));
+  if (millis() - start > timeoutMs)
+  {
+    debugLog(LOG_GOOGLE, "[Cloud] Немає відповіді за %u с", (unsigned)(timeoutMs / 1000));
+    ssl_client.stop();
+    return -1;
+  }
+
+  return 0;
+}
+
+// Крок 3: заголовки відповіді на POST → Location → TLS + GET. true — ssl_client стоїть на початку body
+static bool googleFollowRedirect()
+{
+  char host[128];
+  char path[512];
+  char redirectUrl[768];
+
+  redirectUrl[0] = 0;
 
   String line =
     ssl_client.readStringUntil('\n');
@@ -1072,12 +1165,11 @@ bool executeGoogleRequest(
     debugLog(
       LOG_GOOGLE,
       "[Cloud] Redirect not found");
-    wifiClientBusy = false;
     return false;
   }
 
   // =====================================================
-  // STEP 2 : parse redirect
+  // parse redirect
   // =====================================================
 
   char* url = redirectUrl;
@@ -1099,7 +1191,6 @@ bool executeGoogleRequest(
     debugLog(
       LOG_GOOGLE,
       "[Cloud] Bad redirect URL");
-    wifiClientBusy = false;
     return false;
   }
 
@@ -1111,7 +1202,6 @@ bool executeGoogleRequest(
     debugLog(
       LOG_GOOGLE,
       "[Cloud] Host buffer overflow");
-    wifiClientBusy = false;
     return false;
   }
 
@@ -1133,7 +1223,7 @@ bool executeGoogleRequest(
     host);
 
   // =====================================================
-  // STEP 3 : GET redirect
+  // GET redirect
   // =====================================================
 
   heapProbe("cloud: перед TLS 2");
@@ -1142,7 +1232,6 @@ bool executeGoogleRequest(
     debugLog(
       LOG_GOOGLE,
       "[Cloud] Redirect connect failed");
-    wifiClientBusy = false;
     return false;
   }
 
@@ -1157,7 +1246,8 @@ bool executeGoogleRequest(
   ssl_client.println(
     "Connection: close\r\n");
 
-  start = millis();
+  // готова відповідь з кешу Google — зазвичай десятки мілісекунд, тож тут чекаємо на місці
+  uint32_t start = millis();
 
   while (!ssl_client.available())
   {
@@ -1168,7 +1258,6 @@ bool executeGoogleRequest(
     {
       debugLog(LOG_GOOGLE, "[Cloud] Редирект: немає відповіді за 5 с");
       ssl_client.stop();
-      wifiClientBusy = false;
       return false;
     }
 
@@ -1179,7 +1268,6 @@ bool executeGoogleRequest(
   {
     debugLog(LOG_GOOGLE, "[Cloud] Редирект: з'єднання закрито без відповіді");
     ssl_client.stop();
-    wifiClientBusy = false;
     return false;
   }
 
@@ -1212,9 +1300,31 @@ bool executeGoogleRequest(
 
   // IMPORTANT:
   // ssl_client тепер стоїть на початку body
-  wifiClientBusy = false;
   heapProbe("cloud: TLS 2 + відповідь");
   return true;
+}
+
+// Усі три кроки підряд, з очікуванням на місці — для короткого ACK команд
+bool executeGoogleRequest(
+  const char* initialHost,
+  const char* initialPath,
+  size_t contentLength,
+  void (*payloadWriter)(
+    Print&,
+    void*
+  ),
+  void* context)
+{
+  if (!googlePostBegin(initialHost, initialPath, contentLength, payloadWriter, context))
+    return false;
+
+  uint32_t start = millis();
+  int r;
+  while ((r = googleReplyReady(start, GOOGLE_POST_WAIT_MS)) == 0)
+    delay(10);
+
+  if (r < 0) return false;
+  return googleFollowRedirect();
 }
 
 void writeCloudPayloadCLB(

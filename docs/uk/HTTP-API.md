@@ -35,13 +35,14 @@
 
 | Метод | Шлях | Опис |
 |---|---|---|
-| GET | `/api/info` | Версія прошивки, uptime, heap, Wi-Fi, час; `battLow` — у скількох датчиків батарея нижче порогу (1.1.98, червона батарейка на головній) |
+| GET | `/api/info` | Версія прошивки, uptime, heap, Wi-Fi, час; `battLow` — у скількох датчиків батарея нижче порогу (1.1.98, червона батарейка на головній); `alerts` — S3 з 2.2.0: тривог, що тривають (дзвоник у меню; поля немає — немає й сторінки сповіщень) |
 | GET | `/api/system/memory` | Без токена. Стан пам'яті для сторінок додавання (`memory_status.cpp`): `cacheUsed`/`cacheReserved`/`cacheMax` — слоти кешу значень; `free`, `largest`, `minFree` — heap зараз і мінімум від старту; `medianFree`/`medianLargest` — медіана за 30 хв; `heapRestarts24h`; `staticWaiting`/`staticServed`/`staticBusy` — черга статичних файлів (1.1.99: чекають зараз, віддано, не дочекались — 503), `lowMemRejects` — відбито захисником пам'яті, `otaRejects` — відбито під час OTA (1.1.101), `staticStalls` — власники черги, закриті без прогресу; `level` 0/1/2 = 🟢/🟡/🔴 (🔴: медіана largest < 32 КБ або ≥2 рестарти через пам'ять за добу; 🟡: медіана largest або free < 40 КБ або 1 рестарт) |
 | POST | `/api/restart` | Перезавантаження (лише після входу за PIN; виконує `loop()`, щоб відповідь устигла піти) |
 | GET | `/api/settings` | Читання `settings.json` |
 | POST | `/api/settings` | Запис `settings.json` (нічний/денний режим, координати) |
 | POST | `/api/setup/location` | Майстер першого входу (PIN): `{tz, lat, lon}` — часовий пояс POSIX і координати, округлені до 0,01° (~1 км) |
 | GET/POST | `/api/security/settings` | Читання/запис `security_settings.json` (Wi-Fi, PIN, токени; S3: `security.allow_custom_fw` — OTA непідписаної прошивки) — `securityApi.cpp` |
+| POST | `/api/tg/send` | Повідомлення в чат Telegram від Клавдії (2.0.4, лише S3; без PIN): тіло `{"text"}` до 1000 символів, не частіше 10 за годину. `200 {"ok":true}` — у черзі (надсилає головний цикл); `400 no_text`/`bad_json`, `413 too_long`, `429 rate`, `503 no_telegram`/`busy` (черга повна). IP відправника — у журнал |
 | GET/POST | `/api/telegram/findchat` | «Знайти чат» без хмари (1.1.97): POST (тіло `{"token"}` — ще не збережений токен; без нього — збережений) запускає один `getUpdates` з головного циклу; GET → `{"state":"idle|wait|done|error","error"?,"chats":[{"id","name"}]}` (`id` рядком) |
 
 ## Логування (`web_server.cpp`)
@@ -54,12 +55,16 @@
 | GET | `/api/log/disableAll` | Вимкнути всі теги |
 | GET | `/api/log/output?...` | Перемкнути вивід (Serial/файл) |
 | GET | `/api/log/page?before=N` / `?from=N` `[&size=S]` | Сторінка `debug.csv` (з 1.1.69): `before` — S байт перед зміщенням N (без N — хвіст), `from` — від N до кінця; S ≤ 32768, за замовчуванням 16384. Межі — заголовки `X-Log-Start` / `X-Log-End` / `X-Log-Size`, розрізаний рядок дорізає сторінка. Одночасно один запит, інакше `503 BUSY`. `logs.html` читає журнал лише так — весь файл (до 1 МБ) одним запитом вішав контролер |
+| GET | `/api/log/page?…&file=debug_РРММДД_ГГХХСС.csv` | S3 з 2.1.11: те саме з архіву журналу після ротації (інші імена — `400`, немає — `404`). Коли фільтр на `logs.html` сягає раніше за початок `debug.csv`, сторінка дочитує архіви тими самими сторінками |
+| GET | `/api/log/archives` | S3 з 2.1.11: імена архівів журналу, новіші першими (`["debug_261222_125022.csv"]`) |
 
 ## Зовнішні REST-пристрої (`extdata.cpp`)
 
 | Метод | Шлях | Опис |
 |---|---|---|
 | POST | `/api/data[?addr=N]` | Пакет від зовнішнього пристрою: будь-який JSON до 3072 Б (`REST_BODY_MAX`). `addr` — латиниця/цифри до 8 символів, без нього `1` (REST_100, сенсор-хаб). Токен — заголовок `X-Token` або `?token=`. Відповіді: **200** прийнято; **401** на картці пристрою заданий токен, а прийшов інший; **413** завеликий; **400** погана `addr`; **503** попередній пакет ще не розібрано |
+| GET | `/api/gpio` | S3 2.3.0+: вільні виводи плати J5/J6 — `{"pins":[{p,c,ad,adc,m,pull,inv,bootOff,deb,k,b,u,key,v?,volts?}]}`: `p` — GPIO, `c` — роз'єм, `ad` — є й на перехіднику adapter-s3, `adc` — можна аналоговий (GPIO5, 6, 7); `m` 0 вимкнено / 1 вхід / 2 вихід / 3 аналоговий; `pull` 0 до 3,3 В / 1 до GND / 2 без; `v` — поточне значення (вихід — рівень на виводі), `volts` — напруга аналогового |
+| POST | `/api/gpio` | Зберегти карту `{"pins":[{p,m,pull?,inv?,deb?,bootOff?,k?,b?,u?,name?}]}` → `/gpio_map.json`, назви → `/labels.json`; loop task за ~1 с застосовує виводи й доповнює `GPIO_101` у `devices.json` (параметри / керування `gpioN`). **400** невідомий вивід, аналоговий не на АЦП1, одиниці > 8 символів; **507** немає слотів кешу |
 | GET | `/api/rest/sample?dev=ID` | Останній зразок пакета пристрою (`/rest_sample_<addr>.json`) як є; **404** `{"error":"no sample"}`, якщо ще не надходив |
 | POST | `/api/rest/sample/refresh?dev=ID` | Записати наступний пакет як новий зразок |
 | GET | `/api/rest/map?dev=ID` | Обрані параметри: `{"maxParams":24,"otherParams":N,"params":[{dev,name,path,label,type,err?}]}` (`otherParams` — обрані в інших REST-пристроях) |
@@ -147,6 +152,14 @@ FTP-сервер (`setupftp`) — окремий доступ до файлів,
 | GET | `/api/node/ota/status` | `{"ota":{"node":5,"state":"waiting"/"downloading"} або null,"info":{"node":5} або null}` |
 | GET | `/api/node/fw?t=<токен>` | Віддача `.bin` вузлу (одноразово, заголовок `x-MD5`) |
 
+**Explore** (`explore.cpp`, S3 2.1.7; [`ESPNOW-PROTOCOL.md`](ESPNOW-PROTOCOL.md), розд. 4б). Без PIN, як і
+`/api/device/save`. Поради рахує `provisioning.html`, застосовує через `/api/device/save` (`viaId`).
+
+| Метод | Шлях | Опис |
+|---|---|---|
+| POST | `/api/explore/start` / `finish` / `abort` | Почати (реле входять у режим, далі по 5 опитувань) / зібрати звіти / перервати |
+| GET | `/api/explore/state` | `phase` (`idle`/`join`/`ping`/`listen`/`collect`/`stop`/`done`), `ping` %, `relays` (`id`, `name`, `via`, `ver`, `old`, `joined`, `reported`, `pinged`, `hear` — кого чує реле: `id` 0 — контролер, `avg`, `best`, `n`), `sensors` (`heard`, `rssi` — напряму, `copies` — реле, що переслали), `ctl` — кого чує контролер |
+
 **OTA Клавдії** (`voice_ota.cpp`): образ на контролері, нода питає сама раз на хвилину. На ESP32-S3 образ у флеш не вміщається — Клавдію оновлюють з її власної сторінки.
 
 | Метод | Шлях | Опис |
@@ -169,7 +182,7 @@ FTP-сервер (`setupftp`) — окремий доступ до файлів,
 | POST | `/api/apps/delete` | Видалити застосунок |
 | POST | `/api/settings/set` | Змінити налаштування одного застосунку: `{ "id": …, …поля preset/weather }` → `handleAppSettings`; `404 NOT_FOUND` — немає такого `id`. Дозволено CORS (сторінка іншого контролера). S3 з 2.0.1: задана термостата `{ "id", "base", "nbase" }` (5–30 °C; вікно застосунку на головній) — пише `weather.base/nbase/hyst` і дзеркальні межі `preset` (задана ∓ гістерезис); `503 BUSY` — файл зайнятий. Статус термостата (`/api/apps/status`) віддає поточні `base`/`nbase` |
 | GET | `/api/apps/display` | Дані для рендеру карток на головній |
-| GET | `/api/apps/status` | Поточний стан кожного застосунку (диспетчер `handleAppByType`). З 1.1.109 `say: true` — Клавдії можна озвучити зміну OK ↔ WARN (`alert.klavdia`, і нічний фільтр не забороняє). Для `value_control` з 1.1.110 `status` — стан після затримок тривоги й норми, `meta` — рядок на кожен вхід умови |
+| GET | `/api/apps/status` | Поточний стан кожного застосунку (диспетчер `handleAppByType`). З 1.1.109 `say: true` — Клавдії можна озвучити зміну OK ↔ WARN (`alert.klavdia`, і нічний фільтр не забороняє). Для `value_control` з 1.1.110 `status` — стан після затримок тривоги й норми, `meta` — рядок на кожен вхід умови (умова «час доби» рядка не має). `localtime` — годинник контролера (`hour`, S3 2.1.0 `min`) |
 | GET | `/api/apps/cache` | Дамп кешу значень (`ValueEntry[]`) |
 | GET | `/api/apps/ctrlcache` | Дамп кешу керувань (`ControlEntry[]`) |
 | GET | `/api/apps/history` | Історія значень застосунків (`log.csv`): `?key=&date=today\|ДДММРР`, chunked-потік |
@@ -179,10 +192,30 @@ FTP-сервер (`setupftp`) — окремий доступ до файлів,
 | GET | `/api/controls/list` | Усі доступні керування |
 | POST | `/api/controls/set` | Встановити стан керування: `{ "key": <uint32>, "value": <int> }` → `setControlValue(…, force)`: ручна команда надсилається й тоді, коли значення не змінилось (пристрій міг вимкнутись сам) |
 | GET/POST | `/api/application/config` | Конфіг сторінки застосунків (`web_server.cpp`) |
-| GET | `/api/webhook?app=<id>` | ESP32-S3 (з 2.0.1): вебхук застосунку `{url, method, type, body, header}` з `/webhooks.json`; секрети приховано `•••` (токен бота Telegram, параметри адреси `key`/`token`/`secret`/`pass`/`sig`, значення заголовка); вебхука немає — `{}` (`webhook.cpp`) |
-| POST | `/api/webhook/save` | `{app, url, method: POST\|GET, type: json\|form\|text, body (≤ 512 Б), header}`; поле, що дорівнює прихованому збереженому, лишає збережене; порожня `url` прибирає вебхук. Заміна через tmp + `sdReplaceFile` під `SdLock`. Без PIN, як застосунки |
-| POST / GET | `/api/webhook/test` | POST — ті самі поля + `name`, `text`, `v[]` (тестові значення): головний цикл надсилає запит один раз; GET — `{state: idle\|wait\|done\|error, code}` |
+| — | `/api/webhook*` | ESP32-S3 2.0.1–2.1.x: вебхук застосунку. З 2.2.0 прибрано: вебхук — канал сторінки сповіщень; `/webhooks.json` прочитало лише перенесення 2.2.0 |
 
+---
+
+## Сповіщення (`notify.cpp`, ESP32-S3 з 2.2.0)
+
+Сторінка `notify.html`: сповіщення бере до 8 джерел (тривога / норма застосунку, «Керування пристроєм» увімкнено / вимкнено, системні `sys:start`, `sys:batt`, `sys:nodata`) і шле в до 8 каналів. Файли: `/notifications.json`, `/channels.json`, секрети каналів — `/channel_keys.json`. Ліміти: 32 сповіщення, 8 каналів, тексти до 200 символів. Доставка — черга в головному циклі, повтор до 10 хв. Перенесення старих налаштувань (`apps.json → alert`, `/webhooks.json`, бот Telegram) було лише в 2.2.0, у 2.2.1 його немає. `apps.json → alert` лишається: id тривоги й власне опитування Клавдії.
+
+| Метод | Шлях | Опис |
+|---|---|---|
+| GET | `/api/notify/list` | `{notifs:[{slot, name, src[], ch[], at, nt, vt, aw, nw, normal, night, morning, rep}]}` |
+| POST | `/api/notify/save` | Одне сповіщення (без `slot` або вільний — нове). Перевірки: назва, ≤ 8 джерел і каналів, тексти ≤ 200 символів, `rep` 0 або 1…1440 хв → `{status, slot}`; 507 — уже 32 |
+| POST | `/api/notify/del` | `{slot}` |
+| POST | `/api/notify/dropsrc` | `{app}` — застосунок видалено: сповіщення, де він єдине джерело, прибрати, з решти — прибрати це джерело |
+| POST | `/api/notify/test` | Чернетка сповіщення (ті самі поля): надсилається раз із позначкою «(перевірка)»; результат — `/api/notify/log` |
+| GET | `/api/notify/active` | Тривоги, що тривають: `[{id, app, name, since, first, acked, silent, notifs[], rep}]` |
+| POST | `/api/notify/ack` | `{id}` або `{all:true}` — «Прийнято»: зупинити повтори |
+| GET | `/api/notify/log` | Останні 50 доставок (ОЗП): `[{t, n, c, r, k, a}]` — час, сповіщення, канал, результат (код HTTP; 1 — звук поставлено; -2 немає з'єднання, -3 каналу немає, -4 не доставлено за 10 хв, -5 Viber відмовив, -6 канал не налаштовано), вид (0 тривога, 1 норма, 2 повтор, 3 перевірка, 4 увімкнено, 5 вимкнено, 6 вранці), спроб |
+| GET | `/api/notify/channels` | `{channels:[{id, type: tg\|viber\|sound\|voice\|hook, name, …, code?, ts?}]}`; токени → `•••`, секрети в адресі й заголовку вебхука приховано |
+| POST | `/api/notify/channel/save` | **PIN** (`?token=`). Один канал; токен `•••` або порожній лишає збережений |
+| POST | `/api/notify/channel/del` | **PIN**. `{id}`; канал прибирається і зі сповіщень |
+| POST | `/api/notify/channel/test` | `{id, name, aw?}` — пробне повідомлення в один канал |
+| POST / GET | `/api/notify/viber` | POST **PIN** `{token, hook, id?}`: головний цикл реєструє вебхук (`set_webhook`) і читає канал (`get_account_info`); GET — `{state, name, from, subs, error}` |
+| POST | `/api/notify/findchat` | **PIN** `{token, id?}`: «Знайти чат» ботом каналу; стан — `GET /api/telegram/findchat` |
 ---
 
 ## Пристрої та провізія (`server_device_provision.cpp`)
@@ -190,7 +223,8 @@ FTP-сервер (`setupftp`) — окремий доступ до файлів,
 | Метод | Шлях | Опис |
 |---|---|---|
 | GET | `/api/devices/list` | Провізовані пристрої — `devices.json` потоком, як є |
-| POST | `/api/device/save` | Оновити пристрій: `id` + будь-які з `name`, `devicetype`, `application`, `pollInterval`, `viaId`, `absentMin` (BLE-мітка; 0 — прибрати), `battThr` (поріг заміни батареї, В; 0 — не стежити) і `battChem` (`alk3`/`li3`/`nimh3`/`custom`, для сторінки) — 1.1.98 |
+| POST | `/api/device/save` | Оновити пристрій: `id` + будь-які з `name`, `devicetype`, `application`, `pollInterval`, `viaId`, `absentMin` (BLE-мітка; 0 — прибрати), `battThr` (поріг заміни батареї, В; 0 — не стежити) і `battChem` (`alk3`/`li3`/`nimh3`/`custom`, для сторінки) — 1.1.98. S3 2.1.0: `labels` `{"key1": "Машина", …}` — назви параметрів (порожня — прибрати; `507` — місця немає, до 32) і `keyFree` — біти слотів ключниці, які звільнити (додаються до тих, що вже чекають) |
+| GET | `/api/labels` | S3 2.1.0: назви параметрів від користувача `{"labels": {"<ключ параметра>": "назва"}}` (`/labels.json`) |
 | POST | `/api/devices/delete` | Видалити пристрій |
 | GET | `/api/device-types` | Типи пристроїв (`device_types.json`) |
 | GET | `/api/link/stats` | Якість зв'язку ESP-NOW / BLE з ОЗП: `{"links":[{addr, rssi, min, avg, seen, answered, polls, miss}]}` — `rssi`/`min`/`avg` дБм за останні 8 пакетів, `seen`/`answered` — секунд тому (`null` — не було), `polls`/`miss` — останні опитування ESP-NOW і скільки без відповіді |

@@ -59,6 +59,8 @@ FIXED = {
     "J1": ("F", 90, 50.6, 8.55, "box"),
     "J3": ("F", 90, 50.6, 27.05, "box"),
     "J2": ("F", 90, 50.6, 40.55, "box"),
+    # гачки ключниці (рев. G) — ліворуч від ESP, між герконом SW2 і виводами U2
+    "J4": ("F", 90, 8.6, 9.6, "box"),
     # під ESP: C4, кнопки, C2
     "C4": ("F", 0, 2.8, 38.3, "box"),
     "SW1": ("F", 0, 14.6, 40.9, "box"),
@@ -72,7 +74,7 @@ FIXED = {
 REF_AT = {
     "BT1": (0, -3.0, 0), "BT2": (0, -3.0, 0), "BT3": (0, -3.0, 0),
     "SW2": (0, 0, 90), "SW4": (0, 0, 90),
-    "J1": (-4.6, 0, 90), "J3": (-4.6, 0, 90), "J2": (-4.6, 0, 90),
+    "J1": (-4.6, 0, 90), "J3": (-4.6, 0, 90), "J2": (-4.6, 0, 90), "J4": (4.4, 0, 90),
     "C4": (-2.8, -2.6, 0), "C2": (0, -3.4, 0),
     "SW1": "above", "SW3": "above",
     "TP1": (0, -2.4, 0), "TP2": (0, -2.4, 0),
@@ -84,6 +86,9 @@ HINT = {
     "C3": ("U5", "5"), "C10": ("U5", "5"), "C9": ("U5", "1"),
     "C5": ("U3", "6"), "C1": ("U1", "1"), "C16": ("J3", "1"), "C11": ("U2", "2"),
 }
+# блок ключниці (рев. G) — окремою групою на звороті під касетами BT2/BT3, щоб не розсувати решту
+KEYS = ["R42", "R43", "R44", "R45", "R46", "R47", "R48", "R49", "D9", "D10", "D11", "D12", "U6", "C18"]
+ZONE = {r: ("B", 6.0, 63.0, 52.0, 80.0) for r in KEYS}     # бік, x1, y1, x2, y2 (від кута плати)
 SIDE_PENALTY = {"F": 0.0, "B": 0.5}        # мм «штрафу» за бік (верх трохи кращий — менше перехідних)
 NET_W = {"GND": 0.0, "VCC": 0.25, "Power": 0.25}
 
@@ -111,6 +116,11 @@ def read_netlist():
     for name, body in re.findall(r'\(net \(code "?\d+"?\) \(name "([^"]*)"\)((?:\s*\(node[^\n]*\))+)', t):
         for ref, pin in re.findall(r'\(ref "([^"]+)"\) \(pin "([^"]+)"\)', body):
             nets[(ref, pin)] = name
+    # «не ставити» зі схеми — у нетліст не потрапляє, тож читаємо символи прямо
+    sch = open(os.path.join(PRJ, NAME + ".kicad_sch"), encoding="utf-8").read()
+    for m in re.finditer(r'\(dnp yes\).*?\(property "Reference" "([^"]+)"', sch, re.S):
+        if m.group(1) in comps:
+            comps[m.group(1)]["dnp"] = True
     return comps, nets
 
 
@@ -178,6 +188,7 @@ def main():
         fp.SetReference(ref)
         fp.SetValue(c["value"])
         fp.SetPath(pcbnew.KIID_PATH("/" + c["uuid"]))
+        fp.SetDNP(bool(c.get("dnp")))
         board.Add(fp)
         for pad in fp.Pads():
             n = nets.get((ref, pad.GetNumber()))
@@ -295,7 +306,13 @@ def main():
         # сітка 0,5 мм навколо цілі, від ближчих точок до дальших
         grid = sorted(((abs(BX + i * 0.5 - tx) + abs(BY + j * 0.5 - ty), BX + i * 0.5, BY + j * 0.5)
                        for i in range(int(BW / 0.5) + 1) for j in range(int(BH / 0.5) + 1)))
-        for side in ("F", "B"):
+        z = ZONE.get(ref)
+        if z:
+            tx = min(max(tx, BX + z[1]), BX + z[3])
+            ty = min(max(ty, BY + z[2]), BY + z[4])
+            grid = sorted(((abs(BX + i * 0.5 - tx) + abs(BY + j * 0.5 - ty), BX + i * 0.5, BY + j * 0.5)
+                           for i in range(int(BW / 0.5) + 1) for j in range(int(BH / 0.5) + 1)))
+        for side in ((z[0],) if z else ("F", "B")):
             for rot in (0, 90):
                 set_side_rot(fp, side, rot)
                 fp.SetPosition(pcbnew.VECTOR2I(0, 0))
@@ -306,6 +323,9 @@ def main():
                     if best and d >= best[0]:
                         break
                     box = Box(cx - w / 2, cy - h / 2 - REF_H, cx + w / 2, cy + h / 2)
+                    if z and not (box.x1 >= BX + z[1] and box.y1 >= BY + z[2] and box.x2 <= BX + z[3]
+                                  and box.y2 <= BY + z[4]):
+                        continue
                     if free(side, box):
                         best = (d, side, rot, cx, cy)
                         break

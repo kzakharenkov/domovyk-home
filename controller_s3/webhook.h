@@ -4,28 +4,18 @@
 #include <Arduino.h>
 
 // ============================================================
-// Вебхук застосунку (з 2.0.1): на подію застосунку — HTTP-запит на адресу користувача.
-// Налаштування — /webhooks.json, за id застосунку (окремо від apps.json: адреса й шаблон —
-// сотні байтів, а застосунки розбираються маленьким документом):
-//   {"hooks":[{"app":"vc_17...","url":"https://…","method":"POST","type":"json","body":"…","header":"…"}]}
-// Подія: застосунок із тривогою — тривога / норма (state alert|normal, разом зі сповіщенням,
-// але й уночі — ніч вирішує приймач); «Керування пристроєм» — вихід увімкнено / вимкнено (on|off).
+// Підстановки й приховування секретів для HTTP-запитів сповіщень (з 2.2.0 — допоміжне для notify.cpp;
+// вебхук застосунку тепер — канал «Вебхук» на сторінці сповіщень, /webhooks.json лишається для відкату).
 // Шаблон вмісту й адреса — з підстановками {text} {name} {state} {ts} {night} {v1}…{v4},
-// екранування — за типом вмісту (JSON / форма / текст). Telegram — лише окремий випадок шаблону.
-// Доставка — у головному циклі, як Telegram: успіх — HTTP 2xx/3xx (Apps Script відповідає 302),
-// інакше повтор до 10 хв від події; час події ({ts}) — початковий.
+// екранування — за типом вмісту (JSON / форма / текст).
 // ============================================================
 
-#define WEBHOOKS_FILE        "/webhooks.json"
 #define WH_URL_MAX           400
 #define WH_BODY_MAX          512     // шаблон вмісту
 #define WH_HEADER_MAX        200
-#define WH_QUEUE_SIZE        6
-#define WH_RETRY_WINDOW_MS   (10UL * 60UL * 1000UL)
-#define WH_RETRY_GAP_MS      30000UL
 #define WH_TIMEOUT_MS        10000UL
 #define WH_VARS              4       // {v1}…{v4}
-#define WH_APPID_MAX         48      // id застосунку: «value_control_1780995129101» — 27
+#define WH_MASK              "•••"
 
 // Значення для підстановок
 struct WebhookVars
@@ -41,10 +31,11 @@ struct WebhookVars
 // Підстановки в рядку; enc: 0 — як є, 1 — JSON-рядок (без лапок), 2 — для адреси (urlencode)
 String webhookExpand(const char* tpl, const WebhookVars& vars, uint8_t enc);
 
-// Подія застосунку: зібрати запит за його налаштуванням (якщо є) і поставити в чергу.
-// Лише з головного циклу (читає /webhooks.json)
-void webhookFire(const char* appId, const WebhookVars& vars);
+// Секрети в адресі (токен бота /bot<id>:<секрет>/, параметри key/token/secret/pass/sig) і заголовку — «•••»
+String webhookMaskUrl(const String& url);
+String webhookMaskHeader(const String& h);
+// Поле зі сторінки: приховане збережене значення → збережене
+String webhookUnmask(const String& incoming, const String& stored, String (*mask)(const String&));
 
-void webhookProcess();       // головний цикл: надсилання й повтори, стеження за «Керуванням пристроєм»
-void webhookAppsChanged();   // apps.json змінено — перечитати, за чим стежити
-void setupWebhookApi();      // GET /api/webhook, POST /api/webhook/save, /api/webhook/test, GET /api/webhook/test
+// https://host[:port]/path?query → частини; false — адреса не http(s)
+bool webhookSplitUrl(const String& url, bool& https, String& host, uint16_t& port, String& path);

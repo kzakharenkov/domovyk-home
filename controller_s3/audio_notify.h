@@ -8,6 +8,15 @@
 #define AUDIO_DMA_BUFS 4               // DMA-буфери I2S: кількість
 #define AUDIO_DMA_BYTES 1024           // і розмір кожного (кратний 4)
 #define AUDIO_MIN_HEAP_BLOCK 10000   // мін. суцільний блок heap для старту WAV
+#define AUDIO_PIN_BCLK 3
+#define AUDIO_PIN_LRC  8
+#define AUDIO_PIN_DOUT 1
+
+// Хто зараз тримає I2S: сповіщення (WAV з loop()) чи голос Клавдії (voice_out.cpp, своя задача)
+#define AUDIO_OWNER_WAV   1
+#define AUDIO_OWNER_VOICE 2
+bool audioClaimI2s(uint8_t who);     // true — I2S вільний і тепер наш
+void audioReleaseI2s(uint8_t who);
 
 typedef struct
 {

@@ -5,6 +5,7 @@
 #include "esp_attr.h"
 #include <algorithm>
 #include "heap_guard.h"
+#include "voice_out.h"
 #include "debug_log.h"
 #include "audio_notify.h"
 #include "notification.h"
@@ -96,6 +97,7 @@ static bool restartSafe()
 {
     return timeIsValid &&
            !isAudioRunning() &&
+           !voiceOutActive() &&
            !otaAuthorized &&
            !wifiClientBusy &&
            !nodeOtaBusy();

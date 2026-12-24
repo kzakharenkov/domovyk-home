@@ -35,13 +35,14 @@ The web server is `ESPAsyncWebServer` (port 80); it starts in the `SYNC_TIME` st
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/info` | Firmware version, uptime, heap, Wi-Fi, time; `battLow` — how many sensors have a battery below their threshold (1.1.98, the red battery on the main page) |
+| GET | `/api/info` | Firmware version, uptime, heap, Wi-Fi, time; `battLow` — how many sensors have a battery below their threshold (1.1.98, the red battery on the main page); `alerts` — S3 2.2.0+: alerts that last (the bell in the menu; no field — no notifications page) |
 | GET | `/api/system/memory` | No token. Memory status for the "add" pages (`memory_status.cpp`): `cacheUsed`/`cacheReserved`/`cacheMax` — value cache slots; `free`, `largest`, `minFree` — heap now and the minimum since start; `medianFree`/`medianLargest` — median over 30 min; `heapRestarts24h`; `staticWaiting`/`staticServed`/`staticBusy` — the static file queue (1.1.99: waiting now, served, gave up with 503), `lowMemRejects` — rejected by the low-memory guard, `otaRejects` — rejected during OTA (1.1.101), `staticStalls` — queue owners closed for no progress; `level` 0/1/2 = 🟢/🟡/🔴 (🔴: median largest < 32 KB or ≥ 2 memory restarts in 24 h; 🟡: median largest or free < 40 KB or 1 restart) |
 | POST | `/api/restart` | Restart (only after a PIN login; done from `loop()` so the response gets out first) |
 | GET | `/api/settings` | Read `settings.json` |
 | POST | `/api/settings` | Write `settings.json` (night/day mode, coordinates) |
 | POST | `/api/setup/location` | First-login wizard (PIN): `{tz, lat, lon}` — POSIX time zone and coordinates rounded to 0.01° (~1 km) |
 | GET/POST | `/api/security/settings` | Read/write `security_settings.json` (Wi-Fi, PIN, tokens; S3: `security.allow_custom_fw` — OTA of unsigned firmware) — `securityApi.cpp` |
+| POST | `/api/tg/send` | A message to the Telegram chat from Klavdia (2.0.4, S3 only; no PIN): body `{"text"}` up to 1000 characters, at most 10 per hour. `200 {"ok":true}` — queued (the main loop sends it); `400 no_text`/`bad_json`, `413 too_long`, `429 rate`, `503 no_telegram`/`busy` (queue full). The sender's IP goes to the log |
 | GET/POST | `/api/telegram/findchat` | "Find chat" without the cloud (1.1.97): POST (body `{"token"}` — a token not saved yet; empty — the saved one) starts one `getUpdates` from the main loop; GET → `{"state":"idle|wait|done|error","error"?,"chats":[{"id","name"}]}` (`id` as a string) |
 
 ## Logging (`web_server.cpp`)
@@ -54,12 +55,16 @@ The web server is `ESPAsyncWebServer` (port 80); it starts in the `SYNC_TIME` st
 | GET | `/api/log/disableAll` | Disable all tags |
 | GET | `/api/log/output?...` | Switch output (Serial/file) |
 | GET | `/api/log/page?before=N` / `?from=N` `[&size=S]` | A page of `debug.csv` (since 1.1.69): `before` — S bytes before offset N (without N — the tail), `from` — from N to the end; S ≤ 32768, 16384 by default. The bounds are in the `X-Log-Start` / `X-Log-End` / `X-Log-Size` headers; the page itself trims a cut line. One request at a time, otherwise `503 BUSY`. `logs.html` reads the log only this way — the whole file (up to 1 MB) in one request used to hang the controller |
+| GET | `/api/log/page?…&file=debug_YYMMDD_HHMMSS.csv` | S3 since 2.1.11: the same from a rotated log archive (other names — `400`, missing — `404`). When a filter on `logs.html` reaches back past the start of `debug.csv`, the page reads the archives in the same pages |
+| GET | `/api/log/archives` | S3 since 2.1.11: log archive names, newest first (`["debug_261222_125022.csv"]`) |
 
 ## External REST devices (`extdata.cpp`)
 
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/data[?addr=N]` | A packet from an external device: any JSON up to 3072 bytes (`REST_BODY_MAX`). `addr` — Latin letters/digits up to 8 characters, `1` if missing (REST_100, the sensor hub). Token — the `X-Token` header or `?token=`. Responses: **200** accepted; **401** the device card has a token and a different one came; **413** too large; **400** bad `addr`; **503** the previous packet is not parsed yet |
+| GET | `/api/gpio` | S3 2.3.0+: free board pins J5/J6 — `{"pins":[{p,c,ad,adc,m,pull,inv,bootOff,deb,k,b,u,key,v?,volts?}]}`: `p` — GPIO, `c` — connector, `ad` — also on the adapter-s3, `adc` — analog allowed (GPIO5, 6, 7); `m` 0 off / 1 input / 2 output / 3 analog; `pull` 0 to 3.3 V / 1 to GND / 2 none; `v` — current value (output — pin level), `volts` — analog voltage |
+| POST | `/api/gpio` | Save the pin map `{"pins":[{p,m,pull?,inv?,deb?,bootOff?,k?,b?,u?,name?}]}` → `/gpio_map.json`, names → `/labels.json`; the loop task re-applies pins and completes `GPIO_101` in `devices.json` (`gpioN` params / controls) within ~1 s. **400** unknown pin, analog off ADC1, units > 8 characters; **507** no cache slots |
 | GET | `/api/rest/sample?dev=ID` | The device's last packet sample (`/rest_sample_<addr>.json`) as is; **404** `{"error":"no sample"}` if none has arrived yet |
 | POST | `/api/rest/sample/refresh?dev=ID` | Store the next packet as the new sample |
 | GET | `/api/rest/map?dev=ID` | Chosen parameters: `{"maxParams":24,"otherParams":N,"params":[{dev,name,path,label,type,err?}]}` (`otherParams` — chosen in other REST devices) |
@@ -145,6 +150,14 @@ Protocol — [`ESPNOW-PROTOCOL.md`](ESPNOW-PROTOCOL.md), section 8. All except `
 | GET | `/api/node/ota/status` | `{"ota":{"node":5,"state":"waiting"/"downloading"} or null,"info":{"node":5} or null}` |
 | GET | `/api/node/fw?t=<token>` | Serves the `.bin` to the node (one time only, `x-MD5` header) |
 
+**Explore** (`explore.cpp`, S3 2.1.7; [`ESPNOW-PROTOCOL.md`](ESPNOW-PROTOCOL.md), section 4b). No PIN, like
+`/api/device/save`. Recommendations are computed by `provisioning.html`; it applies them with `/api/device/save` (`viaId`).
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/api/explore/start` / `finish` / `abort` | Start (relays join, then 5 polls each) / collect the reports / stop |
+| GET | `/api/explore/state` | `phase` (`idle`/`join`/`ping`/`listen`/`collect`/`stop`/`done`), `ping` %, `relays` (`id`, `name`, `via`, `ver`, `old`, `joined`, `reported`, `pinged`, `hear` — whom the relay hears: `id` 0 = the controller, `avg`, `best`, `n`), `sensors` (`heard`, `rssi` — heard directly, `copies` — relays that forwarded it), `ctl` — whom the controller hears |
+
 **Klavdia OTA** (`voice_ota.cpp`): the image is stored on the controller, the node asks for it itself once a minute. On the ESP32-S3 the image does not fit in flash: update Klavdia from her own page.
 
 | Method | Path | Description |
@@ -167,7 +180,7 @@ Protocol — [`ESPNOW-PROTOCOL.md`](ESPNOW-PROTOCOL.md), section 8. All except `
 | POST | `/api/apps/delete` | Delete an app |
 | POST | `/api/settings/set` | Change the settings of one app: `{ "id": …, …preset/weather fields }` → `handleAppSettings`; `404 NOT_FOUND` — no such `id`. CORS allowed (a page of another controller). S3 from 2.0.1: thermostat setpoint `{ "id", "base", "nbase" }` (5–30 °C; the home-page app window) — writes `weather.base/nbase/hyst` and the mirrored `preset` limits (setpoint ∓ hysteresis); `503 BUSY` — the file is busy. The thermostat status (`/api/apps/status`) gives the current `base`/`nbase` |
 | GET | `/api/apps/display` | Data for rendering the cards on the main page |
-| GET | `/api/apps/status` | Current state of every app (the `handleAppByType` dispatcher). Since 1.1.109 `say: true` — Klavdia may speak the app's change OK ↔ WARN (`alert.klavdia` and the night filter allows it). For `value_control` since 1.1.110 `status` is the state after the alarm/normal delays, `meta` — a row per condition input |
+| GET | `/api/apps/status` | Current state of every app (the `handleAppByType` dispatcher). Since 1.1.109 `say: true` — Klavdia may speak the app's change OK ↔ WARN (`alert.klavdia` and the night filter allows it). For `value_control` since 1.1.110 `status` is the state after the alarm/normal delays, `meta` — a row per condition input (a time-of-day condition has no row). `localtime` — the controller clock (`hour`, S3 2.1.0 `min`) |
 | GET | `/api/apps/cache` | Dump of the value cache (`ValueEntry[]`) |
 | GET | `/api/apps/ctrlcache` | Dump of the control cache (`ControlEntry[]`) |
 | GET | `/api/apps/history` | App value history (`log.csv`): `?key=&date=today\|DDMMYY`, chunked stream |
@@ -177,10 +190,30 @@ Protocol — [`ESPNOW-PROTOCOL.md`](ESPNOW-PROTOCOL.md), section 8. All except `
 | GET | `/api/controls/list` | All available controls |
 | POST | `/api/controls/set` | Set a control state: `{ "key": <uint32>, "value": <int> }` → `setControlValue(…, force)`: a manual command is sent even when the value has not changed (the device may have switched itself off) |
 | GET/POST | `/api/application/config` | Config of the apps page (`web_server.cpp`) |
-| GET | `/api/webhook?app=<id>` | ESP32-S3 (2.0.1+): the app's webhook `{url, method, type, body, header}` from `/webhooks.json`; secrets are masked `•••` (Telegram bot token, `key`/`token`/`secret`/`pass`/`sig` URL parameters, header value); no webhook → `{}` (`webhook.cpp`) |
-| POST | `/api/webhook/save` | `{app, url, method: POST\|GET, type: json\|form\|text, body (≤ 512 B), header}`; a field equal to its masked stored value keeps the stored value; empty `url` removes the webhook. Replaced via tmp + `sdReplaceFile` under `SdLock`. No PIN, like the apps |
-| POST / GET | `/api/webhook/test` | POST — the same fields + `name`, `text`, `v[]` (test values): the main loop sends the request once; GET — `{state: idle\|wait\|done\|error, code}` |
+| — | `/api/webhook*` | ESP32-S3 2.0.1–2.1.x: the app's webhook. Removed in 2.2.0: a webhook is now a channel of the notifications page; `/webhooks.json` was read once by the 2.2.0 migration |
 
+---
+
+## Notifications (`notify.cpp`, ESP32-S3 2.2.0+)
+
+The notifications page `notify.html`: a notification takes up to 8 sources (an app's alert / normal, `device_control` on / off, system `sys:start`, `sys:batt`, `sys:nodata`) to up to 8 channels. Files: `/notifications.json`, `/channels.json`, channel secrets in `/channel_keys.json`. Limits: 32 notifications, 8 channels, texts up to 200 characters. Delivery: a queue in the main loop, retries for up to 10 min. 2.2.0 migrated the old settings (`apps.json → alert`, `/webhooks.json`, the Telegram bot) on its first start; 2.2.1 has no migration. `apps.json → alert` stays: the alert id and Klavdia's own polling.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/notify/list` | `{notifs:[{slot, name, src[], ch[], at, nt, vt, aw, nw, normal, night, morning, rep}]}` |
+| POST | `/api/notify/save` | One notification (no `slot` or a free one — new). Checks: name, ≤ 8 sources and channels, texts ≤ 200 characters, `rep` 0 or 1…1440 min → `{status, slot}`; 507 — 32 notifications already |
+| POST | `/api/notify/del` | `{slot}` |
+| POST | `/api/notify/dropsrc` | `{app}` — the app is deleted: notifications where it is the only source are removed, the others lose this source |
+| POST | `/api/notify/test` | A draft notification (same fields): sent once with a "(test)" mark; result in `/api/notify/log` |
+| GET | `/api/notify/active` | Alerts that last: `[{id, app, name, since, first, acked, silent, notifs[], rep}]` |
+| POST | `/api/notify/ack` | `{id}` or `{all:true}` — "Acknowledged": stop the repeats |
+| GET | `/api/notify/log` | The last 50 deliveries (RAM): `[{t, n, c, r, k, a}]` — time, notification, channel, result (HTTP code; 1 — sound queued; -2 no connection, -3 no such channel, -4 not delivered in 10 min, -5 Viber refused, -6 channel not set up), kind (0 alert, 1 normal, 2 repeat, 3 test, 4 on, 5 off, 6 morning), attempts |
+| GET | `/api/notify/channels` | `{channels:[{id, type: tg\|viber\|sound\|voice\|hook, name, …, code?, ts?}]}`; tokens → `•••`, secrets in a webhook URL and header are masked |
+| POST | `/api/notify/channel/save` | **PIN** (`?token=`). One channel; a token equal to `•••` or empty keeps the stored one |
+| POST | `/api/notify/channel/del` | **PIN**. `{id}`; the channel is also removed from the notifications |
+| POST | `/api/notify/channel/test` | `{id, name, aw?}` — a test message to one channel |
+| POST / GET | `/api/notify/viber` | POST **PIN** `{token, hook, id?}`: the main loop registers the webhook (`set_webhook`) and reads the channel (`get_account_info`); GET — `{state, name, from, subs, error}` |
+| POST | `/api/notify/findchat` | **PIN** `{token, id?}`: "Find chat" with the channel's bot; the status — `GET /api/telegram/findchat` |
 ---
 
 ## Devices and provisioning (`server_device_provision.cpp`)
@@ -188,7 +221,8 @@ Protocol — [`ESPNOW-PROTOCOL.md`](ESPNOW-PROTOCOL.md), section 8. All except `
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/devices/list` | Provisioned devices — `devices.json` streamed as is |
-| POST | `/api/device/save` | Update a device: `id` + any of `name`, `devicetype`, `application`, `pollInterval`, `viaId`, `absentMin` (BLE tag; 0 — remove), `battThr` (battery replacement threshold, V; 0 — do not monitor) and `battChem` (`alk3`/`li3`/`nimh3`/`custom`, for the page) — 1.1.98 |
+| POST | `/api/device/save` | Update a device: `id` + any of `name`, `devicetype`, `application`, `pollInterval`, `viaId`, `absentMin` (BLE tag; 0 — remove), `battThr` (battery replacement threshold, V; 0 — do not monitor) and `battChem` (`alk3`/`li3`/`nimh3`/`custom`, for the page) — 1.1.98. S3 2.1.0: `labels` `{"key1": "Car", …}` — parameter names (empty — remove; `507` — no room, up to 32) and `keyFree` — bits of key holder slots to free (added to those already waiting) |
+| GET | `/api/labels` | S3 2.1.0: user names of parameters `{"labels": {"<parameter key>": "name"}}` (`/labels.json`) |
 | POST | `/api/devices/delete` | Delete a device |
 | GET | `/api/device-types` | Device types (`device_types.json`) |
 | GET | `/api/link/stats` | ESP-NOW / BLE link quality from RAM: `{"links":[{addr, rssi, min, avg, seen, answered, polls, miss}]}` — `rssi`/`min`/`avg` in dBm over the last 8 packets, `seen`/`answered` — seconds ago (`null` — never), `polls`/`miss` — recent ESP-NOW polls and how many went unanswered |

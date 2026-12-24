@@ -181,8 +181,16 @@ summary{cursor:pointer;min-height:36px;display:flex;align-items:center;color:var
       <select id="voice" data-k="voice"></select>
       <label class="f" for="en" data-en="Reply language">Мова відповідей</label>
       <select id="en" data-k="en"><option value="0">Українська</option><option value="1">English</option></select>
+      <label class="f" for="style" data-en="Character">Характер</label>
+      <select id="style" data-k="style" data-num><option value="0" data-en="Plain">Звичайна</option><option value="1" data-en="With humour">З гумором</option><option value="2" data-en="Caring">Турботлива</option></select>
+      <label class="f" for="sfreq" data-en="How often">Як часто</label>
+      <select id="sfreq" data-k="sfreq" data-num><option value="0" data-en="Rarely (about every third answer)">Рідко (приблизно кожна третя відповідь)</option><option value="1" data-en="Every other answer">Через раз</option><option value="2" data-en="Every answer">Щоразу</option></select>
+      <p class="mut" data-en="Now and then one extra sentence in conversation, answers and news; commands, alerts, the alarm and reminders stay plain. By voice: «be serious», «be funny», «be caring».">Іноді одне речення понад суть — у розмові, відповідях і новинах; команди, тривоги, будильник і нагадування — без нього. Голосом: «будь серйозною», «будь веселою», «будь турботливою».</p>
       <label class="f" for="vol"><span data-en="Volume">Гучність</span> — <b id="volv"></b> %</label>
       <input type="range" id="vol" min="0" max="100" data-k="vol">
+      <div class="row"><div class="t"><span data-en="Speak through the controller speaker">Говорити через динамік контролера</span><div class="mut" data-en="replies, reminders, news and the alarm; short signals stay on her own speaker">відповіді, нагадування, новини й будильник; короткі сигнали — на своєму динаміку</div></div><label class="sw"><input type="checkbox" id="rspk" data-k="rspk"><i></i></label></div>
+      <div class="row"><div class="t"><span data-en="Speak app alerts herself">Промовляти тривоги застосунків</span><div class="mut" data-en="turn off if the controller already sends alerts to the «Klavdia — voice» channel, so she does not say them twice; «acknowledged» stops repeats">вимкніть, якщо контролер уже шле тривоги в канал «Клавдія — голос», щоб не казала двічі; «прийнято» зупиняє повтори</div></div><label class="sw"><input type="checkbox" id="aown" data-k="aown"><i></i></label></div>
+      <p class="mut" id="spkOut"></p>
     </div>
     <div class="card">
       <h3 data-en="Display">Дисплей</h3>
@@ -262,8 +270,11 @@ summary{cursor:pointer;min-height:36px;display:flex;align-items:center;color:var
     <div class="card">
       <h3 data-en="False wakes">Хибні спрацювання</h3>
       <p class="mut" data-en="1.2 s recordings before each “Klavdia” without a command. The computer collects them to retrain the word.">Записи по 1,2 с перед кожним «Клавдія» без команди. Забирає їх комп'ютер для дотренування слова.</p>
+      <div class="row"><div class="t"><span data-en="Keep false wakes">Зберігати хибні спрацювання</span><div class="mut" data-en="only if a computer collects them; up to 16, the oldest are replaced">лише якщо їх забирає комп'ютер; до 16, найстаріші витісняються</div></div><label class="sw"><input type="checkbox" id="fwk" data-k="fwk"><i></i></label></div>
       <div class="row"><div class="t" data-en="Recordings on the node">Записів на ноді</div><b id="fwn2"></b></div>
-      <button class="x" type="button" id="fwclr" data-en="Erase recordings">Стерти записи</button>
+      <div class="flex"><button type="button" id="fwshow" data-en="Show recordings">Показати записи</button>
+      <button class="x" type="button" id="fwclr" data-en="Erase recordings">Стерти записи</button></div>
+      <div id="fwlist"></div>
     </div>
     <div class="card">
       <h3 data-en="Access">Доступ</h3>
@@ -418,6 +429,7 @@ function fillForm(){
   let ti=0;THR.forEach((v,i)=>{if(Math.abs(v-c.thr)<Math.abs(THR[ti]-c.thr))ti=i});
   $('#thr').value=ti;thrMoved=false;
   $('#wx').checked=c.wx;
+  $('#spkOut').textContent=S.spkOut?L('Востаннє звук: ','Last sound: ')+S.spkOut:'';
   see={};S.see.forEach(s=>see[s.k]=s.v);
   labels();
 }
@@ -553,10 +565,22 @@ $('#fwup').onclick=async()=>{
     else m.textContent=msg(t);
   }catch(e){m.textContent=msg('net')}
 };
+// Перелік записів (1.2.16): послухати, завантажити WAV, прибрати один — справжні «Клавдії» в негатив не мають іти
+async function fwShow(){
+  let d;try{const r=await fetch('/api/fw',{cache:'no-store'});if(r.status===401){showLogin('login');return}d=await r.json()}catch(e){toast(msg('net'));return}
+  const it=(d.items||[]).slice().reverse();
+  $('#fwlist').innerHTML=it.length?it.map(x=>`<div class="row" style="flex-wrap:wrap;gap:6px;align-items:center">
+    <div class="t" style="flex:1 1 220px"><b>${esc(x.when)}</b> · p ${(+x.p).toFixed(2)} · ${esc(x.why)}<div class="mut">${esc(x.text||'—')}</div></div>
+    <audio controls preload="none" src="/api/fw/wav?n=${x.n}" style="height:32px;max-width:100%"></audio>
+    <a href="/api/fw/wav?n=${x.n}" download="fw_${x.n}.wav">WAV</a>
+    <button type="button" class="x" data-fwdel="${x.n}">${L('Прибрати','Remove')}</button></div>`).join(''):`<p class="mut">${L('Записів немає','No recordings')}</p>`;
+  $$('[data-fwdel]').forEach(b=>b.onclick=async()=>{const r=await fetch('/api/fw/del?n='+b.dataset.fwdel,{method:'POST'});if(r.ok){fwShow();load()}else toast(msg('net'))});
+}
+$('#fwshow').onclick=fwShow;
 let clrArm=0;
 $('#fwclr').onclick=async()=>{
   if(Date.now()-clrArm>4000){clrArm=Date.now();return toast(L('Натисніть ще раз, щоб стерти','Press again to erase'))}
-  clrArm=0;if(await api('/api/sys',{op:'fwclear'})){toast(L('Записи стерто','Recordings erased'));load()}
+  clrArm=0;if(await api('/api/sys',{op:'fwclear'})){toast(L('Записи стерто','Recordings erased'));$('#fwlist').innerHTML='';load()}
 };
 $('#pinb').onclick=async()=>{if(await api('/api/sys',{op:'pin',p1:$('#p1').value,p2:$('#p2').value})){$('#p1').value=$('#p2').value='';toast(L('PIN змінено','PIN changed'))}};
 let rstArm=0;

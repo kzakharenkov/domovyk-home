@@ -9,6 +9,8 @@
 extern bool wifiClientBusy;
 
 void processCloudSync();
+bool cloudWaitingReply();   // знімок відправлено, Apps Script ще думає — цикл іде далі (2.1.10)
+void cloudAbort();          // обрив Wi-Fi посеред обміну
 void writeCloudPayload(Print& out);
 void sendPostToGoogle();
 bool getControllerName(char* name, size_t size);

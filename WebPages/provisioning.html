@@ -177,8 +177,29 @@ label {
 #wizard input, #wizard select { width: 100%; min-height: 44px; font-size: 15px; }
 details.card > summary { cursor: pointer; font-weight: 600; color: #555; }
 
+/* ===== explore: хто кого чує (S3 2.1.7) ===== */
+#explore h2 { margin: 0 0 8px; font-size: 18px; }
+#explore p { margin: 6px 0; font-size: 14px; line-height: 1.45; color: #555; }
+.ex-row { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; padding: 6px 0; border-bottom: 1px solid #eee; }
+.ex-warn { border: 1px solid #ffcc80; background: #fffaf3; border-radius: 10px; padding: 10px 12px; font-size: 13px; line-height: 1.45; margin: 8px 0; }
+.ex-node { border: 1px solid #e0e0e0; border-radius: 10px; padding: 10px 12px; margin: 8px 0; font-size: 13px; color: #555; }
+.ex-node b.nm { font-size: 15px; color: #333; }
+.ex-rec { font-size: 14px; font-weight: 600; margin-top: 4px; }
+.ex-ask { border: 1px solid #b2dfdb; background: #f3fbfa; border-radius: 10px; padding: 10px; margin-top: 8px; font-size: 14px; }
+.ex-good { color: #2e7d32; } .ex-mid { color: #ef6c00; } .ex-bad { color: #c62828; } .ex-muted { color: #999; }
+
 /* батарея на картці пристрою */
 .batt { margin-top: 8px; font-size: 13px; }
+.keys { margin-top: 8px; font-size: 13px; }
+.keys table { width: 100%; border-collapse: collapse; }
+.keys td { padding: 3px 2px; vertical-align: middle; }
+.keys td:first-child { white-space: nowrap; color: #666; width: 1%; }
+.keys input { margin: 0; padding: 4px 6px; font-size: 13px; }
+.keys .st-on { color: #2e7d32; font-weight: 600; white-space: nowrap; }
+.keys .st-off { color: #c62828; font-weight: 600; white-space: nowrap; }
+.keys .st-free { color: #888; white-space: nowrap; }
+.keys .key-free { border: 0; background: none; color: #c62828; cursor: pointer; font-size: 18px; padding: 0 6px; min-width: 32px; min-height: 32px; }
+.keys .keys-warn { color: #e53935; font-size: 12px; margin-top: 4px; }
 .batt-row { display: flex; align-items: center; gap: 10px; }
 .batt-bar { flex: 1; height: 10px; background: #eceff1; border-radius: 5px; overflow: hidden; }
 .batt-bar div { height: 100%; }
@@ -206,6 +227,8 @@ details.card > summary { cursor: pointer; font-weight: 600; color: #555; }
 <div id="memBanner" class="mem-banner" style="display:none"></div>
 
 <div class="card" id="wizard"></div>
+
+<div class="card" id="explore" style="display:none"></div>
 
 <details class="card">
   <summary>Розширений пошук</summary>
@@ -589,6 +612,15 @@ function renderDevices() {
         </button>
       ` : ''}
 
+      ${d.interface === 'GPIO' ? `
+        <button class="btn" style="width:100%" onclick="location.href='gpio.html'">
+          <i class="fas fa-microchip"></i> Виводи плати
+        </button>
+        <div style="font-size:12px;color:#666">Вільні виводи J5, J6: входи, виходи, аналогові</div>
+      ` : ''}
+
+      ${d.devicetype == 5 ? keysHtml(d) : ''}
+
       ${d.interface === 'ESP' ? battHtml(d) : ''}
 
       ${lmkChanged ? `
@@ -695,6 +727,12 @@ async function saveDevice(id, btn) {
   const token = card.querySelector('.token');
   if (token) {
     payload.token = token.value.trim();
+  }
+
+  const keyNames = card.querySelectorAll('.key-name');
+  if (keyNames.length) {
+    payload.labels = {};
+    keyNames.forEach(i => { if (!i.disabled) payload.labels[i.dataset.p] = i.value.trim(); });
   }
 
   const chem = card.querySelector('.batt-chem');
@@ -832,14 +870,21 @@ const BATT_CHEM = {
   nimh3: { name: 'Акумулятори NiMH × 3', thr: 3.45 }
 };
 let battVals = {};   // id пристрою → напруга, В
+let keyVals = {};    // ключниця: id пристрою → { key1: 0/1, …, val2: зайняті слоти }
+let paramLabels = {};   // ключ параметра → назва від користувача (/api/labels, з 2.1.0)
 
 async function loadBattValues() {
   try {
     const j = await fetch('/api/values/list').then(r => r.json());
     battVals = {};
+    keyVals = {};
     (j.values || []).forEach(v => {
       if (v.param === 'val1' && v.valid && v.value > 0.5) battVals[v.deviceId] = v.value;
+      if (v.valid && (/^key[1-8]$/.test(v.param) || v.param === 'val2'))
+        (keyVals[v.deviceId] = keyVals[v.deviceId] || {})[v.param] = v.value;
     });
+    const l = await fetch('/api/labels').then(r => r.json()).catch(() => null);
+    if (l) paramLabels = l.labels || {};
   } catch (e) {
     // контролер зайнятий — покажемо без напруги
   }
@@ -857,6 +902,62 @@ function battOptions(sel) {
     .concat(Object.keys(BATT_CHEM).map(k => [k, BATT_CHEM[k].name + ' — ' + fmtV(BATT_CHEM[k].thr) + ' В']))
     .concat([['custom', 'Свій поріг']]);
   return opts.map(o => `<option value="${o[0]}"${o[0] === sel ? ' selected' : ''}>${o[1]}</option>`).join('');
+}
+
+// ===== КЛЮЧНИЦЯ (тип 5, з 2.1.0) =====
+// Вузол шле біти «ключ на гачку» (контролер розкладає їх на key1…key8) і в val2 — зайняті слоти
+// (+256 — новий гачок не вмістився). Назви ключів — /api/labels; «×» — звільнити слот (devices.json → keyFree):
+// вузол забуде гачок на наступному пробудженні
+const KEY_NO_ROOM = 256;
+
+function keysHtml(d) {
+  const kv = keyVals[d.id] || {};
+  const slots = kv.val2 == null ? null : Math.round(kv.val2);
+  const used = slots == null ? 0 : slots & 0xFF;
+  const free = d.keyFree || 0;
+  const rows = [];
+  for (let i = 1; i <= 8; i++) {
+    const bit = 1 << (i - 1);
+    const key = d.params?.['key' + i];
+    const name = key ? paramLabels[key] || '' : '';
+    const busy = (used & bit) !== 0;
+    let st;
+    if (free & bit) st = '<span class="st-free">звільниться</span>';
+    else if (slots == null) st = '<span class="st-free">—</span>';
+    else if (!busy) st = '<span class="st-free">вільний</span>';
+    else st = kv['key' + i] ? '<span class="st-on">на місці</span>' : '<span class="st-off">немає</span>';
+    rows.push(`<tr><td>Ключ ${i}</td>
+      <td><input class="key-name" data-p="key${i}" maxlength="20" placeholder="${busy || name ? 'назва ключа' : 'слот вільний'}"
+        value="${escAttr(name)}" aria-label="Назва ключа ${i}"${free & bit ? ' disabled' : ''}></td>
+      <td>${st}</td>
+      <td>${busy && !(free & bit) ? `<button type="button" class="key-free" data-bit="${bit}"
+        title="Звільнити слот: вузол забуде цей гачок на наступному пробудженні"
+        aria-label="Звільнити слот ${i}" onclick="freeKeySlot('${d.id}', ${bit}, this)">×</button>` : ''}</td></tr>`);
+  }
+  const n = [...Array(8).keys()].filter(i => used & (1 << i)).length;
+  return `<div class="keys">
+    <label>Гачки ключниці</label>
+    <table>${rows.join('')}</table>
+    ${slots != null && slots >= KEY_NO_ROOM ? '<div class="keys-warn">Новий гачок не вміщується: усі 8 слотів зайняті — звільніть непотрібний</div>' : ''}
+    <div style="font-size:12px;color:#666;margin-top:4px">${slots == null ? 'Вузол ще не озивався після рестарту контролера.' : 'Зайнято ' + n + ' з 8.'}
+      Новий гачок займає наступний вільний слот. «×» — звільнити слот, якщо гачок зняли; назва ключа зникне разом зі слотом.</div>
+  </div>`;
+}
+
+async function freeKeySlot(id, bit, btn) {
+  if (!confirm('Звільнити цей слот? Вузол забуде гачок на наступному пробудженні, назва ключа зникне.')) return;
+  btn.disabled = true;
+  const res = await fetch('/api/device/save', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, keyFree: bit })
+  }).catch(() => null);
+  if (!res || !res.ok) {
+    btn.disabled = false;
+    alert('Не вдалося зберегти');
+    return;
+  }
+  loadAll();
 }
 
 function battHtml(d) {
@@ -1160,8 +1261,241 @@ function wizRender() {
   el.innerHTML = h;
 }
 
+
+// ===== EXPLORE: хто кого чує (контролер S3 2.1.7, вузли 1.0.23) =====
+// Майстер: реле опитуються самі, сплячі датчики користувач будить по одному, наприкінці реле надсилають звіти.
+// Рекомендації рахуємо тут: напряму гірше EX_DIRECT → через реле, з яким обидва відрізки не гірші за EX_HOP
+const EX_DIRECT = -85, EX_HOP = -80, EX_WAKE_SEC = 60;
+let ex = { step: 'closed', st: null, si: 0, left: EX_WAKE_SEC, confirm: 0, applied: {}, timer: null };
+
+async function exInit() {
+  try {
+    const r = await fetch('/api/explore/state');
+    if (!r.ok) return;                       // контролер без explore (ESP32) — картки немає
+    ex.st = await r.json();
+    if (ex.st.phase !== 'idle' && ex.st.phase !== 'done') { ex.step = 'relays'; exRun(); }   // майстер уже йде
+  } catch (e) { return; }
+  document.getElementById('explore').style.display = '';
+  exRender();
+}
+
+function exSet(patch) { Object.assign(ex, patch); exRender(); }
+
+async function exPost(what) {
+  try { await fetch('/api/explore/' + what, { method: 'POST' }); } catch (e) {}
+}
+
+function exRun() {
+  clearInterval(ex.timer);
+  ex.timer = setInterval(exTick, 1000);
+}
+
+async function exTick() {
+  try {
+    const r = await fetch('/api/explore/state');
+    if (r.ok) ex.st = await r.json();
+  } catch (e) { return; }
+  const ph = ex.st.phase;
+  if (ex.step === 'relays' && ph === 'listen') {
+    if (!exSensors().length) { exPost('finish'); ex.step = 'collect'; }
+    else { ex.step = 'sensor'; ex.si = 0; ex.left = EX_WAKE_SEC; }
+  } else if (ex.step === 'sensor') {
+    const s = exSensors()[ex.si];
+    if (s && !s.heard && ex.left > 0) ex.left--;
+  } else if (ex.step === 'collect' && ph === 'done') {
+    clearInterval(ex.timer);
+    ex.step = 'result';
+  } else if ((ex.step === 'relays' || ex.step === 'sensor') && ph === 'idle') {
+    clearInterval(ex.timer);              // перервали з іншої вкладки або контролер перервав сам
+    ex.step = 'aborted';
+  }
+  exRender();
+}
+
+function exSensors() { return (ex.st && ex.st.sensors) || []; }
+function exRelays() { return (ex.st && ex.st.relays) || []; }
+
+async function exStart() {
+  await exPost('start');
+  ex.applied = {};
+  ex.confirm = 0;
+  exSet({ step: 'relays' });
+  exRun();
+}
+
+function exNext() {
+  if (ex.si + 1 < exSensors().length) { exSet({ si: ex.si + 1, left: EX_WAKE_SEC }); return; }
+  exPost('finish');
+  exSet({ step: 'collect' });
+}
+
+async function exAbort() {
+  clearInterval(ex.timer);
+  await exPost('abort');
+  exSet({ step: 'aborted' });
+}
+
+async function exClose() {
+  clearInterval(ex.timer);
+  await exPost('abort');                  // після результату — повернути контролер у стан idle
+  exSet({ step: 'closed' });
+}
+
+function exName(id) {
+  if (id === 0) return 'Контролер';
+  const n = exRelays().find(r => r.id === id) || exSensors().find(s => s.id === id);
+  return n && n.name ? n.name : 'Вузол ' + id;
+}
+
+function exCls(v) { return v == null ? 'ex-muted' : v >= -75 ? 'ex-good' : v >= -85 ? 'ex-mid' : 'ex-bad'; }
+function exDb(v) { return v == null ? '—' : String(v).replace('-', '−') + ' dBm'; }
+
+// Хто кого чує: контролер — ctl, реле — його звіт (hear)
+function exCtlHears(id) { const e = (ex.st.ctl || []).find(x => x.id === id); return e ? e.avg : null; }
+function exRelayHears(r, id) { const e = (r.hear || []).find(x => x.id === id); return e ? e.avg : null; }
+
+// Рекомендація для вузла: { direct, via (0 — напряму), a, b, viaName }
+function exAdvice(id) {
+  let direct = exCtlHears(id);
+  const s = exSensors().find(x => x.id === id);
+  if (direct == null && s && s.rssi != null) direct = s.rssi;
+  let best = null;
+  exRelays().forEach(r => {
+    if (r.id === id || !r.reported) return;
+    const a = exRelayHears(r, id);
+    const up = exCtlHears(r.id), down = exRelayHears(r, 0);
+    if (a == null || up == null) return;
+    const b = down == null ? up : Math.min(up, down);
+    const score = Math.min(a, b);
+    if (!best || score > best.score) best = { via: r.id, a, b, score };
+  });
+  if (direct != null && direct >= EX_DIRECT) return { direct, via: 0 };
+  if (best && (best.score >= EX_HOP || direct == null || best.score > direct)) return { direct, ...best };
+  return { direct, via: 0, weak: true };
+}
+
+function exApply(id, via) {
+  const d = devices.find(x => x.interface === 'ESP' && Number(x.nodeid) === id);
+  if (!d) { alert('Пристрій не знайдено'); return; }
+  fetch('/api/device/save', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: d.id, viaId: via }) })
+    .then(r => {
+      if (!r.ok) throw new Error(r.status);
+      ex.applied[id] = true;
+      ex.confirm = 0;
+      exRender();
+      loadAll();
+    })
+    .catch(e => alert('Помилка збереження: ' + e.message));
+}
+
+function exNodeCard(n, isRelay) {
+  const adv = exAdvice(n.id);
+  const viaTxt = adv.via ? `краще через «${escAttr(exName(adv.via))}»: ${exDb(adv.a)} / ${exDb(adv.b)}`
+                         : (adv.direct == null ? 'напряму не чути' : 'напряму');
+  let rec, cls = 'ex-good', apply = false;
+  if (!isRelay) {
+    if (n.copies && n.copies.length && (adv.direct == null || adv.direct < EX_DIRECT))
+      rec = `Події доходять через «${escAttr(exName(n.copies[0]))}» — налаштовувати нічого не треба.`;
+    else if (adv.via) rec = `Події пересилатиме «${escAttr(exName(adv.via))}» — налаштовувати нічого не треба.`;
+    else if (!n.heard) { rec = 'Датчик не почули — його пропустили або він не прокинувся.'; cls = 'ex-muted'; }
+    else if (adv.weak) { rec = 'Сигнал слабкий: перенесіть датчик або поставте реле ближче до нього.'; cls = 'ex-bad'; }
+    else rec = 'Усе гаразд.';
+  } else if (adv.via !== n.via) {
+    apply = !ex.applied[n.id];
+    cls = '';
+    rec = adv.via ? `Ходити через «${escAttr(exName(adv.via))}» (${adv.via}).`
+                  : (adv.weak ? 'Сигнал слабкий, кращого шляху немає — прибрати ретранслятор.' : 'Прибрати ретранслятор — напряму сигнал добрий.');
+  } else rec = adv.weak ? 'Сигнал слабкий, кращого шляху немає: перенесіть реле або поставте ще одне між ними.' : 'Усе гаразд.';
+  if (adv.weak && !isRelay) cls = 'ex-bad';
+  const ask = adv.via
+    ? `Встановити «${escAttr(exName(adv.via))}» ретранслятором для «${escAttr(exName(n.id))}»? Контролер надсилатиме команди через нього. Прошивку такого реле оновлювати лише дротом.`
+    : `Прибрати ретранслятор для «${escAttr(exName(n.id))}»? Контролер говоритиме з ним напряму.`;
+  return `<div class="ex-node">
+    <div style="display:flex;justify-content:space-between;gap:8px"><b class="nm" data-i18n-skip>${escAttr(exName(n.id))}</b>
+      <span>${isRelay ? (n.via ? 'реле, ретранслятор: ' + escAttr(exName(n.via)) : 'реле') : 'сплячий датчик'}</span></div>
+    <div>Напряму: <b class="${exCls(adv.direct)}">${exDb(adv.direct)}</b> · ${viaTxt}</div>
+    <div class="ex-rec ${cls}">${rec}</div>
+    ${apply && ex.confirm === n.id ? `<div class="ex-ask">${ask}<div class="wz-row">
+        <button type="button" class="wz-btn sec" onclick="exSet({confirm:0})">Ні</button>
+        <button type="button" class="wz-btn" onclick="exApply(${n.id},${adv.via})">Так, застосувати</button></div></div>`
+      : apply ? `<div class="wz-row"><button type="button" class="wz-btn" onclick="exSet({confirm:${n.id}})">Застосувати</button></div>` : ''}
+    ${ex.applied[n.id] ? '<div class="ex-rec ex-good">✓ Застосовано</div>' : ''}
+  </div>`;
+}
+
+function exRender() {
+  const el = document.getElementById('explore');
+  const relays = exRelays(), sensors = exSensors();
+  const steps = 1 + sensors.length;
+  const tag = t => `<div class="wz-step">${t}</div>`;
+  const stop = `<div class="wz-row"><button type="button" class="wz-btn sec" style="color:#c62828" onclick="exAbort()">Перервати</button></div>`;
+  let h;
+
+  if (ex.step === 'closed') {
+    h = `<h2>Хто кого чує</h2>
+      <p>Перевірка зв'язку між контролером, реле й датчиками — і поради, через кого кожному вузлу краще ходити.</p>
+      <div class="wz-row"><button type="button" class="wz-btn" onclick="exSet({step:'intro'})">Відкрити майстер</button></div>`;
+  } else if (ex.step === 'intro') {
+    // реле (тип 3, прошивка реле або «сонце») з версією, старшою за explore, — зі списку пристроїв сторінки
+    const verCode = v => { const m = /^(\d+)\.(\d+)\.(\d+)/.exec(v || ''); return m ? m[1] * 10000 + m[2] * 100 + +m[3] : 0; };
+    const old = devices.filter(d => d.interface === 'ESP' && d.fw &&
+      (Number(d.devicetype) === 3 || d.fw.variant === 'thermostat' || d.fw.variant === 'solar') &&
+      verCode(d.fw.ver) && verCode(d.fw.ver) < 10023).map(d => ({ id: Number(d.nodeid), name: d.name }));
+    h = `${tag('EXPLORE')}<h2>Хто кого чує</h2>
+      <p>Контролер по черзі опитає реле, а потім попросить вас розбудити кожен сплячий датчик. Усі реле слухають і міряють сигнал. Наприкінці — рекомендації, через кого кожному вузлу краще ходити.</p>
+      <p>Триває 2–5 хв. Решта системи працює як звичайно; перервати можна будь-коли.</p>
+      ${old.length ? `<div class="ex-warn"><b>Реле зі старою прошивкою не міряють сигнал:</b>
+        <span data-i18n-skip>${old.map(r => escAttr(r.name || 'Вузол ' + r.id) + ' (' + r.id + ')').join(', ')}</span>.
+        Їх враховано лише як тих, кого чують інші. <a href="update.html">Оновити прошивку</a></div>` : ''}
+      <div class="wz-row"><button type="button" class="wz-btn sec" onclick="exSet({step:'closed'})">Закрити</button>
+        <button type="button" class="wz-btn main" onclick="exStart()">Почати</button></div>`;
+  } else if (ex.step === 'relays') {
+    const ph = ex.st ? ex.st.phase : 'join';
+    h = `${tag('КРОК 1 З ' + steps + ' · РЕЛЕ')}<h2>Опитую реле</h2>
+      <p>Кожне — 5 разів через 200 мс. Нічого робити не треба.</p>
+      <div class="wz-progress"><div style="width:${ph === 'join' ? 5 : (ex.st.ping || 0)}%"></div></div>
+      ${relays.map(r => `<div class="ex-row"><span data-i18n-skip>${escAttr(exName(r.id))}</span>
+        <span class="${r.pinged ? 'ex-good' : ''}" style="font-weight:600">${r.pinged ? 'готово' : (r.joined ? 'слухає' : (r.old ? 'стара прошивка' : 'чекає'))}</span></div>`).join('')}
+      ${stop}`;
+  } else if (ex.step === 'sensor') {
+    const s = sensors[ex.si];
+    const last = ex.si + 1 >= sensors.length;
+    const heardList = [];
+    if (s.rssi != null) heardList.push(`<div class="ex-row"><span>Контролер</span><b class="${exCls(s.rssi)}">${exDb(s.rssi)}</b></div>`);
+    (s.copies || []).forEach(id => heardList.push(`<div class="ex-row"><span data-i18n-skip>${escAttr(exName(id))}</span><b class="ex-good">переслав</b></div>`));
+    h = `${tag('КРОК ' + (2 + ex.si) + ' З ' + steps + ' · ДАТЧИК')}<h2 data-i18n-skip>${escAttr(exName(s.id))}</h2>
+      <p>Натисніть кнопку <b>Wake</b> на датчику — він прокинеться й надішле стан.</p>
+      <div class="wz-timer"><div class="wz-ring">${s.heard ? '✓' : ex.left}</div>
+        <p>${s.heard ? 'Датчик почули. Можна переходити далі.' : 'Чекаю до 60 с. Не встигли — натисніть ще раз або «Пропустити».'}</p></div>
+      ${s.heard ? `<p>Почули:</p>${heardList.join('')}<p style="font-size:12px">Що чули реле — у результатах.</p>` : ''}
+      <div class="wz-row"><button type="button" class="wz-btn sec" onclick="exNext()">Пропустити</button>
+        <button type="button" class="wz-btn main" onclick="exNext()">${last ? 'Результат' : 'Далі'}</button></div>
+      ${stop}`;
+  } else if (ex.step === 'collect') {
+    h = `${tag('РЕЗУЛЬТАТ')}<h2>Збираю звіти реле…</h2><p>Кілька секунд.</p>
+      <div class="wz-progress"><div style="width:${Math.round(relays.filter(r => r.reported).length / Math.max(1, relays.filter(r => r.joined).length) * 100)}%"></div></div>`;
+  } else if (ex.step === 'result') {
+    const missed = relays.filter(r => r.joined && !r.reported);
+    h = `${tag('РЕЗУЛЬТАТ')}<h2>Рекомендації</h2>
+      <p style="font-size:13px">Ретранслятор радимо, якщо напряму гірше −85 dBm, а обидва відрізки через реле не гірші за −80. Для датчиків подій окремий ретранслятор не потрібен: їх пересилає кожне реле, яке їх чує.</p>
+      ${missed.length ? `<div class="ex-warn">Звіт не надійшов від: <span data-i18n-skip>${missed.map(r => escAttr(exName(r.id))).join(', ')}</span>.</div>` : ''}
+      ${relays.map(r => exNodeCard(r, true)).join('')}
+      ${sensors.map(s => exNodeCard(s, false)).join('')}
+      <div class="wz-row"><button type="button" class="wz-btn sec" onclick="exSet({step:'intro'})">Пройти ще раз</button>
+        <button type="button" class="wz-btn" onclick="exClose()">Закрити</button></div>`;
+  } else {
+    h = `<h2>Перервано</h2>
+      <p>Вузли повернулись до звичайної роботи. Те, що встигли зібрати, не застосовано. (Якщо зв'язок з реле обірветься, воно саме вийде з режиму через 2 хв.)</p>
+      <div class="wz-row"><button type="button" class="wz-btn" onclick="exSet({step:'intro'})">На початок</button>
+        <button type="button" class="wz-btn sec" onclick="exSet({step:'closed'})">Закрити</button></div>`;
+  }
+  el.innerHTML = h;
+}
+
 // ===== INIT =====
 wizRender();
+exInit();
 loadMemStatus('memBadge', 'memBanner').then(loadAll).then(loadLinkStats);
 
 </script>

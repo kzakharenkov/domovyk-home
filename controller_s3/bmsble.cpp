@@ -8,6 +8,7 @@
 #include "drivers.h"
 #include "web.h"
 #include "app.h"
+#include "cloudsync.h"   // wifiClientBusy
 
 extern bool otaAuthorized;
 
@@ -274,6 +275,10 @@ void processAllBms()
   {
     case BMS_IDLE:
       {
+        // Нову BLE-сесію не починаємо посеред обміну з хмарою: TLS на спільному радіо морить GATT-лінк (BUG-8).
+        // З 2.1.10 цикл під час чекання відповіді Apps Script іде далі, тож сюди можна потрапити
+        if (wifiClientBusy) return;
+
         if (!getBmsByIndex(bmsIndex, currentAddr, currentKey, currentTempKey)) {
           bmsIndex = 0;
           return;

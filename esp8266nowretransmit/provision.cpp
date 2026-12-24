@@ -17,7 +17,7 @@ bool noconfig = false;
 
 void loadConfig()
 {
-    EEPROM.begin(64);
+    EEPROM.begin(EEPROM_SIZE);
     EEPROM.get(0, cfg);
 
     if (cfg.valid != 0xA5) {

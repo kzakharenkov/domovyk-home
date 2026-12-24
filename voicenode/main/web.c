@@ -33,6 +33,7 @@
 #include "talk.h"
 #include "tts.h"
 #include "wakelog.h"
+#include "mic.h"
 #include "news.h"
 
 static const char *TAG = "web";
@@ -273,6 +274,11 @@ static esp_err_t onState(httpd_req_t *req) {
     cJSON_AddNumberToObject(c, "avol", v->alarmVolume);
     cJSON_AddBoolToObject(c, "abrief", v->alarmBrief);
     cJSON_AddBoolToObject(c, "ubeep", v->unsureBeep);
+    cJSON_AddBoolToObject(c, "rspk", v->spkRemote);
+    cJSON_AddBoolToObject(c, "aown", v->alertsOwn);
+    cJSON_AddBoolToObject(c, "fwk", v->fwKeep);
+    cJSON_AddNumberToObject(c, "style", v->style);
+    cJSON_AddNumberToObject(c, "sfreq", v->styleFreq);
     cJSON_AddStringToObject(c, "news", v->newsUrls);
     cJSON_AddNumberToObject(c, "nmin", v->newsMin);
     cJSON_AddStringToObject(c, "ntop", v->newsTopics);
@@ -292,6 +298,9 @@ static esp_err_t onState(httpd_req_t *req) {
     configUnlock(false);
     cJSON_AddBoolToObject(c, "wx", seeWeather());
     cJSON_AddNumberToObject(r, "nextAlarm", (double)alarmNext());
+    char route[96];
+    spkRouteInfo(route, sizeof(route));
+    cJSON_AddStringToObject(r, "spkOut", route);
 
     notesList(addNote, cJSON_AddArrayToObject(r, "notes"));
     remindList(addRemind, cJSON_AddArrayToObject(r, "rem"));
@@ -311,6 +320,9 @@ static esp_err_t onState(httpd_req_t *req) {
     cJSON_AddNumberToObject(sys, "up", (double)(esp_timer_get_time() / 1000000));
     cJSON_AddNumberToObject(sys, "psram", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     cJSON_AddNumberToObject(sys, "ram", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    // найбільший суцільний блок і мінімум за весь час — чи спадає внутрішня пам'ять за години (1.2.18)
+    cJSON_AddNumberToObject(sys, "ramBlk", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(sys, "ramMin", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
 
     char *s = cJSON_PrintUnformatted(r);
     cJSON_Delete(r);
@@ -351,6 +363,13 @@ static esp_err_t onSave(httpd_req_t *req) {
     if (cJSON_IsBool(it = cJSON_GetObjectItem(j, "act"))) c->ctrlActions = cJSON_IsTrue(it);
     if (cJSON_IsBool(it = cJSON_GetObjectItem(j, "abrief"))) c->alarmBrief = cJSON_IsTrue(it);
     if (cJSON_IsBool(it = cJSON_GetObjectItem(j, "ubeep"))) c->unsureBeep = cJSON_IsTrue(it);
+    if (cJSON_IsBool(it = cJSON_GetObjectItem(j, "rspk"))) c->spkRemote = cJSON_IsTrue(it);
+    if (cJSON_IsBool(it = cJSON_GetObjectItem(j, "aown"))) c->alertsOwn = cJSON_IsTrue(it);
+    if (cJSON_IsBool(it = cJSON_GetObjectItem(j, "fwk"))) c->fwKeep = cJSON_IsTrue(it);
+    if (cJSON_IsNumber(it = cJSON_GetObjectItem(j, "style")) && it->valueint >= 0 && it->valueint <= 2)
+        c->style = (uint8_t)it->valueint;
+    if (cJSON_IsNumber(it = cJSON_GetObjectItem(j, "sfreq")) && it->valueint >= 0 && it->valueint <= 2)
+        c->styleFreq = (uint8_t)it->valueint;
     if (cJSON_IsBool(it = cJSON_GetObjectItem(j, "nbrief"))) c->newsBrief = cJSON_IsTrue(it);
     jInt(j, "nmin", 15, 1440, &c->newsMin);
     if ((s = jStr(j, "news")) && strlen(s) < sizeof(c->newsUrls)) strcpy(c->newsUrls, s);
@@ -498,6 +517,105 @@ static esp_err_t onSys(httpd_req_t *req) {
     } else code = "bad";
     cJSON_Delete(j);
     return reply(req, strcmp(code, "ok") ? "400 Bad Request" : "200 OK", code);
+}
+
+// ---------------------------------------------------------------- хибні спрацювання (1.2.16)
+// Перелік, звук (WAV) і видалення — для сторінки й для сервера збору, що щогодини забирає записи.
+// Сервер не входить на сторінку (сесія одна — він викидав би людину): PIN у заголовку X-Pin,
+// та сама перевірка й те саме блокування після невдалих спроб, що й у входу.
+
+static bool fwAuthed(httpd_req_t *req) {
+    if (sessionValid(req)) return true;
+    char pin[24];
+    if (httpd_req_get_hdr_value_str(req, "X-Pin", pin, sizeof(pin)) != ESP_OK) return false;
+    int lock = 0;
+    bool ok = netCheckPin(pin, &lock) == PIN_OK;
+    memset(pin, 0, sizeof(pin));
+    return ok;
+}
+
+static int queryInt(httpd_req_t *req, const char *key, int def) {
+    char q[64], v[16];
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK) return def;
+    if (httpd_query_key_value(q, key, v, sizeof(v)) != ESP_OK) return def;
+    return atoi(v);
+}
+
+static void fwItem(void *ctx, int n, const char *when, float prob, const char *why, const char *text, long bytes) {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "n", n);
+    cJSON_AddStringToObject(o, "when", when);
+    cJSON_AddNumberToObject(o, "p", prob);
+    cJSON_AddStringToObject(o, "why", why);
+    cJSON_AddStringToObject(o, "text", text);
+    cJSON_AddNumberToObject(o, "ms", bytes / 2 * 1000 / MIC_RATE_HZ);
+    cJSON_AddItemToArray((cJSON *)ctx, o);
+}
+
+static esp_err_t onFwList(httpd_req_t *req) {
+    if (!fwAuthed(req)) return denied(req);
+    cJSON *root = cJSON_CreateObject(), *arr = cJSON_AddArrayToObject(root, "items");
+    wakelogEach(fwItem, arr);
+    char *out = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!out) return reply(req, "500 Internal Server Error", "mem");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t e = httpd_resp_sendstr(req, out);
+    free(out);
+    return e;
+}
+
+static void le16(uint8_t *p, uint16_t v) { p[0] = v; p[1] = v >> 8; }
+static void le32(uint8_t *p, uint32_t v) { le16(p, v); le16(p + 2, v >> 16); }
+
+static esp_err_t onFwWav(httpd_req_t *req) {
+    if (!fwAuthed(req)) return denied(req);
+    int n = queryInt(req, "n", -1);
+    long bytes = 0;
+    FILE *f = wakelogOpenRaw(n, &bytes);
+    if (!f) return reply(req, "404 Not Found", "nofw");
+    // Буфер — на стеку (внутрішня пам'ять): флеш у PSRAM читається через тимчасовий буфер у внутрішній
+    // пам'яті, а за кілька годин роботи його вже не виділити — fread давав 0, і йшов порожній WAV (1.2.18)
+    uint8_t buf[512];
+    size_t got = fread(buf, 1, sizeof(buf), f);
+    if (got == 0 && bytes > 0) {
+        ESP_LOGW(TAG, "запис №%d не прочитано (внутр. %u, блок %u)", n,
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+        fclose(f);
+        return reply(req, "503 Service Unavailable", "fwread");
+    }
+    uint8_t h[44];
+    memcpy(h, "RIFF", 4); le32(h + 4, 36 + bytes); memcpy(h + 8, "WAVEfmt ", 8);
+    le32(h + 16, 16); le16(h + 20, 1); le16(h + 22, 1); le32(h + 24, MIC_RATE_HZ);
+    le32(h + 28, MIC_RATE_HZ * 2); le16(h + 32, 2); le16(h + 34, 16);
+    memcpy(h + 36, "data", 4); le32(h + 40, bytes);
+    httpd_resp_set_type(req, "audio/wav");
+    char disp[64];
+    snprintf(disp, sizeof(disp), "inline; filename=\"fw_%d.wav\"", n);
+    httpd_resp_set_hdr(req, "Content-Disposition", disp);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t e = httpd_resp_send_chunk(req, (const char *)h, sizeof(h));
+    long sent = 0;
+    while (e == ESP_OK && got > 0) {
+        e = httpd_resp_send_chunk(req, (const char *)buf, got);
+        sent += got;
+        got = fread(buf, 1, sizeof(buf), f);
+    }
+    fclose(f);
+    if (e == ESP_OK && sent < bytes) {   // обірвалось посередині — закрити з'єднання без кінця відповіді
+        ESP_LOGW(TAG, "запис №%d прочитано не весь: %ld з %ld", n, sent, bytes);
+        return ESP_FAIL;
+    }
+    if (e == ESP_OK) e = httpd_resp_send_chunk(req, NULL, 0);
+    return e;
+}
+
+static esp_err_t onFwDel(httpd_req_t *req) {
+    if (!fwAuthed(req)) return denied(req);
+    int n = queryInt(req, "n", -1);
+    return wakelogDelete(n) ? reply(req, "200 OK", "ok") : reply(req, "404 Not Found", "nofw");
 }
 
 // ---------------------------------------------------------------- оновлення прошивки
@@ -663,6 +781,9 @@ esp_err_t webStart(void) {
         { .uri = "/api/quick",  .method = HTTP_POST, .handler = onQuick },
         { .uri = "/api/sys",    .method = HTTP_POST, .handler = onSys },
         { .uri = "/api/notes",  .method = HTTP_POST, .handler = onNotesOp },
+        { .uri = "/api/fw",     .method = HTTP_GET,  .handler = onFwList },
+        { .uri = "/api/fw/wav", .method = HTTP_GET,  .handler = onFwWav },
+        { .uri = "/api/fw/del", .method = HTTP_POST, .handler = onFwDel },
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++)
         httpd_register_uri_handler(srv, &uris[i]);

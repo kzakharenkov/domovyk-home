@@ -255,7 +255,41 @@ before retraining — only real false wakes go into the negatives. Retraining:
 weight 10 (`MWW_NEGW`) and ×5 augmentation (`MWW_NEGREP`). Typical result after a few rounds: 95 of 96 own
 samples ≥ 0.97, the collected false wakes ≤ 0.04.
 
+**Switch** (1.2.22): System → False wakes → "Keep false wakes" (`fwKeep` in `/cfg/config.json`, page key `fwk`),
+**off by default**: without a collecting server nobody needs the recordings and they only wear the flash. When off,
+no pre-roll buffer is taken in PSRAM and nothing is written; existing recordings stay.
+
+**Over Wi-Fi and on the server** (1.2.16): `GET /api/fw`, `GET /api/fw/wav?n=`, `POST /api/fw/del?n=` — with
+the page session or the PIN in an `X-Pin` header (one session only; the server does not log the user out). Page:
+System → Show recordings. `fetch_false_wakes.py --http http://NODE [--clear] [--out DIR]` (PIN from `KLAVDIA_PIN`).
+The Frigate box runs it hourly as a user systemd timer (`training/server/`), saving to `~/klavdia/false_wakes/`.
+Since 1.2.18 a recording is read in 512-byte pieces into a stack (internal-RAM) buffer: after hours of uptime the
+flash driver could no longer get its internal bounce buffer for a PSRAM destination, and an empty WAV went out. A
+failed read now answers `503 fwread`, a short one drops the connection; the script skips both and retries next hour.
+`/api/state` → `sys` also reports `ramBlk` (largest internal block) and `ramMin` (lowest free internal RAM).
+
 ## Voice control (Whisper → AI → controller)
+
+- **Command queue** (1.2.16): if the controller does not answer (no connection, 429, 503), the action is queued,
+  Klavdia says the controller is busy and the command is waiting, and keeps listening; a separate task (`ctrlq`,
+  stack in PSRAM) retries every 3 s for up to 30 s. Success — only a "done from the queue" line in Conversations;
+  failure — said aloud. A new action with the same key replaces the waiting one; up to 4, RAM only.
+- **Controller address** (1.2.16): the IP of a `*.local` name is cached; a request with no connection forgets it.
+- **"Acknowledged"** (1.2.19): «прийнято» / «зрозуміла» / "got it" — a phrase of up to three words, no AI —
+  `POST /api/notify/ack {"all":true}` on the controller (S3 2.2+): repeats of active alerts stop. 404 — "this
+  controller has no alert page".
+- **Speak app alerts herself** (1.2.19, `alertsOwn`, on by default): switch it off on the Settings tab when the S3
+  already sends alerts to the "Klavdia — voice" channel, so she does not say them twice.
+- **Character** (1.2.20, `style`: 0 plain — default, 1 witty with light sarcasm, 2 caring; how often — `styleFreq`
+  since 1.2.21: rarely ≈ 1/3, every other — default, every answer): a conversational answer, question or news reply gets one extra sentence after the facts; commands, alerts, the alarm,
+  the morning summary and reminders stay plain. No jokes about alerts, leaks, fire, safety or power cuts; in news —
+  only about light topics. By voice, no AI: «будь серйозною» / «без жартів», «будь веселою» / «з гумором», «будь
+  турботливою». «Пожартуй» / «анекдот» — a short joke in any character. Console `ask -s 1|2 <phrase>` — the
+  character every time, for testing; `tools/style_try.py` — the same on a PC (needs `GROQ_API_KEY`).
+- **Wi-Fi buffers** (1.2.21, `sdkconfig.defaults`): 8 static RX and 8 static TX (were 16 + 16), 16 dynamic RX, AMPDU
+  window 6. They live only in internal RAM: free after boot 43.7 KB instead of 16.4, largest block 21.5 KB instead of
+  6.6, 16–18 KB while streaming speech to the controller instead of 3–8; audio speed unchanged. `sdkconfig` is not in
+  git — after changing `sdkconfig.defaults` edit `sdkconfig` too (or delete it).
 
 - **Controller state** (`ctrl.c`, HTTP on the home network, no PIN — like the index page): right after WAKE —
   `/api/apps/status`, `/api/apps/ctrlcache`, `/api/apps/list`, `/api/scheduler/list`; every 10 minutes —
@@ -292,6 +326,13 @@ samples ≥ 0.97, the collected false wakes ≤ 0.04.
   1.5 s.
 - **Not hearing itself**: while the speaker plays and 0.3 s after, the model does not listen; then the buffer is
   cleared.
+- **Through the controller speaker** (1.2.15, `spkRemote`, "Speak through the controller speaker" on the page; S3
+  2.1.3+): speech and the alarm go as a TCP stream to port 8125 of the controller from `ctrlUrl` (`spkHost` —
+  another `host[:port]`). Header `DVP1` + rate (u16 LE) + 2 spare bytes, then 16-bit mono PCM with Klavdia's volume
+  already applied; closing the connection ends the phrase. Chimes stay on her own speaker. No connection within 1 s
+  or a broken send — the phrase (or its rest) plays on her own speaker; the page shows where the last sound went.
+  The wake word stays muted until the estimated end of playback on the controller (+0.3 s buffer, +0.15 s tail).
+  The controller accepts only the address Klavdia polls `/api/voice/fw/info` from.
 
 ## Value history ("what was the temperature yesterday at noon")
 
@@ -323,6 +364,16 @@ voice; the confirmation is built by the node from what was actually saved. When 
 phrase at alarm volume, repeated after 10 s. The phrase is synthesised **in advance** into the speech cache (a
 separate Gemini TTS model over HTTPS), so it plays even without the internet. Missed by more than 2 minutes —
 "Missed reminder at 13:00: …". The text scrolls on the display for 5 minutes.
+
+## List to Telegram ("shopping list: milk, bread…", 1.2.14)
+
+The AI action `tg_send` lives in the memory request (`kTg`; phrases with "покупк", "магазин", "телеграм" go there
+directly). The AI splits the phrase into `items` (quantity after a dash) and gives a `title`; the node builds the
+message — an icon (🛒 for shopping, 📝 otherwise), title, date and time, "• " items — and sends it through the
+controller, `POST /api/tg/send` (`ctrlTgSend`, S3 only, 2.0.4): the same chat as the alerts, up to 1000 characters
+(longer — several messages marked "(continued)"), at most 10 per hour. The node composes the reply ("Sent to
+Telegram: Shopping list, 3 items."). If sending fails (old controller — 404, no Telegram, queue, no link) the items
+are saved as notes and the node says so. Works with `ctrlActions` off — it changes nothing in the house.
 
 ## Notes ("remember: I lent the dictionary to Oleg", 1.2.5)
 

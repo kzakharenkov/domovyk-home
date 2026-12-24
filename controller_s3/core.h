@@ -7,6 +7,7 @@
 #include "wifi_manager.h"
 #include "notification.h"
 #include "webhook.h"
+#include "notify.h"
 #include "audio_notify.h"
 #include "remote_audio.h"
 #include "log.h"

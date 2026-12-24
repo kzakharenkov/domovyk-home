@@ -21,6 +21,7 @@
 // Applications
 #include "app.h"
 #include "battmon.h"
+#include "voice_out.h"
 
 #define ERRORS_LIMIT 5
 
@@ -68,10 +69,12 @@ void setup() {
   loadSecuritySettings();
   wifiCredsFromNvs();     // чистий контролер: Wi-Fi, заданий через Improv, лежить у NVS
   heapGuardInit();        // до initNotifications(): чи це тихий рестарт
+  notifyInit();           // сповіщення (з 2.2.0): кеш, тривоги з RTC, перенесення старих налаштувань
   initNotifications();
   initAudioNotify();
   initKwsBus();
 
+  boardioSetup();         // виводи J5/J6 — до ensureSystemDevices(): він дописує їхні параметри
   ensureSystemDevices();
   clearAllCache();
 
@@ -83,6 +86,7 @@ void loop() {
   loopWatchBeat();   // сторож циклу (debug_log.cpp): 120 с без проходу — перезапуск
   if (improvLoop()) return;   // сторінка прошивки передала нову мережу — чекаємо з'єднання
   restartTick();   // перезапуск, запитаний з веб-сервера (OTA, /api/restart)
+  heapProbeMark();   // повільний крок — лише власний час кроку
   if (!wifiClientBusy) HEAP_STEP("telegramProcess", telegramProcess());
   debugLogTick();
 
@@ -154,14 +158,15 @@ void loop() {
         }
       }
 
-      PrintResetReason();
-      restoreLogState();
-      startMDNS(mdnsHostname);   // за замовчуванням domovyk.local; змінюється в налаштуваннях (id 5)
-      setupWebServer();
-      sdFillInit();              // чистий контролер / нова версія — файли з релізу (O8)
+      HEAP_STEP("syncTime", PrintResetReason());   // NTP / RTC вище — теж сюди
+      HEAP_STEP("restoreLogState", restoreLogState());
+      HEAP_STEP("startMDNS", startMDNS(mdnsHostname));   // за замовчуванням domovyk.local; змінюється в налаштуваннях (id 5)
+      HEAP_STEP("setupWebServer", setupWebServer());
+      initVoiceOut();   // голос Клавдії через динамік контролера (порт 8125)
+      HEAP_STEP("sdFillInit", sdFillInit());   // чистий контролер / нова версія — файли з релізу (O8)
       operation_mode = NORMAL_MODE;
       // Файлів немає: TLS до GitHub потребує майже всієї пам'яті — BLE лише після наповнення й перезапуску
-      if (!sdFillSetupMode()) { initBmsBle(); bleStarted = true; }  // Initialization of BLE only after wifi
+      if (!sdFillSetupMode()) { HEAP_STEP("initBmsBle", initBmsBle()); bleStarted = true; }  // Initialization of BLE only after wifi
     } break;
 
     // ---------- NORMAL ----------
@@ -183,12 +188,12 @@ void loop() {
       HEAP_STEP("audioNotifyLoop", audioNotifyLoop());
       if (isAudioRunning()) { loopWatchHold("аудіо грає"); break; }
       HEAP_STEP("processCloudSync", processCloudSync());
-      if (wifiClientBusy) { loopWatchHold("wifiClientBusy (обмін з хмарою)"); break; }
+      // Поки Apps Script думає над знімком, цикл іде далі; HTTPS-обміни, BMS і OTA чекають на wifiClientBusy
+      if (wifiClientBusy && !cloudWaitingReply()) { loopWatchHold("wifiClientBusy (обмін з хмарою)"); break; }
 
       HEAP_STEP("sdFillTick", sdFillTick());   // наповнення файлів з релізу: файл за прохід
       HEAP_STEP("mdnsTick", mdnsTick());       // ім'я в мережі, пошук інших контролерів
-      HEAP_STEP("processNotifications", processNotifications());
-      HEAP_STEP("webhookProcess", webhookProcess());   // вебхуки застосунків: черга й повтори
+      HEAP_STEP("notifyProcess", notifyProcess());   // сповіщення: події, ранок, повтори, черга доставки
 
       blinkLed(2000, STATUS_LED);
       HEAP_STEP("rtcPeriodicSync", rtcPeriodicSync());
@@ -207,11 +212,13 @@ void loop() {
       HEAP_STEP("readKws", readKws());
       HEAP_STEP("HandleControlsCache", HandleControlsCache());
       HEAP_STEP("readGPIO", readGPIO());
+      HEAP_STEP("boardioLoop", boardioLoop());   // виводи J5/J6 плати
       HEAP_STEP("processRestData", processRestData());  // пакети зовнішніх REST-пристроїв
 
       HEAP_STEP("handlePolling", handlePolling());  // ESP polling
       HEAP_STEP("processEspNowPackets", processEspNowPackets());
       HEAP_STEP("nodeOtaLoop", nodeOtaLoop());      // OTA ESP-NOW-вузлів
+      HEAP_STEP("exploreLoop", exploreLoop());      // explore: хто кого чує
       HEAP_STEP("processGoogleCommands", processGoogleCommands());
       HEAP_STEP("sendGoogleCommandAck", sendGoogleCommandAck());
       HEAP_STEP("processForecastFetch", processForecastFetch());   // прогноз Open-Meteo для енергоменеджера (хмара)
@@ -230,6 +237,7 @@ void loop() {
 
       if (WiFi.status() != WL_CONNECTED) {
         debugLog(LOG_CORE, "Connection lost");
+        cloudAbort();   // обмін з хмарою, що чекав відповідь, — закрити
 
         if (Get_networks() == 1) {
           operation_mode = CONNECT_TO_WIFI;

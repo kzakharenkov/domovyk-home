@@ -66,7 +66,7 @@ static void battAlert(const BattDev& d, float v)
     for (char* p = thr; *p; p++) if (*p == '.') *p = ',';
     text = String("🔋 ") + d.name + ": батарея " + volt + " В (поріг " + thr + " В). Замініть батарейки.";
   }
-  tgEnqueue(text);
+  notifySystem("sys:batt", true, d.name, text);   // канали — сповіщення «Батарея датчика» (з 2.2.0)
   debugLog(LOG_CORE, "Батарея %s: %.2f В < %.2f В", d.name, v, d.thr);
 }
 

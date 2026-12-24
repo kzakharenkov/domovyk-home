@@ -7,6 +7,9 @@
 #include "esp_now_manager.h"
 #include "provision.h"
 #include "node_ota.h"
+#include "keys.h"
+#include "sniff.h"
+#include "explore.h"
 #include "config.h"
 #ifdef SOLAR
 #include "solar.h"
@@ -90,6 +93,15 @@ void loop()
 {
     provisionMode();
     hangleAction();
+#ifdef EVENT_FORWARD
+    forwardLoop();
+#endif
+#ifdef EXPLORE
+    exploreLoop();
+#endif
+#ifdef SNIFF_DIAG
+    sniffLoop();
+#endif
 
 #ifdef SOLAR
     // I2C (і разом з ним SDA на GPIO0) — лише після вікна провізії й відпущеної кнопки
@@ -104,6 +116,9 @@ void loop()
 
 #ifdef VER3  // Датчик подій: надіслати стан і вимкнутись
     sendEvent(getEventState());
+#ifdef KEYS_DEFINED
+    keysLoop();      // ключниця з DS18B20: звільнити слоти за CMD_KEY_FREE, поки не вимкнулись
+#endif
     // Підтвердження нового ключа провізії могло прийти, поки чекали ACK події: provisionMode() його
     // запише (commitPendingKey) — раніше датчик вимикався й лишався на старому ключі (Encryption error)
     provisionMode();

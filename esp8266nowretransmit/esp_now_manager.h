@@ -7,6 +7,8 @@
 #define ESPNOW_CHANNEL 1
 #define CMD_RELAY_SET 1
 #define CMD_INFO      2
+#define CMD_KEY_FREE  4   // ключниця: value — біти слотів, які вузол має забути (контролер S3 2.1.0)
+#define CMD_EXPLORE   5   // режим explore (1.0.23): value — EXPLORE_ON / EXPLORE_REPORT / EXPLORE_OFF (explore.h)
 
 // Скільки після ретрансляції пакета чекаємо відповідь адресата, щоб переслати її назад
 #define RETRANSMIT_REPLY_WINDOW 3000
@@ -27,7 +29,9 @@ enum MsgType : uint8_t {
     MSG_HELLO = 5,
     MSG_INFO  = 7,   // варіант, версія, flash — лише на CMD_INFO і після OTA
     MSG_OTA   = 8,   // EspNowOtaPacket (node_ota.h)
-    MSG_EVENT_ACK = 9   // контролер прийняв подію (STATE з cmd = STATE_ACK_REQ), seq — її
+    MSG_EVENT_ACK = 9,  // контролер прийняв подію (STATE з cmd = STATE_ACK_REQ), seq — її
+    MSG_EXPLORE   = 10  // звіт explore (1.0.23): seq — номер пакета (0xFF — «увійшов»), cmd — записів усього,
+                        // value — записів у пакеті, fvalue — ExploreEntry (explore.h)
 };
 
 // MSG_STATE.cmd: чекаємо MSG_EVENT_ACK. Старий контролер поле не читає
@@ -60,6 +64,7 @@ struct __attribute__((packed)) EspNowPacketV3 {
     uint16_t crc;
 };
 
+extern uint8_t broadcastMac[];
 extern bool eventDone;   // подію підтверджено або вікно EVENT_ACK_WINDOW минуло
 
 void sendPacketV3(uint8_t *mac, EspNowPacketV3 &pkt);
@@ -73,4 +78,7 @@ void sendHello();
 void sendEvent(uint8_t state);
 void sendInfo(uint8_t result);
 void scheduleOtaReport(uint8_t result);
+#ifdef EVENT_FORWARD
+void forwardLoop();
+#endif
 #endif

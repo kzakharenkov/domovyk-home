@@ -14,6 +14,11 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include <errno.h>
+#include <stdlib.h>
+#include "lwip/sockets.h"
+#include "lwip/netdb.h"
+#include "config.h"
 
 static const char *TAG = "spk";
 
@@ -35,6 +40,131 @@ static volatile int gGain = 218;         // гучність у 1/256 (85 %)
 static volatile size_t gLead = LEAD_SHORT;
 
 static void renderChimes(void);
+
+// ---------------------------------------------------------------- звук через контролер
+
+#define REMOTE_PREBUF_US   300000     // контролер накопичує ~300 мс перед стартом
+#define REMOTE_TAIL_US     150000     // запас на мережу й DMA контролера
+static volatile bool gWantRemote;     // поточний потік — на контролер (spkBegin при spkRemote)
+static bool gRemoteTried;             // для цього потоку вже пробували з'єднатися
+static int gSock = -1;
+static volatile int64_t gRemoteEndUs; // коли контролер дограє надіслане (оцінка)
+static size_t gRemoteBytes;
+static size_t gIntMin;                // мінімум вільної внутрішньої пам'яті за потік
+static int64_t gRemoteStartUs;
+static char gRoute[96] = "ще нічого не звучало";
+static SemaphoreHandle_t gRouteLock;
+
+static void setRoute(const char *s) {
+    if (gRouteLock) xSemaphoreTake(gRouteLock, portMAX_DELAY);
+    strlcpy(gRoute, s, sizeof(gRoute));
+    if (gRouteLock) xSemaphoreGive(gRouteLock);
+}
+
+void spkRouteInfo(char *out, size_t size) {
+    if (gRouteLock) xSemaphoreTake(gRouteLock, portMAX_DELAY);
+    strlcpy(out, gRoute, size);
+    if (gRouteLock) xSemaphoreGive(gRouteLock);
+}
+
+// Хост і порт: spkHost ("host[:port]") або хост з ctrlUrl ("http://host[:port]/…") і SPK_REMOTE_PORT
+static bool remoteTarget(char *host, size_t hsize, int *port) {
+    char src[CFG_URL_MAX];
+    bool own;
+    VoiceConfig *c = configLock();
+    own = c->spkHost[0] != 0;
+    strlcpy(src, own ? c->spkHost : c->ctrlUrl, sizeof(src));
+    configUnlock(false);
+    const char *p = strstr(src, "://");
+    p = p ? p + 3 : src;
+    size_t n = strcspn(p, ":/");
+    if (!n || n >= hsize) return false;
+    memcpy(host, p, n);
+    host[n] = 0;
+    *port = (own && p[n] == ':') ? atoi(p + n + 1) : SPK_REMOTE_PORT;
+    return *port > 0;
+}
+
+// З'єднання з таймаутом 1 с (неблокуючий connect): контролер вимкнений — не чекати хвилину
+static int remoteConnect(void) {
+    char host[64];
+    int port;
+    if (!remoteTarget(host, sizeof(host), &port)) return -1;
+    struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *ai = NULL;
+    char ps[8];
+    snprintf(ps, sizeof(ps), "%d", port);
+    if (getaddrinfo(host, ps, &hints, &ai) != 0 || !ai) return -1;
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) { freeaddrinfo(ai); return -1; }
+    int fl = fcntl(s, F_GETFL, 0);
+    fcntl(s, F_SETFL, fl | O_NONBLOCK);
+    int r = connect(s, ai->ai_addr, ai->ai_addrlen);
+    freeaddrinfo(ai);
+    if (r < 0 && errno != EINPROGRESS) { close(s); return -1; }
+    fd_set w;
+    FD_ZERO(&w);
+    FD_SET(s, &w);
+    struct timeval tv = { .tv_sec = 1, .tv_usec = 0 };
+    int err = 0;
+    socklen_t el = sizeof(err);
+    if (select(s + 1, NULL, &w, NULL, &tv) <= 0 || getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &el) < 0 || err) {
+        close(s);
+        return -1;
+    }
+    fcntl(s, F_SETFL, fl);
+    struct timeval st = { .tv_sec = 2, .tv_usec = 0 };   // контролер перестав брати — не висіти довше
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &st, sizeof(st));
+    int one = 1;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    const uint8_t head[8] = { 'D', 'V', 'P', '1', SPK_RATE_HZ & 0xFF, SPK_RATE_HZ >> 8, 0, 0 };
+    if (send(s, head, sizeof(head), 0) != sizeof(head)) { close(s); return -1; }
+    return s;
+}
+
+static bool sendAll(int s, const void *d, size_t n) {
+    const uint8_t *p = d;
+    while (n) {
+        int k = send(s, p, n, 0);
+        if (k <= 0) return false;
+        p += k;
+        n -= k;
+    }
+    return true;
+}
+
+// Шматок на контролер: гучність Клавдії (без фільтра басів — динамік контролера великий).
+// Оцінка кінця: контролер грає в реальному часі, після паузи знову накопичує запас
+static bool remoteWrite(const int16_t *pcm, size_t n) {
+    int16_t buf[CHUNK];
+    float g = gGain / 256.0f;
+    for (size_t i = 0; i < n; i++) {
+        float v = pcm[i] * g;
+        buf[i] = (int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
+    }
+    if (!sendAll(gSock, buf, n * sizeof(int16_t))) return false;
+    int64_t now = esp_timer_get_time();
+    int64_t start = gRemoteEndUs > now ? gRemoteEndUs : now + REMOTE_PREBUF_US;
+    gRemoteEndUs = start + (int64_t)n * 1000000 / SPK_RATE_HZ;
+    gRemoteBytes += n * sizeof(int16_t);
+    size_t f = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    if (f < gIntMin) gIntMin = f;
+    return true;
+}
+
+static void remoteClose(bool ok) {
+    if (gSock < 0) return;
+    shutdown(gSock, SHUT_WR);
+    close(gSock);
+    gSock = -1;
+    gRemoteEndUs += REMOTE_TAIL_US;
+    gLastUs = gRemoteEndUs;   // spkActive(): мікрофон «чує» динамік контролера, поки той грає
+    char s[96];
+    snprintf(s, sizeof(s), ok ? "динамік контролера, %u КБ, %.1f с" : "динамік контролера обірвав прийом, %u КБ, %.1f с",
+             (unsigned)(gRemoteBytes / 1024), gRemoteBytes / 2.0f / SPK_RATE_HZ);
+    setRoute(s);
+    printf("Звук на контролер: %u КБ за %lld мс, мін. внутрішньої пам'яті %u Б%s\n", (unsigned)(gRemoteBytes / 1024),
+           (esp_timer_get_time() - gRemoteStartUs) / 1000, (unsigned)gIntMin, ok ? "" : " — обірвано");
+}
 
 void spkSetVolume(int volume) {
     if (volume < 0) volume = 0;
@@ -101,6 +231,26 @@ static void silence(int ms) {
 static void spkTask(void *arg) {
     int16_t pcm[CHUNK];
     for (;;) {
+        // Потік на контролер: з'єднатися на початку; не вийшло — ця фраза на своєму динаміку
+        if (gOpen && gWantRemote && !gRemoteTried) {
+            gRemoteTried = true;
+            gRemoteBytes = 0;
+            gIntMin = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+            gRemoteStartUs = esp_timer_get_time();
+            gSock = remoteConnect();
+            if (gSock < 0) setRoute("свій динамік — контролер не відповів на порту звуку");
+        }
+        if (gSock >= 0) {
+            size_t got = xStreamBufferReceive(gStream, pcm, sizeof(pcm), pdMS_TO_TICKS(100));
+            if (got && !remoteWrite(pcm, got / sizeof(int16_t))) {
+                remoteClose(false);   // решта фрази — на своєму динаміку, з цього шматка
+                if (!gPlaying) { ampOn(true); silence(20); }
+                writeI2s(pcm, got / sizeof(int16_t));
+            } else if (!got && !gOpen) {
+                remoteClose(true);
+            }
+            continue;
+        }
         // Перед стартом — накопичити ~300 мс, щоб мережеві паузи не рвали звук (150 мс бракувало)
         if (!gPlaying && gOpen && xStreamBufferBytesAvailable(gStream) < SPK_RATE_HZ * 2 * 300 / 1000) {
             vTaskDelay(pdMS_TO_TICKS(10));
@@ -146,6 +296,7 @@ esp_err_t spkInit(void) {
     if ((err = i2s_channel_enable(gTx)) != ESP_OK) return err;
 
     gLock = xSemaphoreCreateMutex();
+    gRouteLock = xSemaphoreCreateMutex();
     gStream = xStreamBufferCreateWithCaps(STREAM_BYTES, 1, MALLOC_CAP_SPIRAM);
     if (!gLock || !gStream) return ESP_ERR_NO_MEM;
 
@@ -161,6 +312,12 @@ esp_err_t spkInit(void) {
 
 void spkBegin(void) {
     xSemaphoreTake(gLock, portMAX_DELAY);
+    VoiceConfig *c = configLock();
+    bool remote = c->spkRemote;
+    configUnlock(false);
+    if (!remote) setRoute("свій динамік");
+    gWantRemote = remote;
+    gRemoteTried = false;
     gLead = LEAD_SHORT;
     gOpen = true;
     gLastUs = esp_timer_get_time();
@@ -195,8 +352,11 @@ void spkEnd(void) {
     gOpen = false;
     // дочекатися, поки задача дограє й вимкне підсилювач (до 60 с: у буфері буває 30+ с брифу, а 6 с
     // відпускали динамік раніше, ніж дограв звук)
-    for (int i = 0; i < 3000 && (xStreamBufferBytesAvailable(gStream) || gPlaying); i++) vTaskDelay(pdMS_TO_TICKS(20));
-    gLastUs = esp_timer_get_time();
+    for (int i = 0; i < 3000 && (xStreamBufferBytesAvailable(gStream) || gPlaying || gSock >= 0); i++) vTaskDelay(pdMS_TO_TICKS(20));
+    // на контролері фраза ще звучить: далі слухати (продовження розмови) — лише після неї
+    for (int i = 0; i < 3000 && esp_timer_get_time() < gRemoteEndUs; i++) vTaskDelay(pdMS_TO_TICKS(20));
+    if (gLastUs < esp_timer_get_time()) gLastUs = esp_timer_get_time();
+    gWantRemote = false;
     xSemaphoreGive(gLock);
 }
 
@@ -267,6 +427,8 @@ void spkBeep(SpkBeep b) {
     // Не чекаємо, поки дограє: звук іде в потік, далі його грає spkTask. Якщо зараз звучить
     // мова — сигнал пропускаємо
     if (xSemaphoreTake(gLock, 0) != pdTRUE) return;
+    gWantRemote = false;   // сигнали — завжди на своєму динаміку
+    gRemoteTried = true;
     gLead = LEAD_SHORT;
     gOpen = true;
     spkWrite(gChime[b], gChimeLen[b]);

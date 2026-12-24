@@ -5,6 +5,7 @@
 #include <espnow.h>
 #include "io.h"
 #include "ds.h"   // sensorEnd() — живлення J3 перед вимкненням
+#include "keys.h"
 #include "esp_now_manager.h"
 #include "provision.h"
 #include "config.h"
@@ -220,6 +221,10 @@ uint8_t getEventState()
 #ifdef VER3
 #if SENSOR_KIND == SENSOR_SHOCK
     return 1;
+#elif SENSOR_KIND == SENSOR_LEAK
+    return leakSensorState();
+#elif SENSOR_KIND == SENSOR_KEYS
+    return keysMask();          // біти «ключ на гачку»
 #else
     // Контакт — через діод D7 (катод до schock): замкнений тягне вивід униз, розімкнений
     // лишає його внутрішній підтяжці. Резистор R26 замість діода знеструмлений ESP тягнув

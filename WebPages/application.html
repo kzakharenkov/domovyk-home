@@ -269,6 +269,11 @@ select:invalid {
   font-size:16px;
 }
 
+.imp-box { background:#e0f2f1; border-radius:8px; padding:10px 12px; margin:8px 0 12px; font-size:.9em; line-height:1.5; }
+.imp-box ul { margin:6px 0; padding-left:18px; }
+.imp-box code { background:#fff; border-radius:4px; padding:0 4px; }
+.imp-warn { color:#c62828; font-weight:600; }
+select.imp-need { border-color:#e53935; background:#fff5f5; }
 .icon-btn:hover {
   background:#e5e7eb;
 }
@@ -399,6 +404,9 @@ select:invalid {
 .vc-pill.bad { background:#ffebee; color:#e53935; }
 .vc-hyst { grid-column:1/-1; display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:.85em; color:#555; }
 .vc-hyst input { width:76px; }
+.vc-time { grid-column:1/-1; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.vc-time input { width:auto; }
+.vc-cond.time { grid-template-columns:minmax(0,1fr) 34px; }
 
 /* ===== Вебхук (з 2.0.1): згорнута секція ===== */
 .wh { margin-top:12px; border:1px solid #e3e3e3; border-radius:10px; padding:0 10px; }
@@ -452,6 +460,11 @@ select:invalid {
   <button class="btn" style="max-width:260px;flex:none" onclick="addAppCard()">
     <i class="fas fa-plus"></i> Додати застосунок
   </button>
+  <!-- S3 (сторінка сповіщень є): застосунок із файлу JSON, вивантаженого кнопкою ⬇ на картці -->
+  <button class="btn btn-secondary" id="impBtn" style="max-width:260px;flex:none;display:none" onclick="document.getElementById('impFile').click()">
+    <i class="fas fa-file-import"></i> Додати з файлу
+  </button>
+  <input type="file" id="impFile" accept=".json,application/json" hidden onchange="importAppFile(this)">
 </div>
 <div
   id="ungrouped-zone"
@@ -923,6 +936,9 @@ async function loadAll() {
 	const c = await fetch('/api/apps/catalog').then(r=>r.json());
 	const v = await fetch('/api/values/list').then(r=>r.json());
 	const ctrls = await fetch('/api/controls/list').then(r=>r.json());
+	notifyPagePromise = null;
+	notifyList = await notifyPage();   // до побудови карток: блок «Сповіщення» малюється одразу
+	document.getElementById('impBtn').style.display = notifyList ? '' : 'none';
   
 
   apps = a.apps || [];
@@ -995,6 +1011,13 @@ card.innerHTML = `
   </div>
 
   <div class="header-actions">
+
+    <button
+      class="icon-btn"
+      title="Завантажити налаштування застосунку (JSON)"
+      onclick="event.stopPropagation(); exportApp('${app.id}')">
+      <i class="fas fa-download"></i>
+    </button>
 
     <button
       class="icon-btn save-btn"
@@ -1307,6 +1330,16 @@ async function saveApp(arg1, arg2) {
 
   const appTemplate = catalog.find(a => a.id === typeId);
 
+  // застосунок із файлу: пристрої треба вибрати (порожній вибір — «— виберіть пристрій —»)
+  if (card._imp && [...card.querySelectorAll('[data-input],[data-control],[data-weather="out"]')].some(s => s.value === '')) {
+    showToast('Виберіть пристрої для всіх входів і виходів — підказки з файлу вгорі картки', true);
+    return;
+  }
+  if (card._imp && readConds(card)?.conds?.some(c => c.src !== 'time' && !+c.key)) {
+    showToast('Виберіть вхід для кожної умови', true);
+    return;
+  }
+
   // ===== INPUTS =====
   const inputs = {};
 
@@ -1380,7 +1413,7 @@ card.querySelectorAll('[data-control]').forEach(sel => {
       return;
     }
     // inputs — перший виміряний вхід: журнал, графік і Клавдія бачать застосунок як раніше
-    const main = vc.conds.find(c => !c.src) || vc.conds[0];
+    const main = vc.conds.find(c => !c.src) || vc.conds.find(c => c.src !== 'time');
     Object.keys(inputs).forEach(k => delete inputs[k]);
     inputs.any = main.key;
   }
@@ -1485,6 +1518,7 @@ const existing =
 
   // результат — тостом унизу (з 1.1.110); видалення лишається вікном підтвердження
   if (await saveAppWithRetry(payload)) {
+    if (card._imp) await importNotifs(card._imp.notifs, payload.id);
     if (await whSave(card, payload.id))
       showToast('«' + payload.name + '» збережено');
     else
@@ -1538,12 +1572,36 @@ function vcInitial(ex) {
 
 // вхід умови: виміряне значення або стан виходу (src "ctrl")
 function vcSource(c) {
+  if (c.src === 'time') return { label: 'Час доби', now: vcClock(), time: true };
   if (c.src === 'ctrl') {
     const x = controlsList.find(k => k.key == c.key);
     return x ? { label: x.label, now: null } : null;
   }
   const x = values.find(k => k.key == c.key);
   return x ? { label: x.label, now: x.valid ? x.value : null } : null;
+}
+
+// «Час доби» (з 2.1.0): час контролера (localtime з /api/apps/status), хвилини доби.
+// Лічимо від моменту відповіді — сторінка може бути відкрита довго
+let vcCtlClock = null;   // { min, at }
+function vcClock() {
+  if (!vcCtlClock) return null;
+  return Math.floor(vcCtlClock.min + (Date.now() - vcCtlClock.at) / 60000) % 1440;
+}
+const vcHm = s => { const m = /^(\d{1,2}):(\d{2})$/.exec(s || ''); return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null; };
+const vcHmText = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+function vcTimeIn(c, now) {
+  const f = vcHm(c.from), t = vcHm(c.to);
+  if (f == null || t == null || now == null || f === t) return null;
+  return f < t ? (now >= f && now < t) : (now >= f || now < t);
+}
+function vcLoadClock() {
+  fetch('/api/apps/status').then(r => r.json()).then(j => {
+    const lt = j.localtime;
+    if (!lt || lt.hour == null) return;
+    vcCtlClock = { min: lt.hour * 60 + (lt.min || 0), at: Date.now() };
+    document.querySelectorAll('.vc').forEach(b => b._vc && vcDraw(b));
+  }).catch(() => {});
 }
 
 function vcTrue(op, x, v) {
@@ -1561,6 +1619,7 @@ function buildConds(container, ex) {
   const box = document.createElement('div');
   box.className = 'ud-field vc';
   box._vc = vcInitial(ex);
+  if (!vcCtlClock && box._vc.conds.some(c => c.src === 'time')) vcLoadClock();
   box.innerHTML = `
     <h3 style="margin-top:0">Умова тривоги</h3>
     <div class="card-row">
@@ -1603,10 +1662,19 @@ function buildConds(container, ex) {
     if (k === 'src') {
       const [kind, key] = e.target.value.split(':');
       c.key = +key;
-      if (kind === 'c') c.src = 'ctrl'; else delete c.src;
+      if (kind === 't') {
+        c.src = 'time'; c.key = 0;
+        c.from = c.from || '22:00'; c.to = c.to || '07:00';
+        if (!vcCtlClock) vcLoadClock();
+      } else {
+        if (kind === 'c') c.src = 'ctrl'; else delete c.src;
+        delete c.from; delete c.to;
+      }
     } else if (k === 'op') c.op = e.target.value;
     else if (k === 'v') c.v = e.target.value;
     else if (k === 'h') c.h = e.target.value;
+    else if (k === 'from') c.from = e.target.value;
+    else if (k === 'to') c.to = e.target.value;
     vcDraw(box);
   });
 
@@ -1626,7 +1694,7 @@ function vcDraw(box) {
   box.querySelectorAll('.vc-seg button').forEach(b => b.classList.toggle('on', b.dataset.m === mode));
 
   const opts = c => {
-    const cur = (c.src === 'ctrl' ? 'c:' : 'v:') + c.key;
+    const cur = (c.src === 'ctrl' ? 'c:' : c.src === 'time' ? 't:' : 'v:') + c.key;
     const vOpts = values.map(v =>
       `<option value="v:${v.key}"${'v:' + v.key === cur ? ' selected' : ''}>${vcEsc(v.label)}</option>`).join('');
     const cOpts = controlsList.map(k =>
@@ -1634,15 +1702,31 @@ function vcDraw(box) {
     // вхід, якого вже немає у списках (пристрій прибрали) — показати ключ, а не підмінити іншим
     const lost = vcSource(c) ? '' : `<option value="${cur}" selected>— немає пристрою (${vcEsc(c.key)}) —</option>`;
     return lost + `<optgroup label="Значення">${vOpts}</optgroup>` +
-      (cOpts ? `<optgroup label="Стан виходів (1 — увімкнено)">${cOpts}</optgroup>` : '');
+      (cOpts ? `<optgroup label="Стан виходів (1 — увімкнено)">${cOpts}</optgroup>` : '') +
+      `<optgroup label="Час"><option value="t:0"${c.src === 'time' ? ' selected' : ''}>Час доби</option></optgroup>`;
   };
 
   box.querySelector('.vc-list').innerHTML = conds.map((c, i) => {
+    const join = i ? `<div class="vc-join">${mode === 'all' ? 'І' : 'АБО'}</div>` : '';
+    if (c.src === 'time') {
+      const now = vcClock(), tin = vcTimeIn(c, now);
+      const f = vcHm(c.from), t = vcHm(c.to);
+      const note = f != null && t != null && f > t ? 'через північ' : '';
+      return join + `
+      <div class="vc-cond time" data-i="${i}">
+        <select data-k="src" aria-label="Вхід умови">${opts(c)}</select>
+        <button type="button" class="vc-x" title="Прибрати умову"${conds.length < 2 ? ' disabled' : ''}>×</button>
+        <div class="vc-time">з <input data-k="from" type="time" value="${vcEsc(c.from)}" aria-label="Від">
+          до <input data-k="to" type="time" value="${vcEsc(c.to)}" aria-label="До"> <span>${note}</span></div>
+        <div class="vc-now">${now == null ? 'час контролера невідомий' : 'зараз ' + vcHmText(now)} ${tin == null ? '' :
+          tin ? '<span class="vc-pill bad">виконується</span>' : '<span class="vc-pill ok">не виконується</span>'}</div>
+      </div>`;
+    }
     const s = vcSource(c);
     const now = s?.now;
     const state = now == null || c.v === '' ? '' :
       vcTrue(c.op, +now, +c.v) ? '<span class="vc-pill bad">виконується</span>' : '<span class="vc-pill ok">не виконується</span>';
-    return (i ? `<div class="vc-join">${mode === 'all' ? 'І' : 'АБО'}</div>` : '') + `
+    return join + `
       <div class="vc-cond" data-i="${i}">
         <select data-k="src" aria-label="Вхід умови">${opts(c)}</select>
         <select data-k="op" aria-label="Порівняння">${VC_OPS.map(([v, t]) =>
@@ -1658,7 +1742,8 @@ function vcDraw(box) {
   box.querySelector('.vc-lim').textContent = conds.length >= VC_MAX ? 'не більше 4 умов' : 'до 4 умов';
 
   const opText = op => (VC_OPS.find(o => o[0] === op) || VC_OPS[2])[1];
-  const parts = conds.map(c => `<b>${vcEsc(vcSource(c)?.label || c.key)}</b> ${opText(c.op)} ${vcEsc(c.v === '' ? '?' : vcNum(c.v))}`);
+  const parts = conds.map(c => c.src === 'time' ? `<b>час доби</b> з ${vcEsc(c.from || '?')} до ${vcEsc(c.to || '?')}` :
+    `<b>${vcEsc(vcSource(c)?.label || c.key)}</b> ${opText(c.op)} ${vcEsc(c.v === '' ? '?' : vcNum(c.v))}`);
   box.querySelector('.vc-sent').innerHTML =
     'Тривога, коли ' + parts.join(mode === 'all' ? ' <i>і</i> ' : ' <i>або</i> ') +
     (conds.length > 1 ? (mode === 'all' ? ' — одночасно.' : ' — хоча б одна.') : '.');
@@ -1680,6 +1765,13 @@ function readConds(card) {
   const { mode, conds } = box._vc;
   const out = [];
   for (const c of conds) {
+    if (c.src === 'time') {
+      const f = vcHm(c.from), t = vcHm(c.to);
+      if (f == null || t == null) return { error: 'Вкажіть час «з» і «до» в умові «Час доби».' };
+      if (f === t) return { error: 'У «Час доби» початок і кінець однакові.' };
+      out.push({ src: 'time', from: vcHmText(f), to: vcHmText(t) });
+      continue;
+    }
     if (!c.key) return { error: 'Виберіть вхід для кожної умови.' };
     if (c.v === '' || !isFinite(+c.v)) return { error: 'Вкажіть число в кожній умові.' };
     const o = { key: +c.key, op: c.op || '>', v: +c.v };
@@ -1693,6 +1785,7 @@ function readConds(card) {
     out.push(o);
   }
   if (!out.length) return { error: 'Додайте хоча б одну умову.' };
+  if (!out.some(c => c.src !== 'time')) return { error: '«Час доби» — лише разом з умовою на значення.' };
   return { mode, conds: out };
 }
 
@@ -1741,17 +1834,194 @@ async function vpRender(card) {
     <div><div class="vp-cap">На головній — тривога</div><div class="vp-box">${vpTile(view, true, d)}</div></div>`;
 }
 
+// ===== Застосунок у файлі JSON (23.12, лише сторінка): вивантажити налаштований — і додати з файлу на іншому контролері =====
+// Ключі пристроїв (inputs, controls, conds[].key, weather.out) — хеш від пристрою цього будинку: у файл замість них —
+// підказка {iface, param | control} (інтерфейс і параметр, без назв пристроїв), при завантаженні — пропозиція
+// єдиного схожого пристрою, решту користувач вибирає сам. Сповіщення — тексти й прапорці, без каналів.
+const APP_FILE_FORMAT = 'domovyk-app', APP_FILE_V = 1;
+let fwVersion = null;
+
+function keyHint(key, ctrl) {
+  const list = ctrl ? controlsList : values;
+  const x = list.find(v => v.key == key);
+  if (!x) return null;
+  const iface = String(x.deviceId || '').replace(/_[^_]*$/, '').toLowerCase();
+  return ctrl ? { iface, control: x.control } : { iface, param: x.param };
+}
+
+// Ключ за підказкою: лише коли кандидат один (спершу — того ж інтерфейсу); інакше 0 — вибрати вручну
+function keyFromHint(h, ctrl) {
+  if (!h) return 0;
+  const list = ctrl ? controlsList : values;
+  const all = list.filter(v => ctrl ? v.control === h.control : v.param === h.param);
+  const same = all.filter(v => String(v.deviceId || '').toLowerCase().startsWith(h.iface + '_'));
+  const pick = same.length ? same : all;
+  return pick.length === 1 ? pick[0].key : 0;
+}
+
+function hintText(h) {
+  return h ? (h.iface ? h.iface + ' / ' : '') + (h.param || h.control) : '—';
+}
+
+async function exportApp(id) {
+  const a = apps.find(x => x.id === id);
+  if (!a) return;
+  if (!fwVersion) fwVersion = await fetch('/api/info').then(r => r.json()).then(j => j.version).catch(() => '');
+  const app = structuredClone(a);
+  delete app.id; delete app.group;
+  const bind = {};
+  for (const [k, v] of Object.entries(app.inputs || {})) { bind['in:' + k] = keyHint(v, false); app.inputs[k] = 0; }
+  for (const [k, v] of Object.entries(app.controls || {})) {
+    if (!v) continue;   // «— Відсутній —» лишається відсутнім
+    bind['ctrl:' + k] = keyHint(v, true); app.controls[k] = 0;
+  }
+  (app.conds || []).forEach((c, i) => {
+    if (c.src === 'time') return;
+    bind['cond:' + i] = keyHint(c.key, c.src === 'ctrl'); c.key = 0;
+    delete c.n;   // підпис входу — назва пристрою цього будинку
+  });
+  if (app.weather?.out) { bind['weather:out'] = keyHint(app.weather.out, false); app.weather.out = 0; }
+  if (app.alert) { delete app.alert.id; delete app.alert.remote; }
+  const notifs = (notifyList || []).filter(n => (n.src || []).includes(id)).map(n =>
+    ({ name: n.name, at: n.at, nt: n.nt, vt: n.vt, aw: n.aw, nw: n.nw, normal: n.normal, night: n.night, morning: n.morning, rep: n.rep }));
+  const doc = { format: APP_FILE_FORMAT, v: APP_FILE_V, fw: fwVersion || '', type: app.typeId, app, bind, notifs };
+  const name = (app.name || app.typeId).replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^-+|-+$/g, '');
+  const url = URL.createObjectURL(new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'domovyk-app-' + app.typeId + '-' + name + '.json';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+async function importAppFile(input) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  let doc;
+  try { doc = JSON.parse(await file.text()); } catch (e) { showToast('Файл не читається як JSON', true); return; }
+  if (doc?.format !== APP_FILE_FORMAT || !doc.app) { showToast('Це не файл застосунку Домовика', true); return; }
+  if (+doc.v > APP_FILE_V) { showToast('Файл новішого формату — оновіть прошивку контролера', true); return; }
+  const type = doc.app.typeId;
+  if (!catalog.some(c => c.id === type)) { showToast('Тип застосунку «' + type + '» цей контролер не знає', true); return; }
+
+  const app = structuredClone(doc.app);
+  delete app.id; delete app.group;
+  const bind = doc.bind || {};
+  const rows = [];
+  const need = new Set();   // ролі без підібраного пристрою
+  for (const k of Object.keys(app.inputs || {})) {
+    const key = keyFromHint(bind['in:' + k], false);
+    app.inputs[k] = key;
+    if (!key) need.add('in:' + k);
+    rows.push([k, bind['in:' + k], key]);
+  }
+  for (const k of Object.keys(app.controls || {})) {
+    if (!bind['ctrl:' + k]) continue;
+    const key = keyFromHint(bind['ctrl:' + k], true);
+    app.controls[k] = key;
+    if (!key) need.add('ctrl:' + k);
+    rows.push([k, bind['ctrl:' + k], key]);
+  }
+  (app.conds || []).forEach((c, i) => {
+    if (c.src === 'time') return;
+    c.key = keyFromHint(bind['cond:' + i], c.src === 'ctrl');
+    rows.push(['умова ' + (i + 1), bind['cond:' + i], c.key]);
+  });
+  if (app.weather && bind['weather:out']) {
+    app.weather.out = keyFromHint(bind['weather:out'], false);
+    if (!app.weather.out) need.add('weather:out');
+    rows.push(['вулиця', bind['weather:out'], app.weather.out]);
+  }
+
+  addAppCard();
+  const card = document.querySelector('#apps .card.new');
+  card._imp = { notifs: Array.isArray(doc.notifs) ? doc.notifs : [] };
+  card.querySelector('.app-name').value = app.name || '';
+  const sel = card.querySelector('.app-type');
+  sel.value = type;
+  buildInputs(card, type, app);
+
+  // невибрані входи й виходи — порожній пункт, щоб без вибору не зберегти чужий пристрій
+  card.querySelectorAll('[data-input],[data-control],[data-weather="out"]').forEach(s => {
+    const role = s.dataset.input ? 'in:' + s.dataset.input : s.dataset.control ? 'ctrl:' + s.dataset.control : 'weather:out';
+    if (!need.has(role)) return;
+    const o = document.createElement('option');
+    o.value = '';
+    o.textContent = '— виберіть пристрій —';
+    s.prepend(o);
+    s.value = '';
+    s.classList.add('imp-need');
+  });
+
+  const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const box = document.createElement('div');
+  box.className = 'imp-box';
+  box.innerHTML = '<b>З файлу «' + esc(file.name) + '».</b> Пристрої вашого будинку виберіть у списках нижче. ' +
+    'У файлі — лише інтерфейс і параметр:' +
+    '<ul>' + rows.map(([role, h, key]) => '<li data-i18n-skip><code>' + esc(role) + '</code>: ' + esc(hintText(h)) + ' — ' +
+      (key ? esc(window.i18nTr ? i18nTr('підібрано, перевірте') : 'підібрано, перевірте') : '<span class="imp-warn">' + esc(window.i18nTr ? i18nTr('виберіть') : 'виберіть') + '</span>') + '</li>').join('') + '</ul>' +
+    (card._imp.notifs.length ? 'Після збереження додадуться сповіщення без каналу (' + card._imp.notifs.length + ') — канал виберіть на сторінці сповіщень.' : '');
+  card.querySelector('.badge').after(box);
+}
+
+// Сповіщення з файлу — для щойно збереженого застосунку, без каналу
+async function importNotifs(list, appId) {
+  let ok = 0;
+  for (const n of list || []) {
+    const body = { name: String(n.name || '').slice(0, 60), src: [appId], ch: [], at: n.at || '', nt: n.nt || '', vt: n.vt || '',
+      aw: n.aw || '', nw: n.nw || '', normal: n.normal !== false, night: !!n.night, morning: !!n.morning, rep: +n.rep || 0 };
+    if (!body.name) continue;
+    try {
+      const r = await fetch('/api/notify/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (r.ok) ok++;
+    } catch (e) {}
+  }
+  if (ok) showToast('Додано сповіщень: ' + ok + ' — виберіть їм канал на сторінці сповіщень');
+}
+
 // ===== DELETE =====
+// Вікно з трьома кнопками: Скасувати / Лише застосунок / Видалити разом зі сповіщеннями → null | 'app' | 'all'
+function deleteAskNotifs(text) {
+  return new Promise(resolve => {
+    const bd = document.createElement('div');
+    bd.className = 'modal-backdrop show';
+    bd.innerHTML = '<div class="modal" role="dialog" aria-modal="true"><h3>Видалити застосунок?</h3><p></p>' +
+      '<div class="modal-actions" style="flex-wrap:wrap"><button type="button" class="btn btn-secondary">Скасувати</button>' +
+      '<button type="button" class="btn btn-secondary">Лише застосунок</button>' +
+      '<button type="button" class="btn btn-danger">Видалити разом зі сповіщеннями</button></div></div>';
+    bd.querySelector('p').textContent = text;
+    const b = bd.querySelectorAll('button');
+    const done = v => { bd.remove(); resolve(v); };
+    b[0].onclick = () => done(null);
+    b[1].onclick = () => done('app');
+    b[2].onclick = () => done('all');
+    bd.addEventListener('click', e => { if (e.target === bd) done(null); });
+    document.body.appendChild(bd);
+  });
+}
 async function deleteApp(id) {
 
   // Підтвердження: кошик на картці поруч з іншими — випадкове натискання видаляло застосунок без
   // попередження (2026-12-06: зник «Котик», поки налаштовували «Котик 2»)
   const app = apps.find(a => a.id === id);
   const msg = 'Видалити застосунок «' + (app && app.name ? app.name : id) + '»? Відновити його не вийде.';
-  if (!await uiConfirm(msg, 'Видалити', 'Видалити застосунок?')) return;
+  const n = notifCount(await notifyPage(), id);
+  let mode = null;
+  if (n) {
+    // S3 2.2.0: у застосунку є сповіщення — спитати, що з ними
+    mode = await deleteAskNotifs(msg + ' ' + 'Сповіщень, де він джерело: ' + n + '.');
+    if (!mode) return;
+  } else if (!await uiConfirm(msg, 'Видалити', 'Видалити застосунок?')) return;
 
   if (!await postWithRetry('/api/apps/delete', { id }))
     alert('Не вдалося видалити застосунок. Спробуйте ще раз.');
+  else if (mode === 'all') {
+    await postWithRetry('/api/notify/dropsrc', { app: id });
+    notifyPagePromise = null;
+  }
 
   loadAll();
 }
@@ -2068,6 +2338,58 @@ function readWeatherSettings(card) {
   return w;
 }
 
+// ===== Сторінка сповіщень (S3 2.2.0): /api/info має alerts — сповіщення налаштовуються на notify.html =====
+// Тоді в застосунку лише рядок «Сповіщення: N · налаштувати» і «+ сповіщення»; поля alert (id, тексти, звуки,
+// klavdia — для опитування Клавдії) лишаються прихованими і зберігаються як були
+let notifyPagePromise = null;
+let notifyList = null;   // null — сторінки сповіщень немає (ESP32, S3 до 2.2.0); бере loadAll() до побудови карток
+
+function notifyPage() {
+  if (!notifyPagePromise)
+    notifyPagePromise = fetch('/api/info').then(r => r.json())
+      .then(async j => {
+        if (j.alerts === undefined) return null;
+        const n = await fetch('/api/notify/list').then(r => r.json());
+        return n.notifs || [];
+      })
+      .catch(() => { notifyPagePromise = null; return null; });
+  return notifyPagePromise;
+}
+
+function notifCount(list, id) {
+  return (list || []).filter(n => (n.src || []).includes(id)).length;
+}
+
+function hiddenAlertFields(alert) {
+  const e = v => String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  let h = '<div hidden>';
+  for (const [k, v] of Object.entries(alert)) {
+    if (k === 'remote') continue;
+    if (typeof v === 'boolean') h += `<input type="checkbox" data-alert="${e(k)}"${v ? ' checked' : ''}>`;
+    else if (typeof v === 'number') h += `<input type="number" data-alert="${e(k)}" value="${e(v)}">`;
+    else h += `<input type="text" data-alert="${e(k)}" value="${e(v)}">`;
+  }
+  for (const host of alert.remote || []) h += `<input type="checkbox" class="ra-host" data-host="${e(host)}" checked>`;
+  return h + '</div>';
+}
+
+function buildNotifyLine(container, alert, existingApp, list) {
+  const id = existingApp?.id;
+  const row = document.createElement('div');
+  row.className = 'ud-field';
+  // кожне сповіщення застосунку — посилання одразу в його редактор (notify.html?slot=…)
+  const e = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const mine = id ? (list || []).filter(x => (x.src || []).includes(id)) : [];
+  row.innerHTML = `<h3 style="margin-top:0">Сповіщення</h3>` + hiddenAlertFields(alert) + (id
+    ? `<div class="card-row" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        ${mine.length
+          ? mine.map(x => `<a class="btn btn-secondary" style="width:auto" data-i18n-skip href="/notify.html?filter=${encodeURIComponent(id)}&slot=${x.slot}"><i class="fas fa-bell"></i> ${e(x.name)}</a>`).join('')
+          : '<span><i class="fas fa-bell-slash"></i> Сповіщень немає — тривога пройде мовчки.</span>'}
+        <a class="btn btn-secondary" style="width:auto" href="/notify.html?app=${encodeURIComponent(id)}">+ сповіщення</a></div>`
+    : `<div class="wh-hint">Збережіть застосунок — потім додайте йому сповіщення (Telegram, Viber, звук, Клавдія, вебхук).</div>`);
+  container.appendChild(row);
+}
+
 function buildAlertSettings(card, appId, existingApp = null) {
 
   const container = card.querySelector('.alert-settings');
@@ -2076,8 +2398,15 @@ function buildAlertSettings(card, appId, existingApp = null) {
 
   const app = catalog.find(a => a.id === appId);
 
-  if (!app || !app.alert)
+  if (!app || !(app.alert || appId === 'device_control'))
     return;
+
+  const list = notifyList;
+  if (!app.alert) {
+    // «Керування пристроєм»: увімкнено / вимкнено — лише на сторінці сповіщень
+    if (list) buildNotifyLine(container, {}, existingApp, list);
+    return;
+  }
 
   const alert =
   existingApp?.alert ||
@@ -2086,6 +2415,8 @@ function buildAlertSettings(card, appId, existingApp = null) {
   if (!alert.id) {
   alert.id = generateAlertId();
 	}
+
+  if (list) { buildNotifyLine(container, alert, existingApp, list); return; }
   const row = document.createElement('div');
 
   row.className = 'ud-field';
@@ -2190,6 +2521,7 @@ function buildWebhookSettings(card, appId, existingApp = null) {
   card.querySelector('.wh')?.remove();
   const app = catalog.find(a => a.id === appId);
   if (!app || !(app.alert || appId === 'device_control')) return;
+  if (notifyList) return;   // S3 2.2.0: вебхук — канал на сторінці сповіщень
 
   const ev = app.alert ? 'тривога / норма' : 'вихід увімкнено / вимкнено';
   const box = document.createElement('details');

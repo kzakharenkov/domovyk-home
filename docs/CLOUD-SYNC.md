@@ -40,6 +40,13 @@ then `GoogleToken` has to be updated.
 - `executeGoogleRequest()` follows the redirect chain `script.google.com` → `script.googleusercontent.com`
   **by hand**.
 - The call is **blocking** → `wifiClientBusy = true` for its whole duration.
+- **ESP32-S3 from 2.1.10:** the snapshot does not hold the loop while Apps Script processes it (22.12: median 4.2 s,
+  up to 11.5 s; the loop used to stand ~6 s every minute). Only the TLS connections and the writes block (~1 s each):
+  POST → `CLOUD_WAIT_REPLY`, then every loop pass (at most once per 100 ms) only checks whether the reply has come,
+  then redirect + GET + commands to the file. `wifiClientBusy` stays `true` the whole time: other HTTPS exchanges,
+  a new BMS session, `sdfill`, the command ACK and OTA wait; the rest of the loop runs, and `/api/apps/status` is
+  served (`cloudWaitingReply()`). Every 10 min a `[Cloud]` summary line goes to the log (tag CORE): exchanges, mean
+  duration, how long the loop stood; a separate line if it stood > 3 s. The command ACK stays blocking (rare, short).
 
 ### Cycle (`processCloudSync()` → `sendPostToGoogle()`)
 ```mermaid

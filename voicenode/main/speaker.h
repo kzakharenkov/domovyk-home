@@ -41,5 +41,12 @@ bool spkActive(int hangMs);
 
 void spkSetVolume(int volume);   // 0–100
 
+// Звук через динамік контролера (1.2.15): мову й будильник (spkBegin/spkBeginLong) — TCP-потоком на порт
+// SPK_REMOTE_PORT контролера, коли в налаштуваннях spkRemote; сигнали (spkBeep) — завжди свої.
+// Не вдалося з'єднатися — фраза грає на своєму динаміку. Заголовок потоку: "DVP1", частота (u16 LE), 2 байти
+// запасу; далі PCM 16 біт моно, гучність Клавдії вже застосована. Кінець фрази — закриття з'єднання
+#define SPK_REMOTE_PORT 8125
+void spkRouteInfo(char *out, size_t size);   // куди пішов останній звук і чому (для сторінки)
+
 // Діагностика: тон 440 Гц; swap — BCLK↔LRC, bits32 — 32-бітні слоти
 void spkTest(bool swap, bool bits32);

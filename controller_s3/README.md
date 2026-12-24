@@ -27,6 +27,14 @@ The full map is in [`docs/BUILD-FLASH.md`](../docs/BUILD-FLASH.md) §3: LEDs 21 
 restored after start. An existing `GPIO_101` is completed automatically (`completeSystemDevice`, from
 `device_types.json`). Single-phase house — just don't create apps on L2/L3.
 
+**Free pins J5 / J6** (since 2.3.0, `boardio.cpp`, page "Board pins" — `gpio.html`, button on the "Controller
+board" card): GPIO12, 13 (J5) and 6, 7, 15, 16, 5, 14 (J6; on the adapter-s3 only 6, 7, 15, 16). Each pin is not
+used / an input (pull to 3.3 V, to GND or none, invert, debounce; read every 20 ms) / an output (after boot —
+restore the state or off) / analog (GPIO5, 6, 7 only — ADC1; 0–3.1 V, average of 16 readings once a second,
+`k · volts + b` in units). An enabled pin is a `gpio<N>` parameter or control of the same `GPIO_101` (now
+"Controller board"); the map is `/gpio_map.json`. The pins are unprotected: 3.3 V, up to 20 mA — a relay coil
+only through a module or a transistor.
+
 ## Build and flash
 
 ```

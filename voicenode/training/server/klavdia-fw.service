@@ -1,0 +1,13 @@
+# Забрати з ноди Клавдії хибні спрацювання (WAV) — для дотренування слова. Користувацька служба
+# на домашньому сервері (у нас — той, що з Frigate): ~/.config/systemd/user/, запускає klavdia-fw.timer щогодини.
+# PIN і адреса ноди — у ~/.config/klavdia-fw.env (KLAVDIA_PIN=…, KLAVDIA_URL=http://<адреса ноди>, права 600), не в git.
+[Unit]
+Description=Хибні спрацювання Клавдії: забрати з ноди
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/klavdia-fw.env
+ExecStart=/usr/bin/python3 %h/klavdia/fetch_false_wakes.py --http ${KLAVDIA_URL} --clear --out %h/klavdia/false_wakes
+Nice=10
+TimeoutStartSec=300

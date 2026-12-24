@@ -718,35 +718,46 @@ void HandleControlsCache()
 
     if (strcmp(iface, "GPIO") == 0)
     {
-      static bool relayRestored = false;   // після старту — збережений стан один раз, навіть синхронізований
+      // Реле плати й виходи J5/J6 (boardio.cpp, 2.3.0). Після старту — збережений стан один раз, навіть
+      // синхронізований; вихід «після старту — вимкнено» — у 0 і запис теж у 0
+      static bool restored = false;
 
-      uint32_t key = controls["relay"].as<uint32_t>() | 0;
-
-      if (key == 0)
-        return;
-
-      ControlEntry ce;
-
-      if (!loadControl(key, ce))
+      for (JsonPair kv : controls)
       {
-        relayRestored = true;              // запису ще немає — лишається вимкненим
-        return;
+        const char* name = kv.key().c_str();
+        uint32_t key = kv.value().as<uint32_t>();
+        bool relay = !strcmp(name, "relay");
+
+        if (key == 0 || (!relay && strncmp(name, "gpio", 4) != 0))
+          continue;
+
+        ControlEntry ce;
+
+        if (!loadControl(key, ce))
+          continue;                        // запису ще немає — лишається вимкненим
+
+        if (!restored && !relay && boardioBootOff(name) && ce.value)
+        {
+          ce.value = 0;
+          ce.failCount = -1;
+        }
+
+        if (ce.failCount == 0 && restored)
+          continue;
+
+        if (relay) digitalWrite(RELAY_PIN, ce.value ? HIGH : LOW);
+        else if (!boardioWrite(name, ce.value)) continue;   // вивід уже не вихід
+
+        if (ce.failCount != 0)
+        {
+          ce.failCount = 0;
+          ce.lastSuccessTs = millis();
+          saveControl(ce);
+          debugLog(LOG_CTRL, "Done: GPIO %s key=%u val=%d", name, key, ce.value);
+        }
       }
 
-      if (ce.failCount == 0 && relayRestored)
-        return;
-
-      digitalWrite(RELAY_PIN, ce.value ? HIGH : LOW);
-
-      if (ce.failCount != 0)
-      {
-        ce.failCount = 0;
-        ce.lastSuccessTs = millis();
-        saveControl(ce);
-        debugLog(LOG_CTRL, "Done: GPIO relay key=%u val=%d", key, ce.value);
-      }
-
-      relayRestored = true;
+      restored = true;
       return;
     }
 

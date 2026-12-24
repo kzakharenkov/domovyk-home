@@ -7,7 +7,8 @@
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
 #include "web_server.h"
-#include "notification.h"   // пошук chat id Telegram
+#include "notification.h"   // пошук chat id Telegram, повідомлення від Клавдії
+#include "debug_log.h"
 
 SecuritySettings securityCfg;
 extern AsyncWebServer server;
@@ -189,6 +190,76 @@ void securityApiSetup()
             StaticJsonDocument<256> doc;
             if (deserializeJson(doc, data, len)) { request->send(400); return; }
             telegramFindStart(String((const char*)(doc["token"] | "")));
+            request->send(200, "application/json", "{\"ok\":true}");
+        });
+    // Повідомлення в чат Telegram від Клавдії («надішли мені в Telegram», список покупок). Без PIN, як решта
+    // API для Клавдії; тіло {"text":"…"} до TG_EXT_TEXT_MAX символів, не частіше TG_EXT_PER_HOUR за годину.
+    // Надсилає головний цикл (tgSubmitExternal → черга Telegram)
+    server.on(
+        "/api/tg/send",
+        HTTP_POST,
+        [](AsyncWebServerRequest* request)
+        {
+            if (request->contentLength()) return;   // відповідає обробник тіла
+            request->send(400, "application/json", "{\"error\":\"no_text\"}");
+        },
+        nullptr,
+        [](AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total)
+        {
+            // літера UTF-8 — до 4 байтів, плюс екранування й ключ JSON
+            const size_t BODY_MAX = TG_EXT_TEXT_MAX * 4 + 64;
+            if (index == 0) {
+                if (total > BODY_MAX) { request->send(413, "application/json", "{\"error\":\"too_long\"}"); return; }
+                request->_tempObject = malloc(total + 1);   // звільняє сам сервер
+            }
+            if (total > BODY_MAX) return;   // 413 уже надіслано
+            char* buf = (char*)request->_tempObject;
+            if (!buf) {
+                if (index + len == total) request->send(503, "application/json", "{\"error\":\"no_memory\"}");
+                return;
+            }
+            memcpy(buf + index, data, len);
+            if (index + len != total) return;
+            buf[total] = 0;
+
+            static uint32_t sentAt[TG_EXT_PER_HOUR];   // millis() останніх повідомлень; 0 — вільно
+            uint8_t slot = 0, recent = 0;
+            for (uint8_t i = 0; i < TG_EXT_PER_HOUR; i++) {
+                if (sentAt[i] && millis() - sentAt[i] < 3600000UL) recent++;
+                else slot = i;
+            }
+
+            StaticJsonDocument<96> filter;
+            filter["text"] = true;
+            DynamicJsonDocument doc(total + 128);   // рядок копіюється з буфера: ArduinoJson не тримає вказівник
+            if (deserializeJson(doc, buf, total, DeserializationOption::Filter(filter))) {
+                request->send(400, "application/json", "{\"error\":\"bad_json\"}"); return;
+            }
+            const char* text = doc["text"] | "";
+            size_t chars = 0;
+            for (const char* p = text; *p; p++) if (((uint8_t)*p & 0xC0) != 0x80) chars++;
+
+            const char* err = nullptr;
+            int code = 200;
+            if (!chars)                           { code = 400; err = "no_text"; }
+            else if (chars > TG_EXT_TEXT_MAX)     { code = 413; err = "too_long"; }
+            else if (!telegramConfigured())       { code = 503; err = "no_telegram"; }
+            else if (recent >= TG_EXT_PER_HOUR)   { code = 429; err = "rate"; }
+            else if (tgQueueFull())               { code = 503; err = "busy"; }
+
+            char* copy = err ? nullptr : strdup(text);
+            if (!err && (!copy || !tgSubmitExternal(copy))) { free(copy); code = 503; err = "busy"; }
+
+            String ip = request->client()->remoteIP().toString();
+            if (err) {
+                debugLog(LOG_TG, "Повідомлення з %s відхилено: %s", ip.c_str(), err);
+                char out[40];
+                snprintf(out, sizeof(out), "{\"error\":\"%s\"}", err);
+                request->send(code, "application/json", out);
+                return;
+            }
+            sentAt[slot] = millis() | 1;
+            debugLog(LOG_TG, "Повідомлення з %s: %u симв. — у черзі", ip.c_str(), (unsigned)chars);
             request->send(200, "application/json", "{\"ok\":true}");
         });
 }

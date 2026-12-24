@@ -13,11 +13,12 @@ struct TimeValueState {
     bool active = false;
     uint32_t startTs = 0;
     int time_limit=0;
+    bool inverse = false;   // «працює» — значення 0 (датчик протікання XKC-Y26: 0 — вода є)
     bool enabled;
 };
 void ensureTimeValueStatesLoaded();
 void processTimeValuesLogic();
-void loadTimeValuesKeys();
+bool loadTimeValuesKeys();
 bool getOverrun(TimeValueState ps);
 bool handleTimeValueStates(JsonObject app, Print& out, bool& firstField);
 TimeValueState* findTimeValueStateById(const char* id);

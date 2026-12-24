@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<script src="i18n.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Виводи плати</title>
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="app.webmanifest">
+  <meta name="theme-color" content="#24594A">
+<link rel="stylesheet" href="fa.css">
+<link rel="stylesheet" href="common.css">
+
+<style>
+.card { margin: 10px; }
+.hint { font-size: 12px; color: #666; margin-top: 4px; }
+.warn { display: flex; gap: 8px; align-items: flex-start; background: #fff8e1; border-left: 4px solid #ffb300;
+        padding: 8px 10px; border-radius: 6px; font-size: 13px; margin-top: 10px; }
+.warn i { color: #ff8f00; margin-top: 2px; }
+.toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.toolbar .btn { flex: 0 0 auto; }
+.counter { font-size: 13px; color: #555; margin-left: auto; }
+.sys { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
+.sys div { border: 1px solid #e0e0e0; border-radius: 8px; padding: 6px 8px; font-size: 13px; color: #555; }
+.sys b { display: block; color: #333; font-size: 14px; }
+.pin { border: 1px solid #e0e0e0; border-radius: 10px; padding: 10px; margin-top: 8px; background: #fff; }
+.pin.m1 { border-left: 5px solid #009688; }
+.pin.m2 { border-left: 5px solid #3f51b5; }
+.pin.m3 { border-left: 5px solid #ff9800; }
+.pin.na { opacity: .55; }
+.ph { display: grid; grid-template-columns: 5.5em minmax(0, 1fr) minmax(0, 11em); gap: 8px; align-items: center; }
+.pn { font-weight: 600; font-family: monospace; font-size: 15px; }
+.pn small { display: block; font-family: 'Segoe UI', sans-serif; font-weight: 400; font-size: 12px; color: #777; }
+.val { font-family: monospace; font-size: 14px; text-align: right; white-space: nowrap; }
+.val small { color: #888; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #bbb; margin-right: 6px; vertical-align: middle; }
+.dot.hi { background: #43a047; }
+.opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 10px; }
+.opts label { font-size: 12px; color: #666; display: block; margin-bottom: 3px; }
+.opts .wide { grid-column: 1 / -1; }
+.chk { display: flex; align-items: center; gap: 8px; font-size: 14px; min-height: 40px; }
+.chk input { width: 20px; height: 20px; margin: 0; }
+.used { font-size: 12px; color: #00796b; margin-top: 6px; }
+.dlg { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; align-items: center;
+       justify-content: center; padding: 16px; z-index: 200; }
+.dlg.show { display: flex; }
+.dlg .card { max-width: 440px; width: 100%; }
+.dlg ul { margin: 6px 0 12px; padding-left: 20px; }
+@media (max-width: 520px) {
+  .ph { grid-template-columns: 4.6em minmax(0, 1fr); }
+  .val { grid-column: 1 / -1; text-align: left; }
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <button class="header-back" onclick="location.href='provisioning.html'">
+    <i class="fas fa-arrow-left"></i>
+  </button>
+  <i class="fas fa-microchip"></i>
+  <span>Виводи плати</span>
+  <span id="memBadge" class="mem-badge" onclick="alert(this.title)">Пам'ять…</span>
+</header>
+
+<div id="memBanner" class="mem-banner" style="display:none"></div>
+
+<div class="card">
+  <label for="board" class="hint" style="display:block;margin:0 0 4px">Плата</label>
+  <select id="board">
+    <option value="s3">Контролер S3 (controller-s3): J5, J6</option>
+    <option value="ad">Перехідник adapter-s3: лише GPIO6, 7, 15, 16</option>
+  </select>
+  <div class="hint">
+    Увімкнений вивід стає параметром пристрою «Плата контролера»: вхід і аналоговий — значенням для
+    застосунків, вихід — керуванням, як реле. Ім'я параметра — за виводом (<code>gpio6</code>), тож зміна
+    підтяжки чи інверсії застосунки не губить.
+  </div>
+  <div class="warn"><i class="fas fa-triangle-exclamation"></i><span>Виводи без захисту: лише 3,3 В і до 20 мА.
+    Котушку реле напряму не тягне — потрібен модуль реле або транзистор. 5 В на вхід зіпсує модуль.</span></div>
+</div>
+
+<div class="card">
+  <h3>Вбудовані (не змінюються)</h3>
+  <div class="sys" id="sys">Завантаження…</div>
+</div>
+
+<div class="card">
+  <div class="toolbar">
+    <button class="btn btn-primary" id="saveBtn" onclick="save()">
+      <i class="fas fa-floppy-disk"></i> Зберегти
+    </button>
+    <button class="btn btn-secondary" onclick="undo()">
+      <i class="fas fa-rotate-left"></i> Скасувати
+    </button>
+    <span id="counter" class="counter"></span>
+  </div>
+  <div id="pins">Завантаження…</div>
+</div>
+
+<div class="dlg" id="dlg"><div class="card">
+  <h3>Змінити режим виводу?</h3>
+  <div id="dlgText"></div>
+  <div class="toolbar">
+    <button class="btn btn-danger" onclick="doSave()">Зберегти все одно</button>
+    <button class="btn btn-secondary" onclick="closeDlg()">Скасувати</button>
+  </div>
+</div></div>
+
+<div id="toast" class="toast"></div>
+
+<script src="memstatus.js"></script>
+<script>
+
+const MODES = [[0, 'Не використовується'], [1, 'Вхід'], [2, 'Вихід'], [3, 'Аналоговий']];
+const PULLS = [[0, 'до 3,3 В'], [1, 'до GND'], [2, 'без підтяжки']];
+const SYS = [['mains_state', 'Мережа / L1', 'GPIO17 + 18'], ['l2_state', 'L2', 'GPIO9'], ['l3_state', 'L3', 'GPIO4']];
+
+let pins = [];       // з /api/gpio — що на контролері
+let edit = [];       // що на сторінці
+let labels = {};     // ключ → назва
+let used = {};       // ключ → [назви застосунків]
+let dirty = false;
+
+function esc(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                  .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function toast(msg, error) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (error ? ' error' : '');
+  setTimeout(() => t.className = 'toast', 3000);
+}
+
+const $ = id => document.getElementById(id);
+const board = () => $('board').value;
+const avail = p => board() === 's3' || p.ad;
+const isParam = m => m === 1 || m === 3;
+
+// Ключі, на які посилається застосунок (inputs, controls, умови — будь-де в записі)
+function collectKeys(o, out) {
+  if (Array.isArray(o)) o.forEach(x => collectKeys(x, out));
+  else if (o && typeof o === 'object') Object.values(o).forEach(x => collectKeys(x, out));
+  else if (typeof o === 'number' && o > 65535) out.add(o);
+}
+
+async function getJson(url, def) {
+  try { const r = await fetch(url); return r.ok ? await r.json() : def; } catch (e) { return def; }
+}
+
+async function load() {
+  const [g, l, a, v, c] = await Promise.all([
+    getJson('/api/gpio', null), getJson('/api/labels', { labels: {} }), getJson('/api/apps/list', { apps: [] }),
+    getJson('/api/values/list', { values: [] }), getJson('/api/controls/list', { controls: [] })]);
+  if (!g) { $('pins').textContent = 'Контролер не відповідає — оновіть сторінку.'; return; }
+  pins = g.pins;
+  labels = l.labels || {};
+  used = {};
+  (a.apps || []).forEach(app => {
+    const s = new Set();
+    collectKeys(app, s);
+    s.forEach(k => (used[k] = used[k] || []).push(app.name || app.id));
+  });
+  try { const b = localStorage.getItem('gpioBoard'); if (b) $('board').value = b; } catch (e) {}
+  if (!dirty) edit = pins.map(p => Object.assign({}, p, { name: labels[p.key] || '' }));
+  renderSys(v.values || [], c.controls || []);
+  render();
+}
+
+function renderSys(values, controls) {
+  const mine = values.filter(x => x.deviceId === 'GPIO_101');
+  const val = n => { const x = mine.find(y => y.param === n); return x && x.valid ? x.value : null; };
+  const m = val('mains_state');
+  const ms = m === null ? '—' : m === 0 ? 'є' : m === 1 ? 'немає мережі' : 'вибило УЗО';
+  const yn = x => x === null ? '—' : x ? 'є' : 'немає';
+  const rel = controls.some(x => x.deviceId === 'GPIO_101' && x.control === 'relay');
+  $('sys').innerHTML =
+    `<div><b>Мережа / УЗО</b>GPIO17, 18 · ${esc(ms)}</div>` +
+    `<div><b>L2</b>GPIO9 · ${esc(yn(val('l2_state')))}</div>` +
+    `<div><b>L3</b>GPIO4 · ${esc(yn(val('l3_state')))}</div>` +
+    `<div><b>Реле J9</b>GPIO11${rel ? '' : ' · немає'}</div>`;
+}
+
+function valHtml(p, e) {
+  if (!avail(p)) return 'немає на платі';
+  if (e.m !== p.m) return '<small>після збереження</small>';
+  if (p.m === 1) return p.v === undefined ? '—' : `<span class="dot${p.v ? ' hi' : ''}"></span>${p.v ? 1 : 0}`;
+  if (p.m === 3) return p.v === undefined ? '—' :
+    `${(+p.v).toFixed(2)} ${esc(p.u)} <small>(${(+p.volts).toFixed(2)} В)</small>`;
+  if (p.m === 2) return `<button class="btn btn-secondary" style="min-height:38px" onclick="toggle(${p.p})">` +
+    (p.v ? '<i class="fas fa-toggle-on" style="color:#3f51b5"></i> увімкнено' : '<i class="fas fa-toggle-off"></i> вимкнено') + '</button>';
+  return '—';
+}
+
+function optsHtml(e) {
+  const id = 'p' + e.p;
+  if (e.m === 1) return `<div class="opts">
+    <div><label for="${id}pull">Підтяжка</label><select id="${id}pull" data-p="${e.p}" data-k="pull">
+      ${PULLS.map(o => `<option value="${o[0]}"${e.pull === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}</select></div>
+    <div><label for="${id}deb">Фільтр брязкоту, мс</label>
+      <input id="${id}deb" type="number" min="0" max="1000" value="${e.deb}" data-p="${e.p}" data-k="deb"></div>
+    <label class="chk"><input id="${id}inv" type="checkbox"${e.inv ? ' checked' : ''} data-p="${e.p}" data-k="inv">
+      Інвертувати (замкнуто на GND = 1)</label></div>`;
+  if (e.m === 2) return `<div class="opts">
+    <div><label for="${id}boot">Після старту</label><select id="${id}boot" data-p="${e.p}" data-k="bootOff">
+      <option value="0"${!e.bootOff ? ' selected' : ''}>відновити стан</option>
+      <option value="1"${e.bootOff ? ' selected' : ''}>вимкнено</option></select></div></div>`;
+  if (e.m === 3) return `<div class="opts">
+    <div><label for="${id}k">Множник k</label><input id="${id}k" type="number" step="any" value="${e.k}" data-p="${e.p}" data-k="k"></div>
+    <div><label for="${id}b">Зсув b</label><input id="${id}b" type="number" step="any" value="${e.b}" data-p="${e.p}" data-k="b"></div>
+    <div><label for="${id}u">Одиниці</label><input id="${id}u" maxlength="8" value="${esc(e.u)}" data-p="${e.p}" data-k="u"></div></div>
+    <div class="hint">Значення = k · напруга + b. Напруга 0–3,1 В; середнє з 16 вимірів раз на секунду.</div>`;
+  return '';
+}
+
+function render() {
+  $('pins').innerHTML = pins.map((p, i) => {
+    const e = edit[i], a = avail(p);
+    const modes = MODES.filter(m => m[0] !== 3 || p.adc)
+      .map(m => `<option value="${m[0]}"${e.m === m[0] ? ' selected' : ''}>${m[1]}</option>`).join('');
+    const u = used[p.key];
+    return `<div class="pin ${a ? 'm' + e.m : 'na'}">
+      <div class="ph"><div class="pn">GPIO${p.p}<small>${esc(p.c)}${p.adc ? ' · АЦП' : ''}</small></div>
+        <select aria-label="Режим GPIO${p.p}" data-p="${p.p}" data-k="m"${a || e.m ? '' : ' disabled'}>${modes}</select>
+        <div class="val" id="v${p.p}">${valHtml(p, e)}</div></div>
+      ${e.m ? `<div class="opts" style="margin-top:8px"><div class="wide"><label for="p${p.p}name">Назва</label>
+        <input id="p${p.p}name" maxlength="20" value="${esc(e.name)}" placeholder="напр. Кнопка в коридорі"
+               data-p="${p.p}" data-k="name" data-i18n-skip></div></div>${optsHtml(e)}` : ''}
+      ${u ? `<div class="used" data-i18n-skip><i class="fas fa-link"></i> <span>Використовують:</span> ${u.map(esc).join(', ')}</div>` : ''}
+    </div>`;
+  }).join('');
+  const n = edit.filter((e, i) => e.m && avail(pins[i])).length;
+  $('counter').textContent = `Увімкнено ${n} з ${pins.filter(avail).length}`;
+}
+
+function setField(el) {
+  const d = el.dataset, e = edit.find(x => x.p == d.p);
+  if (!e) return;
+  if (d.k === 'inv') e.inv = el.checked;
+  else if (d.k === 'name' || d.k === 'u') e[d.k] = el.value;
+  else if (d.k === 'bootOff') e.bootOff = el.value === '1';
+  else e[d.k] = +el.value;
+  dirty = true;
+  if (d.k === 'm') render();
+}
+
+document.addEventListener('change', ev => { if (ev.target.dataset.k) setField(ev.target); });
+document.addEventListener('input', ev => {
+  const k = ev.target.dataset.k;
+  if (k === 'name' || k === 'u' || k === 'k' || k === 'b' || k === 'deb') setField(ev.target);
+});
+$('board').addEventListener('change', () => {
+  try { localStorage.setItem('gpioBoard', board()); } catch (e) {}
+  render();
+});
+
+async function toggle(pin) {
+  const p = pins.find(x => x.p === pin);
+  try {
+    const r = await fetch('/api/controls/set', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: p.key, value: p.v ? 0 : 1 }) });
+    if (!r.ok) throw 0;
+    p.v = p.v ? 0 : 1;
+    $('v' + pin).innerHTML = valHtml(p, edit.find(x => x.p === pin));
+  } catch (e) { toast('Не вдалося перемкнути', true); }
+}
+
+const modeName = m => (MODES.find(x => x[0] === m) || MODES[0])[1];
+
+function save() {
+  const risky = pins.map((p, i) => [p, edit[i]]).filter(([p, e]) => used[p.key] && p.m !== e.m);
+  if (!risky.length) return doSave();
+  $('dlgText').innerHTML = risky.map(([p, e]) =>
+    `<p>GPIO${p.p}: «${modeName(p.m)}» → «${modeName(e.m)}». <span>На нього посилаються:</span></p>` +
+    `<ul data-i18n-skip>${used[p.key].map(n => `<li>${esc(n)}</li>`).join('')}</ul>`).join('') +
+    '<p class="hint">Після зміни ці застосунки показуватимуть «немає даних», доки ви їх не переналаштуєте; ' +
+    'значення в кеші прибирається.</p>';
+  $('dlg').classList.add('show');
+}
+
+function closeDlg() { $('dlg').classList.remove('show'); }
+
+async function doSave() {
+  closeDlg();
+  const body = { pins: edit.filter(e => e.m || pins.find(p => p.p === e.p).m).map(e => {
+    const o = { p: e.p, m: e.m, name: e.name.trim() };
+    if (e.m === 1) Object.assign(o, { pull: e.pull, inv: e.inv, deb: Math.max(0, Math.min(1000, e.deb | 0)) });
+    if (e.m === 2) o.bootOff = !!e.bootOff;
+    if (e.m === 3) Object.assign(o, { k: e.k, b: e.b, u: e.u.trim() || 'В' });
+    return o;
+  }) };
+  $('saveBtn').disabled = true;
+  try {
+    const r = await fetch('/api/gpio', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { toast(j.error || 'Не збережено', true); return; }
+    toast('Збережено — контролер застосує за секунду');
+    dirty = false;
+    setTimeout(load, 1500);
+  } catch (e) {
+    toast('Контролер не відповідає', true);
+  } finally {
+    $('saveBtn').disabled = false;
+  }
+}
+
+function undo() { dirty = false; edit = pins.map(p => Object.assign({}, p, { name: labels[p.key] || '' })); render(); }
+
+load();
+setInterval(async () => {
+  if (document.hidden) return;
+  const g = await getJson('/api/gpio', null);
+  if (!g) return;
+  pins = g.pins;
+  pins.forEach((p, i) => { const el = $('v' + p.p); if (el) el.innerHTML = valHtml(p, edit[i]); });
+}, 2000);
+
+</script>
+</body>
+</html>

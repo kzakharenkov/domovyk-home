@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: 2026 Kirill Zakharenkov, Mykhailo Virych -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="uk">
+<head>
+<script src="i18n.js"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Сповіщення</title>
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="app.webmanifest">
+<link rel="stylesheet" href="fa.css">
+<link rel="stylesheet" href="common.css">
+<script src="ctlswitch.js" defer></script>
+<style>
+/* Сповіщення (S3 2.2.0): тривоги, що тривають; сповіщення (джерела → канали); канали; журнал доставки */
+.tabs { display: flex; gap: 4px; background: #fff; padding: 6px 10px 0; border-bottom: 1px solid #ddd;
+  position: sticky; top: 48px; z-index: 50; overflow-x: auto; }
+.tab { background: none; color: #555; border: none; border-bottom: 3px solid transparent; border-radius: 0;
+  padding: 10px 12px; font-weight: 600; cursor: pointer; white-space: nowrap; display: inline-flex; gap: 6px; align-items: center; }
+.tab.on { color: #009688; border-bottom-color: #009688; }
+.tab .cnt { background: #d32f2f; color: #fff; border-radius: 9px; font-size: 11px; padding: 1px 6px; }
+.view { display: none; max-width: 760px; margin: 0 auto; padding: 10px; }
+.view.on { display: block; }
+.row { display: flex; align-items: center; gap: 10px; background: #fff; border-radius: 10px; padding: 12px;
+  margin-bottom: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.row .main { flex: 1; min-width: 0; }
+.row .ttl { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.row .sub { color: #777; font-size: .85em; margin-top: 2px; }
+.row .ico { width: 34px; height: 34px; border-radius: 50%; background: #e0f2f1; color: #00796b;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.row.alarm .ico { background: #ffebee; color: #d32f2f; }
+.row.clickable { cursor: pointer; }
+.row.clickable:hover { background: #fafafa; }
+.chip { display: inline-block; background: #eee; color: #555; border-radius: 10px; padding: 1px 8px;
+  font-size: .8em; margin: 2px 4px 0 0; }
+.chip.bad { background: #ffebee; color: #c62828; }
+.chip.ok { background: #e8f5e9; color: #2e7d32; }
+.empty { text-align: center; color: #888; padding: 30px 10px; }
+.bar { display: flex; gap: 8px; justify-content: flex-end; margin: 6px 0 10px; flex-wrap: wrap; }
+.banner { background: #e0f2f1; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; display: flex;
+  gap: 10px; align-items: center; }
+.banner .main { flex: 1; }
+.banner.warn { background: #fff3e0; }
+.ed { background: #fff; border-radius: 10px; padding: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.ed h3 { margin: 0 0 12px; }
+.ed textarea, .ed input[type=text], .ed input[type=number], .ed input[type=password], .ed select { width: 100%; box-sizing: border-box; }
+.ed textarea { min-height: 60px; font: inherit; padding: 8px; border: 1px solid #ccc; border-radius: 6px; resize: vertical; }
+.hint { color: #777; font-size: .82em; margin-top: 4px; }
+.hint.err { color: #c62828; }
+.checks { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; border: 1px solid #e5e5e5;
+  border-radius: 6px; padding: 8px; }
+.checks input[type=checkbox], .opt input[type=checkbox] { width: auto; flex: none; margin: 0; }
+.checks label span, .opt { text-align: left; }
+.checks label { justify-content: flex-start; display: flex; gap: 8px; align-items: center; font-weight: normal; margin: 0; cursor: pointer; }
+.checks .grp { color: #999; font-size: .78em; text-transform: uppercase; margin-top: 4px; }
+.opt { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.opt input[type=number] { width: 70px; }
+.cnt-chars { float: right; color: #999; font-weight: normal; font-size: .85em; }
+.found { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.found button { background: #e0f2f1; color: #00796b; }
+#nDel, #cDel { flex: none; width: auto; }
+.log-t { color: #999; font-size: .8em; white-space: nowrap; }
+@media (max-width: 520px) { .row { padding: 10px; } .tab { padding: 10px 8px; } }
+</style>
+</head>
+<body>
+<header>
+  <button class="header-back" onclick="location.href='/'"><i class="fas fa-arrow-left"></i></button>
+  <i class="fas fa-bell"></i>
+  Сповіщення
+</header>
+
+<div class="tabs" id="tabs">
+  <button class="tab on" data-v="now"><i class="fas fa-triangle-exclamation"></i>Зараз <span class="cnt" id="nowCnt" style="display:none"></span></button>
+  <button class="tab" data-v="list"><i class="fas fa-bell"></i>Сповіщення</button>
+  <button class="tab" data-v="chans"><i class="fas fa-paper-plane"></i>Канали</button>
+  <button class="tab" data-v="log"><i class="fas fa-list"></i>Журнал</button>
+</div>
+
+<div class="view on" id="v-now">
+  <div id="noSupport" class="banner warn" style="display:none"><i class="fas fa-circle-info"></i>
+    <div class="main">Сторінка сповіщень — у прошивці контролера на ESP32-S3 від 2.2.0. На цьому контролері сповіщення налаштовуються в кожному застосунку.</div></div>
+  <div class="bar"><button class="btn btn-secondary" id="ackAll" style="display:none"><i class="fas fa-check-double"></i>Прийняти всі</button></div>
+  <div id="nowList"></div>
+</div>
+
+<div class="view" id="v-list">
+  <div id="filterBanner" class="banner" style="display:none"><i class="fas fa-filter"></i>
+    <div class="main" id="filterText"></div><button class="btn btn-secondary" id="filterOff">Показати всі</button></div>
+  <div class="bar"><button class="btn btn-primary" id="addNotif"><i class="fas fa-plus"></i>Сповіщення</button></div>
+  <div id="notifList"></div>
+</div>
+
+<div class="view" id="v-chans">
+  <div class="bar"><button class="btn btn-primary" id="addChan"><i class="fas fa-plus"></i>Канал</button></div>
+  <div id="chanList"></div>
+</div>
+
+<div class="view" id="v-log">
+  <div class="bar"><button class="btn btn-secondary" id="logReload"><i class="fas fa-rotate"></i>Оновити</button></div>
+  <div id="logList"></div>
+  <div class="hint">Останні 50 доставок — у пам'яті контролера, після перезапуску журнал порожній. Подробиці — «Журнал» на головній (TG).</div>
+</div>
+
+<!-- редактор сповіщення -->
+<div class="view" id="v-ned">
+  <div class="ed">
+    <h3 id="nedTitle">Сповіщення</h3>
+    <div class="field"><label>Назва</label><input type="text" id="nName" maxlength="60" data-i18n-skip></div>
+    <div class="field"><label>Джерела (до 8) — тривога / норма; «Керування пристроєм» — увімкнено / вимкнено</label>
+      <div class="checks" id="nSrc"></div></div>
+    <div class="field"><label>Канали</label><div class="checks" id="nCh"></div>
+      <div class="hint" id="nChHint"></div></div>
+    <div class="field"><label>Текст тривоги <span class="cnt-chars" id="cAt"></span></label>
+      <textarea id="nAt" data-i18n-skip></textarea>
+      <div class="hint">Порожньо — «{name}: тривога». Підстановки: {name} {state} {ts} {v1}…{v4}; системні джерела — {text}</div></div>
+    <div class="field" id="fNt"><label>Текст норми <span class="cnt-chars" id="cNt"></span></label>
+      <textarea id="nNt" data-i18n-skip></textarea></div>
+    <div class="field" id="fVt" style="display:none"><label>Текст для голосу (необов'язково — без скорочень) <span class="cnt-chars" id="cVt"></span></label>
+      <textarea id="nVt" data-i18n-skip></textarea></div>
+    <div id="fWav" style="display:none">
+      <div class="field"><label>Звук тривоги</label><select id="nAw"></select></div>
+      <div class="field" id="fNw"><label>Звук норми</label><select id="nNw"></select></div>
+    </div>
+    <label class="opt"><input type="checkbox" id="nNormal"> Повідомляти про повернення в норму</label>
+    <label class="opt"><input type="checkbox" id="nNight"> Дозволено вночі</label>
+    <label class="opt" id="oMorning"><input type="checkbox" id="nMorning"> Якщо триває — надіслати вранці</label>
+    <div class="opt"><label class="opt" style="margin:0"><input type="checkbox" id="nRepOn"> Повторювати, поки триває</label>
+      <span id="repBox">кожні <input type="number" id="nRep" min="1" max="1440" value="30"> хв · зупинити — «Прийнято»</span></div>
+    <div class="hint" id="nErr"></div>
+    <div class="modal-actions" style="justify-content:space-between;flex-wrap:wrap">
+      <button class="btn btn-danger" id="nDel"><i class="fas fa-trash"></i>Видалити</button>
+      <span style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-secondary" id="nCancel">Скасувати</button>
+        <button class="btn btn-secondary" id="nTest"><i class="fas fa-paper-plane"></i>Перевірити</button>
+        <button class="btn btn-primary" id="nSave">Зберегти</button>
+      </span>
+    </div>
+  </div>
+</div>
+
+<!-- редактор каналу -->
+<div class="view" id="v-ced">
+  <div class="ed">
+    <h3 id="cedTitle">Канал</h3>
+    <div class="field"><label>Тип</label>
+      <select id="cType">
+        <option value="tg">Telegram</option>
+        <option value="viber">Viber</option>
+        <option value="sound">Звук</option>
+        <option value="voice">Клавдія — голос</option>
+        <option value="hook">Вебхук</option>
+      </select></div>
+    <div class="field"><label>Назва</label><input type="text" id="cName" maxlength="60" data-i18n-skip></div>
+
+    <div class="ct" data-t="tg">
+      <div class="field"><label>Токен бота (від @BotFather)</label><input type="password" id="cTgToken" autocomplete="off" data-i18n-skip>
+        <div class="hint">Свій бот для цього каналу — так можна мати кількох ботів. Команди контролеру — як і раніше, через бота з налаштувань.</div></div>
+      <div class="field"><label>Чат</label><input type="text" id="cChat" data-i18n-skip>
+        <button class="btn btn-secondary" id="cFind" style="margin-top:6px"><i class="fas fa-magnifying-glass"></i>Знайти чат</button>
+        <div class="hint" id="cFindHint">Напишіть боту /start (або додайте його в групу), потім натисніть «Знайти чат».</div>
+        <div class="found" id="cFound"></div></div>
+    </div>
+
+    <div class="ct" data-t="viber">
+      <div class="field"><label>Токен каналу («Інформація про канал» → Developer Tools)</label>
+        <input type="password" id="cVbToken" autocomplete="off" data-i18n-skip></div>
+      <div class="field"><label>Адреса вебхука (веб-застосунок «Світло — Viber»)</label>
+        <input type="text" id="cVbHook" placeholder="https://script.google.com/macros/s/…/exec" data-i18n-skip>
+        <div class="hint">Viber пише в канал лише після реєстрації вебхука на адресу HTTPS. Підійде веб-застосунок Apps Script, що відповідає «ok».</div></div>
+      <button class="btn btn-secondary" id="cVbCheck"><i class="fas fa-key"></i>Перевірити токен</button>
+      <div class="hint" id="cVbHint"></div>
+      <input type="hidden" id="cVbFrom"><input type="hidden" id="cVbName">
+    </div>
+
+    <div class="ct" data-t="sound">
+      <div class="field"><label>Динамік</label><select id="cHost"></select></div>
+      <div class="field" id="fVol"><label>Гучність <span class="cnt-chars" id="volV"></span></label>
+        <input type="range" id="cVol" min="0" max="100" step="5" style="width:100%">
+        <label class="opt"><input type="checkbox" id="cVolDef"> Як у налаштуваннях</label></div>
+      <div class="hint">Файл WAV обирається в кожному сповіщенні (тривога / норма).</div>
+    </div>
+
+    <div class="ct" data-t="voice">
+      <div class="field"><label>Адреса Клавдії</label><input type="text" id="cVoice" placeholder="192.168.1.50" data-i18n-skip>
+        <div class="hint">IP або voicenode.local. Клавдія каже текст сповіщення (або «текст для голосу»), до 200 символів.</div></div>
+    </div>
+
+    <div class="ct" data-t="hook">
+      <div class="field"><label>Адреса</label><input type="text" id="cUrl" placeholder="https://…" data-i18n-skip></div>
+      <div class="field" style="display:flex;gap:8px">
+        <div style="flex:1"><label>Метод</label><select id="cMethod"><option>POST</option><option>GET</option></select></div>
+        <div style="flex:1"><label>Вміст</label><select id="cCtype"><option value="json">JSON</option><option value="form">Форма</option><option value="text">Текст</option></select></div>
+      </div>
+      <div class="field"><label>Шаблон вмісту</label><textarea id="cBody" data-i18n-skip placeholder='{"text":"{text}","state":"{state}"}'></textarea>
+        <div class="hint">Підстановки: {text} {name} {state} {ts} {night} {v1}…{v4}</div></div>
+      <div class="field"><label>Заголовок (необов'язково)</label><input type="text" id="cHeader" placeholder="Authorization: Bearer …" data-i18n-skip></div>
+    </div>
+
+    <div class="hint" id="cErr"></div>
+    <div class="modal-actions" style="justify-content:space-between;flex-wrap:wrap">
+      <button class="btn btn-danger" id="cDel"><i class="fas fa-trash"></i>Видалити</button>
+      <span style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-secondary" id="cCancel">Скасувати</button>
+        <button class="btn btn-secondary" id="cTest"><i class="fas fa-paper-plane"></i>Перевірити</button>
+        <button class="btn btn-primary" id="cSave">Зберегти</button>
+      </span>
+    </div>
+  </div>
+</div>
+
+<!-- PIN: канали (токени) -->
+<div class="modal-backdrop" id="pinModal">
+  <div class="modal">
+    <h3><i class="fas fa-lock"></i> Введіть PIN</h3>
+    <div class="pin-wrapper"><input type="password" id="pinInput" inputmode="numeric" autocomplete="off"></div>
+    <div class="hint err" id="pinErr" style="display:none">Невірний PIN</div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" id="pinCancel">Скасувати</button>
+      <button class="btn btn-primary" id="pinOk">Увійти</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+// вкладки липнуть під шапкою (її висота залежить від ширини й мови)
+const stickTabs = () => { $('tabs').style.top = document.querySelector('header').offsetHeight + 'px'; };
+stickTabs();
+window.addEventListener('resize', stickTabs);
+const tr = s => (window.i18nTr ? window.i18nTr(s) : s);
+const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const MAXC = 200;
+const TYPE = {
+  tg: ['fa-paper-plane', 'Telegram'], viber: ['fa-comment-dots', 'Viber'], sound: ['fa-volume-high', 'Звук'],
+  voice: ['fa-microphone', 'Клавдія — голос'], hook: ['fa-link', 'Вебхук']
+};
+const SYS = [
+  ['sys:start', 'Старт контролера'], ['sys:batt', 'Батарея датчика'], ['sys:nodata', 'Немає даних від датчиків умови']
+];
+const KIND = ['тривога', 'норма', 'повтор', 'перевірка', 'увімкнено', 'вимкнено', 'вранці'];
+
+let notifs = [], chans = [], apps = [], wavs = [], ctrls = [];
+let uiToken = null, editSlot = null, editCh = null, filterApp = null;
+
+function toast(msg, err) {
+  const t = $('toast');
+  t.textContent = tr(msg);
+  t.classList.toggle('error', !!err);
+  t.classList.add('show');
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.remove('show'), 3000);
+}
+
+function fmtTs(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000), p = n => String(n).padStart(2, '0');
+  const today = new Date().toDateString() === d.toDateString();
+  return (today ? '' : p(d.getDate()) + '.' + p(d.getMonth() + 1) + ' ') + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+function srcName(src) {
+  const s = SYS.find(x => x[0] === src);
+  if (s) return tr(s[1]);
+  const a = apps.find(x => x.id === src);
+  return a ? (a.name || a.id) : src + ' ' + tr('(застосунку немає)');
+}
+
+function chName(id) {
+  const c = chans.find(x => x.id === id);
+  return c ? c.name : id + ' ' + tr('(каналу немає)');
+}
+
+// Результат доставки: 1 — звук поставлено, ≥200 — HTTP, від'ємні — свої коди
+function codeText(c) {
+  if (c === 1 || (c >= 200 && c < 400)) return ['ok', tr('доставлено')];
+  const m = { '-2': 'немає з\'єднання', '-3': 'каналу немає', '-4': 'не доставлено за 10 хв', '-5': 'Viber відмовив',
+    '-6': 'канал не налаштовано' };
+  return ['bad', m[c] ? tr(m[c]) : 'HTTP ' + c];
+}
+
+// ---------- вкладки
+
+function show(v) {
+  document.querySelectorAll('.view').forEach(x => x.classList.toggle('on', x.id === 'v-' + v));
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x.dataset.v === v));
+  if (v === 'log') loadLog();
+  if (v === 'now') loadActive();
+  window.scrollTo(0, 0);
+}
+document.querySelectorAll('.tab').forEach(b => b.onclick = () => show(b.dataset.v));
+
+// ---------- завантаження
+
+async function getJson(url, def) {
+  try { const r = await fetch(url); return r.ok ? await r.json() : def; } catch (e) { return def; }
+}
+
+async function loadAll() {
+  const info = await getJson('/api/info', {});
+  if (info.alerts === undefined) {
+    $('noSupport').style.display = '';
+    document.querySelectorAll('.tab').forEach(b => { if (b.dataset.v !== 'now') b.style.display = 'none'; });
+    return false;
+  }
+  const [n, c, a, w, k] = await Promise.all([
+    getJson('/api/notify/list', { notifs: [] }), getJson('/api/notify/channels', { channels: [] }),
+    getJson('/api/apps/list', { apps: [] }), getJson('/api/audio/list', { files: [] }),
+    getJson('/api/controllers', { controllers: [] })
+  ]);
+  notifs = (n.notifs || []).sort((x, y) => (x.name || '').localeCompare(y.name || ''));
+  chans = c.channels || [];
+  apps = a.apps || [];
+  wavs = (w.files || []).sort();
+  ctrls = (k.controllers || []).filter(x => x.host);
+  renderNotifs();
+  renderChans();
+  return true;
+}
+
+
+// ---------- Зараз
+
+async function loadActive() {
+  const list = await getJson('/api/notify/active', []);
+  const box = $('nowList');
+  $('nowCnt').style.display = list.length ? '' : 'none';
+  $('nowCnt').textContent = list.length;
+  $('ackAll').style.display = list.some(e => e.rep && !e.acked) ? '' : 'none';
+  if (!list.length) { box.innerHTML = '<div class="empty"><i class="fas fa-circle-check"></i> ' + tr('Зараз тривог немає.') + '</div>'; return; }
+  box.innerHTML = list.map(e => {
+    const ns = (e.notifs || []).map(s => notifs.find(n => n.slot === s)).filter(Boolean);
+    const sub = [tr('з') + ' ' + fmtTs(e.since)];
+    if (!ns.length) sub.push(tr('Сповіщень немає — тривога пройде мовчки.'));
+    if (e.silent) sub.push(tr('змовчано вночі'));
+    if (e.rep && !e.acked) sub.push(tr('повтор кожні {n} хв').replace('{n}', e.rep));
+    if (e.acked) sub.push(tr('Прийнято · повтори зупинено'));
+    return `<div class="row alarm"><div class="ico"><i class="fas fa-triangle-exclamation"></i></div>
+      <div class="main"><div class="ttl" data-i18n-skip>${esc(e.name || e.app)}</div><div class="sub">${sub.map(esc).join(' · ')}</div>
+      <div>${ns.map(n => `<span class="chip" data-i18n-skip>${esc(n.name)}</span>`).join('')}</div></div>
+      ${e.rep && !e.acked ? `<button class="btn btn-secondary" data-ack="${e.id}"><i class="fas fa-check"></i>${tr('Прийнято')}</button>` : ''}</div>`;
+  }).join('');
+  box.querySelectorAll('[data-ack]').forEach(b => b.onclick = () => ack({ id: +b.dataset.ack }));
+}
+
+async function ack(body) {
+  await fetch('/api/notify/ack', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  setTimeout(loadActive, 800);
+}
+$('ackAll').onclick = () => ack({ all: true });
+
+// ---------- Сповіщення
+
+function renderNotifs() {
+  const box = $('notifList');
+  let list = notifs;
+  if (filterApp) {
+    list = notifs.filter(n => (n.src || []).includes(filterApp));
+    $('filterBanner').style.display = '';
+    $('filterText').textContent = tr('Сповіщення застосунку «{name}»').replace('{name}', srcName(filterApp));
+  } else $('filterBanner').style.display = 'none';
+  if (!list.length) { box.innerHTML = '<div class="empty">' + tr('Сповіщень ще немає.') + '</div>'; return; }
+  box.innerHTML = list.map(n => {
+    const flags = [];
+    if (n.night) flags.push(tr('вночі'));
+    if (n.rep) flags.push(tr('повтор {n} хв').replace('{n}', n.rep));
+    if (n.morning) flags.push(tr('вранці'));
+    return `<div class="row clickable" data-slot="${n.slot}"><div class="ico"><i class="fas fa-bell"></i></div>
+      <div class="main"><div class="ttl" data-i18n-skip>${esc(n.name)}</div>
+      <div class="sub" data-i18n-skip>${esc((n.src || []).map(srcName).join(', '))}</div>
+      <div>${(n.ch || []).map(c => `<span class="chip" data-i18n-skip>${esc(chName(c))}</span>`).join('')}
+      ${flags.map(f => `<span class="chip ok">${esc(f)}</span>`).join('')}</div></div>
+      <i class="fas fa-chevron-right" style="color:#bbb"></i></div>`;
+  }).join('');
+  box.querySelectorAll('[data-slot]').forEach(r => r.onclick = () => editNotif(notifs.find(n => n.slot === +r.dataset.slot)));
+}
+
+$('filterOff').onclick = () => { filterApp = null; history.replaceState(null, '', 'notify.html'); renderNotifs(); };
+
+function wavOptions(cur) {
+  const paths = wavs.map(f => '/audio/' + f);
+  if (cur && !paths.includes(cur)) paths.unshift(cur);
+  return '<option value="">' + tr('— без звуку —') + '</option>' +
+    paths.map(p => `<option value="${esc(p)}"${p === cur ? ' selected' : ''}>${esc(p.replace(/^.*\//, ''))}</option>`).join('');
+}
+
+function srcChecks(sel) {
+  const groups = {};
+  for (const a of apps) {
+    const g = a.typeId === 'device_control' ? 'Керування пристроєм' : 'Застосунки';
+    (groups[g] = groups[g] || []).push([a.id, a.name || a.id]);
+  }
+  for (const s of sel) if (!SYS.some(x => x[0] === s) && !apps.some(a => a.id === s)) (groups['Застосунки'] = groups['Застосунки'] || []).push([s, srcName(s)]);
+  groups['Система'] = SYS.map(x => [x[0], tr(x[1])]);
+  let h = '';
+  for (const g of ['Застосунки', 'Керування пристроєм', 'Система']) {
+    if (!groups[g]) continue;
+    h += `<div class="grp">${tr(g)}</div>` + groups[g].sort((x, y) => g === 'Система' ? 0 : x[1].localeCompare(y[1])).map(([id, name]) =>
+      `<label><input type="checkbox" value="${esc(id)}"${sel.includes(id) ? ' checked' : ''}><span data-i18n-skip>${esc(name)}</span></label>`).join('');
+  }
+  return h;
+}
+
+function chChecks(sel) {
+  if (!chans.length) return '<div class="hint">' + tr('Каналів ще немає — додайте на вкладці «Канали».') + '</div>';
+  return chans.map(c => `<label><input type="checkbox" value="${esc(c.id)}"${sel.includes(c.id) ? ' checked' : ''}>
+    <i class="fas ${TYPE[c.type] ? TYPE[c.type][0] : 'fa-question'}" style="color:#009688;width:16px"></i><span data-i18n-skip>${esc(c.name)}</span></label>`).join('');
+}
+
+const checked = box => [...box.querySelectorAll('input:checked')].map(i => i.value);
+
+function nedSync() {
+  const sel = checked($('nCh')).map(id => chans.find(c => c.id === id)).filter(Boolean);
+  $('fVt').style.display = sel.some(c => c.type === 'voice') ? '' : 'none';
+  $('fWav').style.display = sel.some(c => c.type === 'sound') ? '' : 'none';
+  const normal = $('nNormal').checked;
+  $('fNt').style.display = normal ? '' : 'none';
+  $('fNw').style.display = normal ? '' : 'none';
+  $('oMorning').style.display = $('nNight').checked ? 'none' : '';
+  $('repBox').style.visibility = $('nRepOn').checked ? 'visible' : 'hidden';
+  const src = checked($('nSrc'));
+  $('nErr').textContent = src.length > 8 ? tr('Не більше 8 джерел') : '';
+  $('nErr').className = 'hint err';
+  for (const [t, c] of [['nAt', 'cAt'], ['nNt', 'cNt'], ['nVt', 'cVt']]) {
+    const n = [...$(t).value].length;
+    $(c).textContent = n + ' / ' + MAXC;
+    $(c).style.color = n > MAXC ? '#c62828' : '';
+  }
+  $('nChHint').textContent = sel.length ? '' : tr('Без каналу сповіщення нікуди не піде.');
+}
+
+function editNotif(n, preset) {
+  editSlot = n ? n.slot : null;
+  n = n || { name: '', src: preset ? [preset] : [], ch: [], at: '', nt: '', vt: '', aw: '', nw: '', normal: true, night: false, morning: false, rep: 0 };
+  if (!n.name && preset) n.name = srcName(preset);
+  $('nedTitle').textContent = tr(editSlot === null ? 'Нове сповіщення' : 'Сповіщення');
+  $('nName').value = n.name || '';
+  $('nSrc').innerHTML = srcChecks(n.src || []);
+  $('nCh').innerHTML = chChecks(n.ch || []);
+  $('nAt').value = n.at || ''; $('nNt').value = n.nt || ''; $('nVt').value = n.vt || '';
+  $('nAw').innerHTML = wavOptions(n.aw || ''); $('nNw').innerHTML = wavOptions(n.nw || '');
+  $('nNormal').checked = n.normal !== false;
+  $('nNight').checked = !!n.night;
+  $('nMorning').checked = !!n.morning;
+  $('nRepOn').checked = !!n.rep;
+  $('nRep').value = n.rep || 30;
+  $('nDel').style.visibility = editSlot === null ? 'hidden' : 'visible';
+  show('ned');
+  nedSync();
+}
+
+['nSrc', 'nCh', 'nNormal', 'nNight', 'nRepOn', 'nAt', 'nNt', 'nVt'].forEach(id => $(id).addEventListener('input', nedSync));
+['nSrc', 'nCh'].forEach(id => $(id).addEventListener('change', nedSync));
+
+function nedValue() {
+  const o = {
+    name: $('nName').value.trim(), src: checked($('nSrc')), ch: checked($('nCh')),
+    at: $('nAt').value.trim(), nt: $('nNt').value.trim(), vt: $('nVt').value.trim(),
+    aw: $('nAw').value, nw: $('nNw').value, normal: $('nNormal').checked, night: $('nNight').checked,
+    morning: !$('nNight').checked && $('nMorning').checked, rep: $('nRepOn').checked ? (+$('nRep').value || 0) : 0
+  };
+  if (editSlot !== null) o.slot = editSlot;
+  return o;
+}
+
+function nedCheck(o) {
+  if (!o.name) return 'Вкажіть назву';
+  if (o.src.length > 8) return 'Не більше 8 джерел';
+  if (![o.at, o.nt, o.vt].every(t => [...t].length <= MAXC)) return 'Текст довший за 200 символів';
+  if (o.rep && (o.rep < 1 || o.rep > 1440)) return 'Повтор — від 1 до 1440 хв';
+  return null;
+}
+
+async function postJson(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  let j = {};
+  try { j = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+
+$('nSave').onclick = async () => {
+  const o = nedValue(), err = nedCheck(o);
+  if (err) { $('nErr').textContent = tr(err); return; }
+  try {
+    await postJson('/api/notify/save', o);
+    toast('Збережено');
+    await loadAll();
+    show('list');
+  } catch (e) { $('nErr').textContent = tr('Не збережено') + ': ' + e.message; }
+};
+
+$('nTest').onclick = async () => {
+  const o = nedValue();
+  if (!o.ch.length) { $('nErr').textContent = tr('Виберіть канал'); return; }
+  try { await postJson('/api/notify/test', o); toast('Перевірку надіслано — результат у «Журналі»'); }
+  catch (e) { toast(tr('Не надіслано') + ': ' + e.message, true); }
+};
+
+$('nDel').onclick = async () => {
+  if (editSlot === null) return;
+  if (!await uiConfirm(tr('Видалити сповіщення «{name}»?').replace('{name}', $('nName').value))) return;
+  try { await postJson('/api/notify/del', { slot: editSlot }); toast('Видалено'); await loadAll(); show('list'); }
+  catch (e) { toast(e.message, true); }
+};
+
+$('nCancel').onclick = () => show('list');
+$('addNotif').onclick = () => editNotif(null, filterApp);
+
+// ---------- Канали
+
+function renderChans() {
+  const box = $('chanList');
+  if (!chans.length) { box.innerHTML = '<div class="empty">' + tr('Каналів ще немає. Канал — куди йдуть сповіщення: Telegram, Viber, звук, Клавдія, вебхук.') + '</div>'; return; }
+  box.innerHTML = chans.map(c => {
+    const t = TYPE[c.type] || ['fa-question', c.type];
+    const used = notifs.filter(n => (n.ch || []).includes(c.id)).length;
+    let st = '';
+    if (c.code !== undefined) {
+      const [cls, txt] = codeText(c.code);
+      st = `<span class="chip ${cls}">${esc(txt)} ${esc(fmtTs(c.ts))}</span>`;
+    }
+    const det = c.type === 'tg' ? c.chat : c.type === 'viber' ? c.vname : c.type === 'sound' ? (c.host || tr('цей контролер'))
+      : c.type === 'voice' ? c.host : c.url;
+    return `<div class="row clickable${c.code !== undefined && codeText(c.code)[0] === 'bad' ? ' alarm' : ''}" data-id="${esc(c.id)}">
+      <div class="ico"><i class="fas ${t[0]}"></i></div>
+      <div class="main"><div class="ttl" data-i18n-skip>${esc(c.name)}</div>
+      <div class="sub">${esc(tr(t[1]))}${det ? ' · <span data-i18n-skip>' + esc(det) + '</span>' : ''}</div>
+      <div><span class="chip">${esc(tr('сповіщень: {n}').replace('{n}', used))}</span>${st}</div></div>
+      <i class="fas fa-chevron-right" style="color:#bbb"></i></div>`;
+  }).join('');
+  box.querySelectorAll('[data-id]').forEach(r => r.onclick = () => editChan(chans.find(c => c.id === r.dataset.id)));
+}
+
+function cedType() {
+  const t = $('cType').value;
+  document.querySelectorAll('.ct').forEach(x => x.style.display = x.dataset.t === t ? '' : 'none');
+}
+$('cType').onchange = () => {
+  cedType();
+  if (!$('cName').value || Object.values(TYPE).some(x => tr(x[1]) === $('cName').value)) $('cName').value = tr(TYPE[$('cType').value][1]);
+};
+
+function hostOptions(cur) {
+  const list = [['', tr('Цей контролер')]].concat(ctrls.filter(c => c.host).map(c => [c.host, c.name ? c.name + ' (' + c.host + ')' : c.host]));
+  if (cur && !list.some(x => x[0] === cur)) list.push([cur, cur]);
+  return list.map(([v, n]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(n)}</option>`).join('');
+}
+
+function volSync() {
+  const def = $('cVolDef').checked;
+  $('cVol').disabled = def;
+  $('volV').textContent = def ? '' : $('cVol').value + '%';
+  $('fVol').style.display = $('cHost').value ? 'none' : '';
+}
+$('cVol').oninput = volSync; $('cVolDef').onchange = volSync; $('cHost').onchange = volSync;
+
+function editChan(c) {
+  editCh = c ? c.id : null;
+  c = c || { type: 'tg', name: 'Telegram' };
+  $('cedTitle').textContent = tr(editCh ? 'Канал' : 'Новий канал');
+  $('cType').value = c.type;
+  $('cType').disabled = !!editCh;
+  $('cName').value = c.name || '';
+  $('cTgToken').value = c.type === 'tg' ? (c.token || '') : '';
+  $('cChat').value = c.chat || '';
+  $('cFound').innerHTML = '';
+  $('cVbToken').value = c.type === 'viber' ? (c.token || '') : '';
+  $('cVbHook').value = c.hook || '';
+  $('cVbFrom').value = c.from || '';
+  $('cVbName').value = c.vname || '';
+  $('cVbHint').textContent = c.from ? tr('Канал «{name}», вебхук зареєстровано, писатиме від суперадміна').replace('{name}', c.vname || '') : '';
+  $('cVbHint').className = 'hint';
+  $('cHost').innerHTML = hostOptions(c.type === 'sound' ? (c.host || '') : '');
+  $('cVolDef').checked = c.vol === undefined;
+  $('cVol').value = c.vol ?? 70;
+  $('cVoice').value = c.type === 'voice' ? (c.host || '') : '';
+  $('cUrl').value = c.url || '';
+  $('cMethod').value = c.method || 'POST';
+  $('cCtype').value = c.ctype || 'json';
+  $('cBody').value = c.body || '';
+  $('cHeader').value = c.header || '';
+  $('cErr').textContent = '';
+  $('cDel').style.visibility = editCh ? 'visible' : 'hidden';
+  cedType();
+  volSync();
+  show('ced');
+}
+
+function cedValue() {
+  const t = $('cType').value, o = { type: t, name: $('cName').value.trim() };
+  if (editCh) o.id = editCh;
+  if (t === 'tg') { o.token = $('cTgToken').value.trim(); o.chat = $('cChat').value.trim(); }
+  if (t === 'viber') { o.token = $('cVbToken').value.trim(); o.hook = $('cVbHook').value.trim(); o.from = $('cVbFrom').value; o.vname = $('cVbName').value; }
+  if (t === 'sound') { o.host = $('cHost').value; if (!o.host && !$('cVolDef').checked) o.vol = +$('cVol').value; }
+  if (t === 'voice') o.host = $('cVoice').value.trim();
+  if (t === 'hook') { o.url = $('cUrl').value.trim(); o.method = $('cMethod').value; o.ctype = $('cCtype').value; o.body = $('cBody').value; o.header = $('cHeader').value.trim(); }
+  return o;
+}
+
+function cedCheck(o) {
+  if (!o.name) return 'Вкажіть назву';
+  if (o.type === 'tg' && (!o.token || !o.chat)) return 'Потрібні токен бота і чат';
+  if (o.type === 'viber' && (!o.token || !o.from)) return 'Спершу «Перевірити токен»';
+  if (o.type === 'voice' && !o.host) return 'Вкажіть адресу Клавдії';
+  if (o.type === 'hook' && !/^https?:\/\//.test(o.url)) return 'Адреса має починатися з http:// або https://';
+  return null;
+}
+
+// Токени — під PIN: вхід один раз за сторінку
+function needPin() {
+  if (uiToken) return Promise.resolve(uiToken);
+  return new Promise(resolve => {
+    const m = $('pinModal');
+    $('pinInput').value = '';
+    $('pinErr').style.display = 'none';
+    m.classList.add('show');
+    setTimeout(() => $('pinInput').focus(), 50);
+    const done = v => { m.classList.remove('show'); $('pinOk').onclick = $('pinCancel').onclick = $('pinInput').onkeydown = null; resolve(v); };
+    $('pinCancel').onclick = () => done(null);
+    $('pinOk').onclick = async () => {
+      const pin = $('pinInput').value.trim();
+      if (!pin) return;
+      try {
+        const r = await fetch('/api/auth/ui', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin }) });
+        if (!r.ok) throw 0;
+        uiToken = await r.text();
+        done(uiToken);
+      } catch (e) { $('pinErr').style.display = ''; }
+    };
+    $('pinInput').onkeydown = e => { if (e.key === 'Enter') $('pinOk').onclick(); };
+  });
+}
+
+async function postPin(url, body) {
+  const t = await needPin();
+  if (!t) throw new Error(tr('потрібен PIN'));
+  try { return await postJson(url + '?token=' + encodeURIComponent(t), body); }
+  catch (e) { if (/40[13]/.test(e.message)) uiToken = null; throw e; }
+}
+
+$('cSave').onclick = async () => {
+  const o = cedValue(), err = cedCheck(o);
+  $('cErr').className = 'hint err';
+  if (err) { $('cErr').textContent = tr(err); return; }
+  try { await postPin('/api/notify/channel/save', o); toast('Збережено'); await loadAll(); show('chans'); }
+  catch (e) { $('cErr').textContent = tr('Не збережено') + ': ' + e.message; }
+};
+
+$('cTest').onclick = async () => {
+  if (!editCh) { $('cErr').className = 'hint err'; $('cErr').textContent = tr('Спершу збережіть канал'); return; }
+  const body = { id: editCh, name: $('cName').value };
+  if ($('cType').value === 'sound') body.aw = wavs.length ? '/audio/' + wavs[0] : '';
+  try { await postJson('/api/notify/channel/test', body); toast('Перевірку надіслано — результат у «Журналі»'); }
+  catch (e) { toast(tr('Не надіслано') + ': ' + e.message, true); }
+};
+
+$('cDel').onclick = async () => {
+  if (!editCh) return;
+  const used = notifs.filter(n => (n.ch || []).includes(editCh)).length;
+  let q = tr('Видалити канал «{name}»?').replace('{name}', $('cName').value);
+  if (used) q += ' ' + tr('Його прибере зі сповіщень: {n}.').replace('{n}', used);
+  if (!await uiConfirm(q)) return;
+  try { await postPin('/api/notify/channel/del', { id: editCh }); toast('Видалено'); await loadAll(); show('chans'); }
+  catch (e) { toast(e.message, true); }
+};
+$('cCancel').onclick = () => show('chans');
+$('addChan').onclick = () => editChan(null);
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+$('cFind').onclick = async () => {
+  const hint = $('cFindHint');
+  hint.className = 'hint';
+  hint.textContent = tr('Шукаю…');
+  $('cFound').innerHTML = '';
+  try {
+    await postPin('/api/notify/findchat', { token: $('cTgToken').value.trim(), id: editCh || '' });
+    for (let i = 0; i < 20; i++) {
+      await sleep(1500);
+      const s = await getJson('/api/telegram/findchat?token=' + encodeURIComponent(uiToken), {});
+      if (s.state === 'wait') continue;
+      if (s.state === 'error') throw new Error(s.error || 'error');
+      const chats = s.chats || [];
+      if (!chats.length) { hint.textContent = tr('Чатів не знайдено. Напишіть боту /start і спробуйте ще.'); return; }
+      hint.textContent = tr('Знайдено — натисніть, щоб вибрати');
+      $('cFound').innerHTML = chats.map(c => `<button class="btn" data-chat="${esc(c.id)}" data-i18n-skip>${esc(c.name || c.id)}</button>`).join('');
+      $('cFound').querySelectorAll('[data-chat]').forEach(b => b.onclick = () => { $('cChat').value = b.dataset.chat; });
+      return;
+    }
+    throw new Error(tr('немає відповіді'));
+  } catch (e) { hint.className = 'hint err'; hint.textContent = tr('Не вдалося') + ': ' + e.message; }
+};
+
+$('cVbCheck').onclick = async () => {
+  const hint = $('cVbHint');
+  hint.className = 'hint';
+  hint.textContent = tr('Перевіряю…');
+  try {
+    await postPin('/api/notify/viber', { token: $('cVbToken').value.trim(), hook: $('cVbHook').value.trim(), id: editCh || '' });
+    for (let i = 0; i < 20; i++) {
+      await sleep(1500);
+      const s = await getJson('/api/notify/viber', {});
+      if (s.state === 'wait') continue;
+      if (s.state === 'error') throw new Error(s.error || 'error');
+      if (s.state !== 'done') break;
+      $('cVbFrom').value = s.from || '';
+      $('cVbName').value = s.name || '';
+      if (!$('cName').value || $('cName').value === 'Viber') $('cName').value = 'Viber — ' + (s.name || '');
+      hint.textContent = tr('Канал «{name}», вебхук зареєстровано, писатиме від суперадміна').replace('{name}', s.name || '') +
+        (s.subs ? ' · ' + tr('підписників: {n}').replace('{n}', s.subs) : '');
+      return;
+    }
+    throw new Error(tr('немає відповіді'));
+  } catch (e) { hint.className = 'hint err'; hint.textContent = tr('Не вдалося') + ': ' + e.message; }
+};
+
+// ---------- Журнал
+
+async function loadLog() {
+  const list = await getJson('/api/notify/log', []);
+  const box = $('logList');
+  if (!list.length) { box.innerHTML = '<div class="empty">' + tr('Доставок ще не було.') + '</div>'; return; }
+  box.innerHTML = list.map(e => {
+    const [cls, txt] = codeText(e.r);
+    return `<div class="row${cls === 'bad' ? ' alarm' : ''}"><div class="ico"><i class="fas ${cls === 'bad' ? 'fa-xmark' : 'fa-check'}"></i></div>
+      <div class="main"><div class="ttl"><span data-i18n-skip>${esc(e.n)}</span> → <span data-i18n-skip>${esc(e.c)}</span></div>
+      <div class="sub">${esc(tr(KIND[e.k] || ''))} · <span class="chip ${cls}">${esc(txt)}</span>${e.a > 1 ? ' · ' + esc(tr('спроб: {n}').replace('{n}', e.a)) : ''}</div></div>
+      <span class="log-t">${esc(fmtTs(e.t))}</span></div>`;
+  }).join('');
+}
+$('logReload').onclick = loadLog;
+
+// ---------- старт: ?app=<id> — нове сповіщення для застосунку; ?filter=<id> — сповіщення застосунку;
+// ?slot=<n> — одразу редактор цього сповіщення (зі сторінки застосунку; «Скасувати» — до сповіщень застосунку)
+
+(async () => {
+  const ok = await loadAll();
+  await loadActive();
+  setInterval(() => { if ($('v-now').classList.contains('on')) loadActive(); }, 10000);
+  if (!ok) return;
+  const q = new URLSearchParams(location.search);
+  if (q.get('filter')) { filterApp = q.get('filter'); renderNotifs(); show('list'); }
+  if (q.get('app')) { filterApp = q.get('app'); renderNotifs(); editNotif(null, q.get('app')); }
+  if (q.get('slot') !== null) {
+    const n = notifs.find(x => x.slot === +q.get('slot'));
+    if (n) editNotif(n);
+  }
+  if (q.get('tab')) show(q.get('tab'));
+})();
+</script>
+</body>
+</html>

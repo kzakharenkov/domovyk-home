@@ -9,18 +9,20 @@
 std::vector<TimeValueState> TimeValueStates;
 bool TimeValueStateDirty = true;
 static bool app_enabled = true;
+// Перечитуємо apps.json лише після змін застосунків (TimeValueStateDirty), а не щоразу, коли
+// застосунків цього типу немає. Файл не прочитано (зайнятий) — спробуємо на наступному проході
 void ensureTimeValueStatesLoaded() {
-    if (!TimeValueStateDirty && !TimeValueStates.empty()) return;
+    if (!TimeValueStateDirty) return;
 
-    TimeValueStates.clear();
-    loadTimeValuesKeys();
-
-    TimeValueStateDirty = false;
+    TimeValueStateDirty = !loadTimeValuesKeys();
 }
 
-void loadTimeValuesKeys()
+bool loadTimeValuesKeys()
 {
-    TimeValueStates.clear();
+    // Стан застосунку (з якого часу значення «працює») переносимо: збереження будь-якого застосунку
+    // перечитує apps.json, і з чистим станом таймер починався заново — тривога знімалась сама («усунено»)
+    std::vector<TimeValueState> prev;
+    prev.swap(TimeValueStates);
 
     // Стан групи — за першим застосунком модуля, що в групі (як на головній сторінці),
     // а не за останнім: інакше «змішана» група вимикала модуль непомітно для інтерфейсу.
@@ -64,12 +66,21 @@ void loadTimeValuesKeys()
             vs.key = key;
             vs.alertKey = alertKey;
             vs.time_limit= preset["time"] | 0.0;
+            vs.inverse = (preset["inverse"] | 0) != 0;
             vs.enabled=app["enabled"] | false;
+            for (const auto& p : prev)
+                if (p.appHash == vs.appHash && p.key == vs.key && p.inverse == vs.inverse)
+                {
+                    vs.active = p.active;
+                    vs.startTs = p.startTs;
+                    break;
+                }
             TimeValueStates.push_back(vs);
         });
 
     // без групи — модуль увімкнений; файл не прочитано — стан не чіпаємо
     if (readOk && !groupSeen) app_enabled = true;
+    return readOk;
 }
 
 void processTimeValuesLogic()
@@ -80,12 +91,7 @@ void processTimeValuesLogic()
     if (millis() - lastRun < 10000) return;
     lastRun = millis();
 
-    // TODO(BUG-1, docs/KNOWN-BUGS.md): пропущено () — має бути
-    // ensureTimeValueStatesLoaded(); без виклику вектор TimeValueStates
-    // завжди порожній і весь застосунок time_control_value не працює.
-    // Не виправлено тут: фікс вмикає раніше неактивну логіку сповіщень —
-    // спершу перевірити конфіг apps.json і протестувати на пристрої.
-    ensureTimeValueStatesLoaded;
+    ensureTimeValueStatesLoaded();   // BUG-1: тут бракувало () — застосунок не працював зовсім
 
     if (TimeValueStates.empty())  return;
     if (!app_enabled) return;
@@ -97,7 +103,7 @@ void processTimeValuesLogic()
         if (!c.enabled) continue;
         if (!getValue(c.key, v))continue;
 
-    bool pumpOn = (v > 0.5f);
+    bool pumpOn = c.inverse ? (v < 0.5f) : (v > 0.5f);
     uint32_t now = time(nullptr);
 
     if (pumpOn) {

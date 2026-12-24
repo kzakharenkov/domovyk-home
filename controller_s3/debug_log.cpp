@@ -36,7 +36,7 @@ static RTC_NOINIT_ATTR RtcLogBuf rtcLog;
 // Хто не скинув Task WDT: пишемо з ISR сторожа в RTC-пам'ять (до паніки),
 // після рестарту PrintResetReason() переносить у лог. Інакше видно лише "WDT_Task".
 constexpr uint32_t WDT_TRACE_MAGIC = 0x57445431;  // "WDT1"
-#define WDT_TRACE_SIZE 256
+#define WDT_TRACE_SIZE 448
 
 struct RtcWdtTrace
 {
@@ -50,8 +50,71 @@ static RTC_NOINIT_ATTR RtcWdtTrace rtcWdt;
 static void wdtTraceAppend(void* opaque, const char* msg)
 {
     (void)opaque;
+    // вступ «Task watchdog got triggered. The following tasks…» — 90 знаків без змісту
+    if (!strncmp(msg, "Task watchdog got triggered", 27)) return;
     for (const char* p = msg; *p && rtcWdt.len < WDT_TRACE_SIZE - 1; p++)
         rtcWdt.data[rtcWdt.len++] = (*p == '\n' || *p == '\r') ? ' ' : *p;
+}
+
+// ===== Останні запити до вебсервера =====
+// Пише лише async_tcp (LowMemGuard::canHandle — перший обробник, бачить кожен запит), читає ISR сторожа.
+// Без замків: у гіршому разі в трасі буде недописана адреса
+#define WEB_TRACE_N   4
+#define WEB_TRACE_URL 40
+
+struct WebTraceEntry {
+    uint32_t ms;
+    char m;                        // G / P / D / інше
+    char url[WEB_TRACE_URL];
+};
+static WebTraceEntry webTrace[WEB_TRACE_N];
+static volatile uint8_t webTraceNext = 0;
+
+void webTraceRequest(const String& url, int method)
+{
+    uint8_t i = webTraceNext;
+    WebTraceEntry& e = webTrace[i];
+    e.ms = millis();
+    e.m = method == 1 ? 'G' : method == 2 ? 'P' : method == 4 ? 'D' : '?';   // HTTP_GET / POST / DELETE
+    strlcpy(e.url, url.c_str(), sizeof(e.url));
+    webTraceNext = (i + 1) % WEB_TRACE_N;
+}
+
+static void wdtTraceUInt(uint32_t v)
+{
+    char b[11];
+    int n = 0;
+    do { b[n++] = '0' + v % 10; v /= 10; } while (v && n < 10);
+    char r[12];
+    for (int i = 0; i < n; i++) r[i] = b[n - 1 - i];
+    r[n] = 0;
+    wdtTraceAppend(nullptr, r);
+}
+
+static const char* volatile loopStepName = "старт";
+
+// Найновіший запит першим: «G /api/apps/status 5200мс тому»
+static void wdtTraceWeb()
+{
+    uint32_t now = millis();
+    wdtTraceAppend(nullptr, " | loop:");
+    wdtTraceAppend(nullptr, loopStepName);
+    wdtTraceAppend(nullptr, " | web:");
+    uint8_t next = webTraceNext;
+    for (uint8_t k = 1; k <= WEB_TRACE_N; k++)
+    {
+        const WebTraceEntry& e = webTrace[(next + WEB_TRACE_N - k) % WEB_TRACE_N];
+        if (!e.ms) continue;
+        char m[4] = { ' ', e.m, ' ', 0 };
+        wdtTraceAppend(nullptr, m);
+        char u[WEB_TRACE_URL];
+        memcpy(u, e.url, sizeof(u));
+        u[WEB_TRACE_URL - 1] = 0;
+        wdtTraceAppend(nullptr, u);
+        wdtTraceAppend(nullptr, " ");
+        wdtTraceUInt(now - e.ms);
+        wdtTraceAppend(nullptr, "мс;");
+    }
 }
 
 extern "C" void esp_task_wdt_isr_user_handler(void)
@@ -67,6 +130,7 @@ extern "C" void esp_task_wdt_isr_user_handler(void)
         wdtTraceAppend(nullptr, cpu ? " cpu1=" : " cpu0=");
         wdtTraceAppend(nullptr, h ? pcTaskGetName(h) : "?");
     }
+    wdtTraceWeb();
 
     rtcWdt.data[rtcWdt.len] = 0;
     rtcWdt.magic = WDT_TRACE_MAGIC;
@@ -83,7 +147,6 @@ constexpr uint32_t LOOP_TRACE_MAGIC = 0x4C574431;  // "LWD1"
 
 static volatile uint32_t loopBeatMs = 0;
 static volatile uint32_t loopFullMs = 0;
-static const char* volatile loopStepName = "старт";
 static const char* volatile loopHoldName = "";
 
 void loopWatchBeat() { loopBeatMs = millis(); }
@@ -601,7 +664,9 @@ void PrintResetReason(void)
       rtcWdt.len < WDT_TRACE_SIZE)
   {
     rtcWdt.data[rtcWdt.len] = 0;
-    debugLog(LOG_CORE, "WDT %s", rtcWdt.data);
+    // рядок журналу вміщує ~190 знаків, траса — до 448: частинами
+    for (uint16_t off = 0, part = 1; off < rtcWdt.len; off += 150, part++)
+      debugLog(LOG_CORE, "WDT/%u %.150s", (unsigned)part, rtcWdt.data + off);
   }
   if (rtcWdt.magic == LOOP_TRACE_MAGIC && rtcWdt.len < WDT_TRACE_SIZE)
   {

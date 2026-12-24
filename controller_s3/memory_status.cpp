@@ -38,6 +38,8 @@ void heapProbe(const char* step)
     if (m < 20000)
         debugLog(LOG_CORE, "[HEAP] нове дно %lu Б — крок «%s»", (unsigned long)m, step);
 }
+void heapProbeMark() { stepStartMs = millis(); }
+
 const char* heapMinStep() { return probeStep; }
 uint32_t heapMinValue()   { return probeMin == UINT32_MAX ? 0 : probeMin; }
 uint32_t heapMinTs()      { return probeTs; }

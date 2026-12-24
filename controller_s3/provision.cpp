@@ -5,6 +5,7 @@
 
 #include "io.h"
 #include "provision.h"
+#include "boardio.h"
 #include "ds.h"
 #include "bmsble.h"
 #include "espnow_manager.h"
@@ -435,8 +436,14 @@ void buildParamsFromType(JsonObject dev, int devicetype, uint32_t deviceKey)
     parseJsonArrayFromFile("/device_types.json", "device_types",
     [&](const String& objJson){
 
+        // лише id та імена: у ключниці (тип 5) десять параметрів — повний опис у 1 КБ на межі
+        StaticJsonDocument<96> filter;
+        filter["id"] = true;
+        filter["params"][0]["name"] = true;
+        filter["controls"][0]["name"] = true;
+
         StaticJsonDocument<1024> typeDoc;
-        DeserializationError err = deserializeJson(typeDoc, objJson);
+        DeserializationError err = deserializeJson(typeDoc, objJson, DeserializationOption::Filter(filter));
         if (err)
         {
             debugLog(LOG_PROVISION, "Json error: %s", err.c_str());
@@ -453,7 +460,6 @@ void buildParamsFromType(JsonObject dev, int devicetype, uint32_t deviceKey)
         for (JsonObject p : paramsDef) {
 
             String nameStr = p["name"] | "";
-            uint8_t paramType = p["paramType"] | 0;
 
             if (nameStr.length() == 0) {
                 debugLog(LOG_PROVISION, "Empty param name");
@@ -487,6 +493,17 @@ void buildParamsFromType(JsonObject dev, int devicetype, uint32_t deviceKey)
     });
 }
 
+struct BoardioAddCtx { JsonObject have; uint32_t devkey; const char* id; bool changed; };
+
+static void boardioAdd(const char* name, void* p)
+{
+    BoardioAddCtx* c = (BoardioAddCtx*)p;
+    if (c->have.containsKey(name)) return;
+    c->have[String(name)] = makeKey(c->devkey, name);
+    c->changed = true;
+    debugLog(LOG_PROVISION, "[SYSTEM] %s: додано %s (вивід плати)", c->id, name);
+}
+
 // Системний пристрій плати (GPIO) зі старішого devices.json: дописати параметри й керування, які з'явились
 // у його типі пізніше (2.0: входи L2/L3 і реле плати controller-s3). Ключі — ті самі makeKey, що й
 // при створенні. Інші системні (REST_100) не чіпаємо: їхній набір користувач міняє сам.
@@ -505,8 +522,14 @@ static bool completeSystemDevice(JsonDocument& devDoc)
             StaticJsonDocument<2048> type;
             if (deserializeJson(type, objJson) || (type["id"] | -2) != typeId) return;
 
+            // Колишня назва типу — нова (2.3.0: на пристрої тепер і виводи J5/J6)
+            if (!strcmp(devDoc["name"] | "", "Mains monitor")) {
+                devDoc["name"] = "Плата контролера";
+                changed = true;
+            }
             const char* groups[] = { "params", "controls" };
             for (const char* g : groups) {
+                bool isCtl = !strcmp(g, "controls");
                 JsonObject have = devDoc[g].isNull() ? devDoc.createNestedObject(g) : devDoc[g].as<JsonObject>();
                 JsonArray want = type[g].as<JsonArray>();
                 for (JsonObject p : want) {
@@ -518,14 +541,18 @@ static bool completeSystemDevice(JsonDocument& devDoc)
                     changed = true;
                     debugLog(LOG_PROVISION, "[SYSTEM] %s: додано %s", devDoc["id"] | "?", name);
                 }
+                // Виводи J5/J6 за /gpio_map.json (boardio.cpp): вхід / аналоговий — параметр, вихід — керування
+                BoardioAddCtx ctx { have, devkey, devDoc["id"] | "?", false };
+                boardioForEach(isCtl, boardioAdd, &ctx);
+                if (ctx.changed) changed = true;
                 // Набір системного GPIO задає тип: зайве (зокрема те сміття) — геть разом зі слотом кешу
-                String extra[8];
+                String extra[12];
                 uint8_t nExtra = 0;
                 for (JsonPair kv : have) {
-                    bool known = false;
+                    bool known = boardioWants(kv.key().c_str(), isCtl);
                     for (JsonObject p : want)
                         if (!strcmp(p["name"] | "", kv.key().c_str())) { known = true; break; }
-                    if (!known && nExtra < 8) extra[nExtra++] = kv.key().c_str();
+                    if (!known && nExtra < 12) extra[nExtra++] = kv.key().c_str();
                 }
                 for (uint8_t i = 0; i < nExtra; i++) {
                     if (!strcmp(g, "params")) clearValue(have[extra[i]].as<uint32_t>());

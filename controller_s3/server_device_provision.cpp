@@ -8,6 +8,7 @@
 #include "web.h"
 #include "app.h"
 #include "battmon.h"
+#include "labels.h"
 
 extern AsyncWebServer server;
 extern uint32_t provisioningEnd;
@@ -168,6 +169,12 @@ void SetupDeviceSaveAPI()
             bool first = true;
             bool updated = false;
 
+            // назви параметрів (labels.h): ім'я параметра → ключ — з запису пристрою
+            uint32_t lblKeys[8];
+            const char* lblNames[8];
+            uint8_t lblN = 0;
+            JsonObject lblBody = body["labels"];
+
             bool readOk = parseJsonArrayFromFile("/devices.json", "devices",
             [&](const String& objJson){
 
@@ -216,6 +223,25 @@ void SetupDeviceSaveAPI()
                         else doc.remove("battChem");
                     }
 
+                    // ключниця (2.1.0): слоти, які вузол має забути на наступному пробудженні (біти 0–7).
+                    // Додаємо до тих, що вже чекають; знімає позначку espnow_manager, коли слот звільнився
+                    if (body.containsKey("keyFree"))
+                    {
+                        uint8_t f = ((doc["keyFree"] | 0u) | (body["keyFree"] | 0u)) & 0xFF;
+                        if (f) doc["keyFree"] = f;
+                        else doc.remove("keyFree");
+                    }
+
+                    if (!lblBody.isNull())
+                        for (JsonPair kv : lblBody)
+                        {
+                            uint32_t k = doc["params"][kv.key().c_str()] | 0u;
+                            if (!k || lblN >= 8) continue;
+                            lblKeys[lblN] = k;
+                            lblNames[lblN] = kv.value() | "";
+                            lblN++;
+                        }
+
                     // REST-пристрій: токен, з яким він шле пакети (порожній — без перевірки)
                     if (body.containsKey("token"))
                     {
@@ -249,6 +275,11 @@ void SetupDeviceSaveAPI()
             memoryStatusInvalidate();
             battMonInvalidate();
             restConfigInvalidate();
+
+            if (lblN && !labelsSet(lblKeys, lblNames, lblN)) {
+                request->send(507, "application/json", "{\"error\":\"Назви не збережено: місця немає\"}");
+                return;
+            }
 
             request->send(200, "application/json", "{\"status\":\"saved\"}");
         }
@@ -340,7 +371,8 @@ void SetupProvisionAddAPI()
                 const char * lmk = candidate["lmk"];
                 dev["addr"] = candidate["addr"];
                 dev["nodeid"] = candidate["nodeId"] | 0;
-                dev["pollInterval"] = 300000;
+                // ключниця без подій прокидається раз на ~1 год (таймер U1): значення застаріє за 3 × pollInterval
+                dev["pollInterval"] = devicetype == DEVTYPE_KEY_HOLDER ? 3600000 : 300000;
                 dev["viaId"] = 0;
                 dev["lmk"] = lmk;
 
@@ -522,6 +554,8 @@ void SetupDeviceDeleteAPI()
 
             bool first = true;
             bool removed = false;
+            uint32_t delKeys[16];   // параметри видаленого пристрою — прибрати їхні назви
+            uint8_t delN = 0;
 
             bool readOk = parseJsonArrayFromFile("/devices.json", "devices",
             [&](const String& objJson){
@@ -533,6 +567,8 @@ void SetupDeviceDeleteAPI()
 
                 if (curId && strcmp(curId, id) == 0) {
                     removed = true;
+                    for (JsonPair kv : doc["params"].as<JsonObject>())
+                        if (delN < 16) delKeys[delN++] = kv.value().as<uint32_t>();
                     return; // ❌ пропускаємо
                 }
 
@@ -552,6 +588,7 @@ void SetupDeviceDeleteAPI()
             memoryStatusInvalidate();
             battMonInvalidate();
             restConfigInvalidate();
+            if (delN) labelsRemove(delKeys, delN);
 
             if (!removed) {
                 request->send(404, "application/json", "{\"error\":\"not found\"}");

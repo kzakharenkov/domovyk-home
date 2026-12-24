@@ -185,11 +185,32 @@ before the presence counter `status` (3 → 0) starts to drop; missing or 0 — 
 Battery sensors (1.1.98) have an optional `battThr` (replacement threshold, V) and `battChem` (battery type for the page:
 `alk3` 3.80 V, `li3` 4.00 V, `nimh3` 3.45 V, `custom`). The node sends its voltage as `val1`; below the threshold
 `battmon.cpp` sends a Telegram message once a day (again after a replacement) and counts the device in `/api/info → battLow`.
+Key holder (type 5, S3 2.1.0): `params` — `key1…key8` (1 — the key is on its hook, 0 — not), `val1` (battery) and
+`val2` (bits of occupied slots, +256 — a new hook did not fit); optional `keyFree` — bits of the slots the node must
+forget on its next wake-up (set by «×» on the device card, removed when the slot is free).
+User names of parameters (S3 2.1.0) are kept outside `devices.json` — in `/labels.json`
+`{"labels":[{"k": <parameter key>, "n": "name"}]}` (up to 32, all in RAM, `labels.cpp`): a key holder record with
+names would not fit the 1 KB documents modules read `devices.json` with. The name is added to the label in
+`/api/values/list`: «Key holder(188) / Ключ 1 · Car». The key does not change, so names survive re-adding a device;
+deleting a device removes its names.
 REST devices (`interface` `REST`) have an optional `token` (up to 32 characters): packets to `/api/data`
 without it are rejected (401). Without a token any packet is accepted (insecure). Their `params` come not
 from the type but from the choice on `rest.html` (key — `makeKey(devkey, name)`).
 A device entry must fit into `StaticJsonDocument<1024>` — that is how `HandleControlsCache`,
 `/api/values/list`, etc. read it; `/api/rest/map` checks this.
+
+#### `gpio_map.json` — free board pins (S3 2.3.0+)
+```jsonc
+{ "pins": [
+  { "p": 6,  "m": 1, "pull": 0, "inv": true, "deb": 50 },        // input, pull-up, closed to GND = 1
+  { "p": 7,  "m": 3, "k": 2.0, "b": 0, "u": "бар" },             // analog: value = k · volts + b
+  { "p": 12, "m": 2, "bootOff": false }                          // output, state restored after boot
+] }
+```
+Only enabled pins (J5: 12, 13; J6: 6, 7, 15, 16, 5, 14; analog — only 5, 6, 7). Each becomes a parameter
+(`m` 1, 3) or a control (`m` 2) named `gpio<N>` of the system device `GPIO_101` ("Controller board", formerly
+"Mains monitor"); the key is `makeKey(makeDataKey("GPIO","1"), "gpio<N>")`, so changing the pull or inversion
+keeps apps bound. Read once into RAM (`boardio.cpp`); the page `gpio.html` writes it through `POST /api/gpio`.
 
 #### `rest_map.json` — chosen parameters of REST devices
 ```jsonc
@@ -262,6 +283,9 @@ the input key, the comparison (`<`, `<=`, `>`, `>=`, `=`, `!=`; `=`/`!=` with a 
 the input name for the card and `"src": "ctrl"` when the input is an output state (0/1 from the controls cache);
 ESP32-S3 (2.0.1+): `"h"` — hysteresis for `<`, `<=`, `>`, `>=`: a condition that is true holds until the value
 moves `h` past the threshold (`< -0.5`, `h 1.5` — normal from `+1`);
+ESP32-S3 (2.1.0+): time of day `{"src": "time", "from": "22:00", "to": "07:00"}` — true from `from` to `to`
+by the controller clock (`from` > `to` — across midnight); no input and no data while the clock is not set;
+only together with at least one value condition;
 `mode` — `"all"` (AND) or `"any"` (OR). `inputs.any` keeps the first measured input (log, chart, voice node).
 `preset.dOn` / `preset.dOff` — how many seconds the result must hold before alarm / normal (0 — at once, 5 s step);
 `preset.noData: 1` — a separate Telegram message when an input has had no data for 5 min. While an input has no
@@ -307,6 +331,9 @@ ESP32 on 1.1.x. An app not yet saved by the new page: with `on: false` the setpo
 | `controllers.json` | `controllers[]`: `name`, `ip`, `host` (mDNS name). The controller's own entry is found by its local IP. Since 1.1.88 the controller looks for others every 10 minutes (service `_domovyk._tcp`) and adds new ones by itself (`name` = `host`) or updates their IP |
 | `icons.json` | `icons[]`: `c` — Font Awesome solid class without `fa-`, `n` — name in the set (a default name in Ukrainian is translated by `i18n/en.json`; a user name is shown as typed). The "Mine" tab of the icon picker (`iconpicker.js`, `/api/icons`, since 1.1.108); no file → the default set of 53 icons from `iconpicker.js` |
 | `webhooks.json` | ESP32-S3 (2.0.1+): `hooks[]` — `app` (app id), `url`, `method` (`POST`/`GET`), `type` (`json`/`form`/`text`), `body` (template ≤ 512 B), `header` (one `Name: value`). Placeholders in `url` and `body`: `{text}` `{name}` `{state}` (`alert`/`normal`, for `device_control` `on`/`off`) `{ts}` `{night}` `{v1}`…`{v4}` (condition values), escaped by the content type. Sent on alarm/normal (also at night) and on a `device_control` output change; success — HTTP 2xx/3xx, otherwise retried for up to 10 min (`webhook.cpp`) |
+| `notifications.json` | ESP32-S3 (2.2.0+): `notifs[]` — `slot` (0…31, the bit in the alert state masks), `name`, `src[]` (≤ 8: app ids, `sys:start`, `sys:batt`, `sys:nodata`), `ch[]` (≤ 8 channel ids), `at` / `nt` / `vt` (alert / normal / voice text, ≤ 200 characters, placeholders as in a webhook), `aw` / `nw` (WAV paths), `normal`, `night`, `morning`, `rep` (min, 0 — no repeat). Edited on `notify.html` (`notify.cpp`) |
+| `channels.json` | ESP32-S3 (2.2.0+): `channels[]` — `id` (`c1`…), `type` (`tg`/`viber`/`sound`/`voice`/`hook`), `name`; `chat` (Telegram), `from` + `vname` + `hook` (Viber), `host` (sound: another controller's mDNS name, empty — this one; voice: Klavdia's address), `vol`, `url` / `method` / `ctype` / `body` / `header` (webhook). No tokens |
+| `channel_keys.json` | ESP32-S3 (2.2.0+): `{"c1": "<token>", …}` — Telegram bot and Viber channel tokens. **A secret**, like `security_settings.json` |
 | `controls.json` | Persistent snapshot of `ControlEntry` (desired relay state) |
 | `google_commands.json` | Temporary buffer of commands from the cloud (deleted after processing) |
 | `google_ack.json` | Temporary buffer of acknowledgements to send to the cloud |

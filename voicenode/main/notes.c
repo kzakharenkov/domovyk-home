@@ -237,6 +237,8 @@ bool notesAbout(const char *t) {
     static const char *kWords[] = { "агад", "ам'ят", "амʼят", "ам’ят", "анотуй", "апиш", "абудь", "озич",
                                     "оклав", "оклала", "віддав", "віддала", "овернул", "ої справ", "о я мав",
                                     "о я мала", "о мені треба",
+                                    // список покупок і «надішли в Telegram» — теж запит пам'яті (kTg)
+                                    "окупк", "агазин", "елеграм", "elegram", "hopping list", "rocer",
                                     // англійською
                                     "emind", "emember", "note", "orget", "rite down", "o-do", "lent ", "orrow" };
     for (size_t i = 0; i < sizeof(kWords) / sizeof(kWords[0]); i++)

@@ -19,7 +19,11 @@ or works unreliably; **Low** — cosmetic or a rare edge case.
 
 ## Open
 
-### BUG-1 (High) — the `time_control_value` app does nothing
+### BUG-1 (High) — the `time_control_value` app did nothing (fixed in 1.1.111 / 2.0.3)
+
+Fixed 2026-12-19 in both `main/` and `controller_s3/`. The reload condition changed too: `apps.json` is read only
+after the apps change (`TimeValueStateDirty`), not every 10 s while no app of this type exists; a failed read is
+retried. The description below is history.
 
 `controller_s3/apptimecontrol.cpp`, `processTimeValuesLogic()`:
 

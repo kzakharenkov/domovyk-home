@@ -413,7 +413,7 @@ button:active { background: #00695c; }
       <label for="fromTime">From</label>
       <input type="datetime-local"
              id="fromTime"
-             onchange="applyFilters()">
+             onchange="applyFilters(); scanSoon()">
     </div>
 
     <div class="filter-item">
@@ -426,7 +426,7 @@ button:active { background: #00695c; }
     <div class="filter-item">
       <label for="tagFilter">Tag</label>
       <select id="tagFilter"
-              onchange="applyFilters()">
+              onchange="applyFilters(); scanSoon()">
         <option value="">All</option>
       </select>
     </div>
@@ -436,7 +436,7 @@ button:active { background: #00695c; }
       <input type="text"
              id="msgFilter"
              placeholder="Search..."
-             oninput="applyFilters()">
+             oninput="applyFilters(); scanSoon()">
     </div>
 
   </div>
@@ -454,6 +454,8 @@ button:active { background: #00695c; }
 </table>
 <div style="text-align:center; margin:12px 0;">
   <button id="olderBtn" onclick="loadOlder()" style="display:none;">Старіші записи</button>
+  <span id="scanInfo" style="margin-left:10px;"></span>
+  <button id="scanStop" onclick="scanAbort = true" style="display:none;">Зупинити</button>
 </div>
 
 <!-- Custom Modal instead of alert -->
@@ -521,6 +523,13 @@ function closeModal(result) {
 let logStart = 0;
 let logEnd = 0;
 let logBusy = false;
+// Старіші за початок debug.csv — архіви після ротації (/api/log/archives, новіші першими).
+// logFile — файл, з якого зараз дочитуємо назад ('' — debug.csv), logStart — межа в ньому
+// (null — ще не читали, почати з кінця). fileBase зсуває lineIndex, щоб рядки різних файлів не збігались.
+let logFile = '';
+let archives = null;
+let archIdx = -1;
+let fileBase = 0;
 
 // Журнал читається лише з токеном входу (PIN на головній відкриває logs.html?token=…)
 const LOG_TOKEN = new URLSearchParams(location.search).get("token") || "";
@@ -579,8 +588,37 @@ function dropFirstPartialLine(p) {          // перший рядок стор�
   p.bytes = p.bytes.subarray(cut);
 }
 
+function hasOlder() {
+  return logStart === null || logStart > 0 || archives === null || archIdx + 1 < archives.length;
+}
+
 function updateOlderButton() {
-  document.getElementById('olderBtn').style.display = logStart > 0 ? '' : 'none';
+  document.getElementById('olderBtn').style.display = hasOlder() ? '' : 'none';
+}
+
+// Одна старіша сторінка: з поточного файлу, а коли він скінчився — з кінця наступного архіву.
+// Повертає прочитані байти; false — старіших записів немає.
+async function fetchOlder(size) {
+  if (logStart !== null && logStart <= 0) {
+    if (archives === null) {
+      try {
+        const r = await fetch('/api/log/archives?token=' + encodeURIComponent(LOG_TOKEN) + '&_=' + Date.now());
+        archives = r.ok ? await r.json() : [];       // старіша прошивка — архівів не читаємо
+      } catch (e) { archives = []; }
+    }
+    if (archIdx + 1 >= archives.length) return false;
+    archIdx++;
+    logFile = archives[archIdx];
+    logStart = null;
+    fileBase -= 1e7;
+  }
+  const q = (logStart === null ? '' : 'before=' + logStart + '&') + 'size=' + size +
+            (logFile ? '&file=' + encodeURIComponent(logFile) : '');
+  const p = await fetchLogPage(q);
+  dropFirstPartialLine(p);
+  logStart = p.start;
+  rawData = parseLines(utf8.decode(p.bytes), fileBase + p.start).concat(rawData);
+  return p.bytes.length || 1;
 }
 
 async function loadLogs() {
@@ -591,6 +629,7 @@ async function loadLogs() {
     dropFirstPartialLine(p);
     logStart = p.start;
     logEnd = p.end;
+    logFile = ''; archives = null; archIdx = -1; fileBase = 0;
     rawData = parseLines(utf8.decode(p.bytes), p.start);
 
     populateTagFilter();
@@ -606,13 +645,10 @@ async function loadLogs() {
 }
 
 async function loadOlder() {
-  if (logBusy || logStart <= 0) return;
+  if (logBusy || !hasOlder()) return;
   logBusy = true;
   try {
-    const p = await fetchLogPage('before=' + logStart + '&size=16384');
-    dropFirstPartialLine(p);
-    logStart = p.start;
-    rawData = parseLines(utf8.decode(p.bytes), p.start).concat(rawData);
+    await fetchOlder(16384);
     populateTagFilter();
     applyFilters();
     updateOlderButton();
@@ -666,6 +702,7 @@ function setDefaultDateFilter() {
 
 function populateTagFilter() {
   const select = document.getElementById("tagFilter");
+  const keep = select.value;                         // дочитування сторінок не скидає обраний тег
   const tags = [...new Set(rawData.map(r => r.tag))];
 
   select.innerHTML = '<option value="">All</option>';
@@ -675,6 +712,53 @@ function populateTagFilter() {
     opt.textContent = tag;
     select.appendChild(opt);
   });
+  if (tags.includes(keep)) select.value = keep;
+}
+
+// Фільтр шукає лише в завантажених сторінках. Коли задано тег або текст, сторінка сама дочитує
+// старіші сторінки до часу «From» (або до початку файлу): по одній, з паузою — для контролера це
+// те саме, що кілька натискань «Старіші записи», а фільтрує браузер.
+const SCAN_PAGE = 32768, SCAN_PAUSE_MS = 250;
+let scanAbort = false, scanTimer = 0;
+
+function scanSoon() {
+  clearTimeout(scanTimer);
+  scanTimer = setTimeout(scanToFrom, 700);
+}
+
+function oldestEpoch() {
+  for (const r of rawData) if (r.epoch > 0) return r.epoch;   // рядки до синхронізації часу — без дати
+  return Infinity;
+}
+
+async function scanToFrom() {
+  const tag = document.getElementById("tagFilter").value;
+  const msg = document.getElementById("msgFilter").value;
+  if (!tag && !msg) return;
+  const from = document.getElementById("fromTime").value;
+  const fromEpoch = from ? Math.floor(Date.parse(from) / 1000) : 0;
+  if (logBusy || !hasOlder() || oldestEpoch() <= fromEpoch) return;
+
+  const info = document.getElementById('scanInfo'), stop = document.getElementById('scanStop');
+  logBusy = true; scanAbort = false; stop.style.display = '';
+  let read = 0;
+  try {
+    while (!scanAbort && oldestEpoch() > fromEpoch) {
+      info.textContent = 'Дочитую журнал' + (logFile ? ' (архів ' + logFile + ')' : '') + '… ' + Math.round(read / 1024) + ' КБ';
+      const got = await fetchOlder(SCAN_PAGE);
+      if (!got) break;
+      read += got;
+      applyFilters();
+      await new Promise(r => setTimeout(r, SCAN_PAUSE_MS));
+    }
+    info.textContent = scanAbort ? 'Зупинено' : (!hasOlder() ? 'Прочитано весь журнал, з архівами' : '');
+  } catch (e) {
+    console.error(e);
+    info.textContent = 'Не вдалося дочитати журнал';
+  } finally {
+    logBusy = false; stop.style.display = 'none';
+    populateTagFilter(); applyFilters(); updateOlderButton();
+  }
 }
 
 function renderTable(data) {
@@ -914,6 +998,7 @@ if (!ok) return;
     filteredData = [];
     logStart = 0;
     logEnd = 0;
+    logFile = ''; archives = null; archIdx = -1; fileBase = 0;
     updateOlderButton();
     renderTable([]);
 

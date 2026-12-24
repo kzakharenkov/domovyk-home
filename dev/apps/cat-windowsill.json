@@ -1,0 +1,50 @@
+{
+  "format": "domovyk-app",
+  "v": 1,
+  "fw": "",
+  "type": "event_detector",
+  "app": {
+    "typeId": "event_detector",
+    "enabled": true,
+    "type": 2,
+    "icon": "fa-cat",
+    "unit": "",
+    "view": "alert",
+    "inputs": {
+      "any": 0
+    },
+    "controls": {},
+    "preset": {
+      "holdTime": 60
+    },
+    "alert": {
+      "alertText": "🐈 Кіт на підвіконні",
+      "normalText": "",
+      "alertAudio": "/NOTIFY_CAT.wav",
+      "normalAudio": "",
+      "night": true
+    },
+    "name": "Кіт на підвіконні",
+    "tooltip": "Кіт на підвіконні"
+  },
+  "bind": {
+    "in:any": {
+      "iface": "esp",
+      "param": "val0"
+    }
+  },
+  "notifs": [
+    {
+      "name": "Кіт на підвіконні",
+      "at": "🐈 Кіт на підвіконні",
+      "nt": "",
+      "vt": "",
+      "aw": "/audio/NOTIFY_CAT.wav",
+      "nw": "",
+      "normal": false,
+      "night": true,
+      "morning": false,
+      "rep": 0
+    }
+  ]
+}

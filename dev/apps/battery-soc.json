@@ -1,0 +1,56 @@
+{
+  "format": "domovyk-app",
+  "v": 1,
+  "fw": "",
+  "type": "value_control",
+  "app": {
+    "typeId": "value_control",
+    "enabled": true,
+    "type": 2,
+    "icon": "fa-battery-three-quarters",
+    "unit": "%",
+    "view": "value",
+    "inputs": {
+      "any": 0
+    },
+    "controls": {
+      "output": 0
+    },
+    "preset": {
+      "dOn": 0,
+      "dOff": 0,
+      "noData": 0,
+      "invert": 0
+    },
+    "alert": {
+      "alertText": "🔋 Заряд батареї 30% або менше",
+      "normalText": "🆗 Значення в нормі",
+      "alertAudio": "/NOTIFY_BAT_LOW.wav",
+      "normalAudio": "",
+      "here": false,
+      "klavdia": false,
+      "night": false
+    },
+    "mode": "any",
+    "conds": [
+      {
+        "key": 0,
+        "op": "<",
+        "v": 30
+      }
+    ],
+    "name": "Батарея інвертора",
+    "tooltip": "Батарея інвертора"
+  },
+  "bind": {
+    "in:any": {
+      "iface": "ble",
+      "param": "SOC"
+    },
+    "cond:0": {
+      "iface": "ble",
+      "param": "SOC"
+    }
+  },
+  "notifs": []
+}

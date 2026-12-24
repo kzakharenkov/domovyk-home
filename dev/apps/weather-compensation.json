@@ -1,0 +1,79 @@
+{
+  "format": "domovyk-app",
+  "v": 1,
+  "fw": "",
+  "type": "thermostat",
+  "app": {
+    "typeId": "thermostat",
+    "enabled": true,
+    "type": 2,
+    "icon": "fa-temperature-half",
+    "unit": "°C",
+    "view": "card",
+    "inputs": {
+      "temperature": 0
+    },
+    "controls": {
+      "valve": 0,
+      "boiler": 0
+    },
+    "preset": {
+      "dllimit": 20.5,
+      "dhlimit": 21.1,
+      "nllimit": 15.7,
+      "nhlimit": 16.3
+    },
+    "alert": {
+      "alertText": "",
+      "normalText": "🪟 Провітрювання завершено: {name}. Можна закривати вікно.",
+      "alertAudio": "",
+      "normalAudio": "/audio/AIRING_DONE.wav",
+      "here": true,
+      "klavdia": false,
+      "night": true
+    },
+    "weather": {
+      "on": true,
+      "out": 0,
+      "base": 20.8,
+      "nbase": 16,
+      "k": 0.045,
+      "max": 22.5,
+      "hyst": 0.3
+    },
+    "name": "Вітальня",
+    "tooltip": "Вітальня"
+  },
+  "bind": {
+    "in:temperature": {
+      "iface": "esp",
+      "param": "val0"
+    },
+    "ctrl:valve": {
+      "iface": "esp",
+      "control": "pswitch"
+    },
+    "ctrl:boiler": {
+      "iface": "rest",
+      "control": "boiler"
+    },
+    "weather:out": {
+      "iface": "esp",
+      "param": "val0"
+    }
+  },
+  "notifs": [
+    {
+      "name": "Вітальня",
+      "at": "провітрювання",
+      "nt": "🪟 Провітрювання завершено: {name}. Можна закривати вікно.",
+      "vt": "",
+      "aw": "",
+      "nw": "/audio/AIRING_DONE.wav",
+      "normal": true,
+      "night": true,
+      "morning": false,
+      "rep": 0
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "format": "domovyk-app",
+  "v": 1,
+  "fw": "",
+  "type": "time_control_value",
+  "app": {
+    "typeId": "time_control_value",
+    "enabled": true,
+    "type": 2,
+    "icon": "fa-faucet",
+    "unit": "",
+    "view": "alert",
+    "inputs": {
+      "any": 0
+    },
+    "controls": {},
+    "preset": {
+      "time": 20
+    },
+    "alert": {
+      "alertText": "🚰 Насос працює довше 20 хвилин",
+      "normalText": "",
+      "alertAudio": "/NOTIFY_PUMP_OVERRUN.wav",
+      "normalAudio": "",
+      "here": false,
+      "klavdia": false,
+      "night": false
+    },
+    "name": "Час роботи насоса",
+    "tooltip": "Час роботи насоса"
+  },
+  "bind": {
+    "in:any": {
+      "iface": "rest",
+      "param": "pump"
+    }
+  },
+  "notifs": []
+}

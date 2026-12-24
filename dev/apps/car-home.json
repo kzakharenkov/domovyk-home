@@ -1,0 +1,69 @@
+{
+  "format": "domovyk-app",
+  "v": 1,
+  "fw": "",
+  "type": "value_control",
+  "app": {
+    "typeId": "value_control",
+    "enabled": true,
+    "type": 2,
+    "icon": "fa-car",
+    "unit": "",
+    "view": "alert",
+    "inputs": {
+      "any": 0
+    },
+    "controls": {
+      "output": 0
+    },
+    "preset": {
+      "dOn": 0,
+      "dOff": 0,
+      "noData": 0,
+      "invert": 0
+    },
+    "alert": {
+      "alertText": "🚗 Машина виїхала",
+      "normalText": "🚗 Машина приїхала",
+      "alertAudio": "",
+      "normalAudio": "/audio/carhome.wav",
+      "here": true,
+      "klavdia": false,
+      "night": false
+    },
+    "mode": "any",
+    "conds": [
+      {
+        "key": 0,
+        "op": "<",
+        "v": 0.5
+      }
+    ],
+    "name": "Машина приїхала",
+    "tooltip": "Машина приїхала"
+  },
+  "bind": {
+    "in:any": {
+      "iface": "ble",
+      "param": "status"
+    },
+    "cond:0": {
+      "iface": "ble",
+      "param": "status"
+    }
+  },
+  "notifs": [
+    {
+      "name": "Машина приїхала",
+      "at": "🚗 Машина виїхала",
+      "nt": "🚗 Машина приїхала",
+      "vt": "",
+      "aw": "",
+      "nw": "/audio/carhome.wav",
+      "normal": true,
+      "night": false,
+      "morning": false,
+      "rep": 0
+    }
+  ]
+}

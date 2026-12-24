@@ -1,0 +1,62 @@
+{
+  "format": "domovyk-app",
+  "v": 1,
+  "fw": "",
+  "type": "charger",
+  "app": {
+    "typeId": "charger",
+    "enabled": true,
+    "type": 2,
+    "icon": "fa-car",
+    "unit": "",
+    "view": "card",
+    "inputs": {
+      "voltage": 0,
+      "power": 0,
+      "temp": 0
+    },
+    "controls": {
+      "pswitch": 0
+    },
+    "preset": {
+      "battery": 18.5
+    },
+    "alert": {
+      "alertText": "⛽ Заряд розпочався",
+      "normalText": "⛽ Заряд завершено",
+      "alertAudio": "",
+      "normalAudio": "/charge_complete.wav",
+      "here": false,
+      "klavdia": false,
+      "night": false
+    },
+    "name": "Зарядка авто",
+    "tooltip": "Зарядка авто",
+    "user_defined": [
+      {
+        "name": "SOC",
+        "label": "Залишок заряду",
+        "value": 30
+      }
+    ]
+  },
+  "bind": {
+    "in:voltage": {
+      "iface": "kws",
+      "param": "voltage"
+    },
+    "in:power": {
+      "iface": "kws",
+      "param": "power"
+    },
+    "in:temp": {
+      "iface": "kws",
+      "param": "temp"
+    },
+    "ctrl:pswitch": {
+      "iface": "kws",
+      "control": "pswitch"
+    }
+  },
+  "notifs": []
+}

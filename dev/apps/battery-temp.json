@@ -1,0 +1,65 @@
+{
+  "format": "domovyk-app",
+  "v": 1,
+  "fw": "",
+  "type": "value_control",
+  "app": {
+    "typeId": "value_control",
+    "enabled": true,
+    "type": 2,
+    "icon": "fa-car-battery",
+    "unit": "°C",
+    "view": "alert",
+    "inputs": {
+      "any": 0
+    },
+    "controls": {
+      "output": 0
+    },
+    "preset": {
+      "dOn": 0,
+      "dOff": 0,
+      "noData": 0,
+      "invert": 0
+    },
+    "alert": {
+      "alertText": "🌡 Температура батареї нижче норми",
+      "normalText": "🆗 Температура батареї в нормі",
+      "alertAudio": "",
+      "normalAudio": "",
+      "here": false,
+      "klavdia": false,
+      "night": false
+    },
+    "mode": "any",
+    "conds": [
+      {
+        "key": 0,
+        "op": ">",
+        "v": 40
+      },
+      {
+        "key": 0,
+        "op": "<",
+        "v": 7
+      }
+    ],
+    "name": "Температура батареї",
+    "tooltip": "Температура батареї"
+  },
+  "bind": {
+    "in:any": {
+      "iface": "ble",
+      "param": "temp"
+    },
+    "cond:0": {
+      "iface": "ble",
+      "param": "temp"
+    },
+    "cond:1": {
+      "iface": "ble",
+      "param": "temp"
+    }
+  },
+  "notifs": []
+}

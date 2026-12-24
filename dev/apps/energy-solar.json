@@ -1,0 +1,36 @@
+{
+  "format": "domovyk-app",
+  "v": 1,
+  "fw": "",
+  "type": "solar_state",
+  "app": {
+    "typeId": "solar_state",
+    "enabled": true,
+    "type": 2,
+    "icon": "fa-solar-panel",
+    "unit": "Вт",
+    "view": "weather",
+    "inputs": {
+      "temperature": 0,
+      "current": 0
+    },
+    "controls": {},
+    "preset": {
+      "design_power": 4380,
+      "max_ref_current": 137
+    },
+    "name": "Параметри сонця",
+    "tooltip": "Параметри сонця"
+  },
+  "bind": {
+    "in:temperature": {
+      "iface": "esp",
+      "param": "val0"
+    },
+    "in:current": {
+      "iface": "esp",
+      "param": "val2"
+    }
+  },
+  "notifs": []
+}

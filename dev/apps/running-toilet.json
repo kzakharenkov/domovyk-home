@@ -1,0 +1,53 @@
+{
+  "format": "domovyk-app",
+  "v": 1,
+  "fw": "",
+  "type": "time_control_value",
+  "app": {
+    "typeId": "time_control_value",
+    "enabled": true,
+    "type": 2,
+    "icon": "fa-faucet",
+    "unit": "",
+    "view": "alert",
+    "inputs": {
+      "any": 0
+    },
+    "controls": {},
+    "preset": {
+      "time": 30,
+      "inverse": 1
+    },
+    "alert": {
+      "alertText": "🚰 Вода тече понад 30 хвилин",
+      "normalText": "🆗 Вода більше не тече",
+      "alertAudio": "",
+      "normalAudio": "",
+      "here": false,
+      "klavdia": true,
+      "night": false
+    },
+    "name": "Тече унітаз",
+    "tooltip": "Тече унітаз"
+  },
+  "bind": {
+    "in:any": {
+      "iface": "esp",
+      "param": "val0"
+    }
+  },
+  "notifs": [
+    {
+      "name": "Тече унітаз",
+      "at": "🚰 Вода тече понад 30 хвилин",
+      "nt": "🆗 Вода більше не тече",
+      "vt": "",
+      "aw": "",
+      "nw": "",
+      "normal": true,
+      "night": false,
+      "morning": false,
+      "rep": 0
+    }
+  ]
+}

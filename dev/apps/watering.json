@@ -1,0 +1,28 @@
+{
+  "format": "domovyk-app",
+  "v": 1,
+  "fw": "",
+  "type": "device_control",
+  "app": {
+    "typeId": "device_control",
+    "enabled": true,
+    "type": 2,
+    "icon": "fa-leaf",
+    "unit": "",
+    "view": "card",
+    "inputs": {},
+    "controls": {
+      "pswitch": 0
+    },
+    "preset": {},
+    "name": "Полив газону",
+    "tooltip": "Полив газону"
+  },
+  "bind": {
+    "ctrl:pswitch": {
+      "iface": "esp",
+      "control": "pswitch"
+    }
+  },
+  "notifs": []
+}

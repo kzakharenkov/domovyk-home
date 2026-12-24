@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Вивантажити з ноди підозрілі спрацювання «Клавдії» (wakelog.c) у WAV — для перегляду й дотренування.
 #   python fetch_false_wakes.py [COM6] [--clear]                  — консоль через USB (pyserial)
-#   python fetch_false_wakes.py --http http://192.168.0.129 [--clear] [--out ТЕКА]
+#   python fetch_false_wakes.py --http http://<адреса ноди> [--clear] [--out ТЕКА]
 #                                                                — по Wi-Fi (з 1.2.16), лише стандартна бібліотека
 # По Wi-Fi PIN ноди — зі змінної оточення KLAVDIA_PIN (заголовок X-Pin: вхід на сторінку не забирається).
 # Записи лягають у ТЕКА (типово %USERPROFILE%\mww_train\false_wakes) як <РРРРММДД>_<ГГХХ>_<n>.wav, опис —

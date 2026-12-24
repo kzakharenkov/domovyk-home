@@ -317,9 +317,9 @@ websocket озвучення (`Error create websocket task`) — пристрі�
 **По Wi-Fi і на сервері** (1.2.16): `GET /api/fw` (перелік), `GET /api/fw/wav?n=` (WAV), `POST /api/fw/del?n=` — за
 сесією сторінки або з PIN у заголовку `X-Pin` (сесія одна, вхід сервера не викидає людину; та сама перевірка й
 блокування). На сторінці, «Система» → «Показати записи»: послухати, WAV, прибрати. `fetch_false_wakes.py --http
-http://192.168.0.129 [--clear] [--out ТЕКА]` (PIN — `KLAVDIA_PIN`). Сервер з Frigate (192.168.0.116, користувач
-`dev_home`, без root): `training/server/klavdia-fw.{service,timer}` у `~/.config/systemd/user/` (linger увімкнено),
-щогодини забирає й стирає записи в `~/klavdia/false_wakes/`; PIN — `~/.config/klavdia-fw.env` (600), не в git.
+http://<адреса ноди> [--clear] [--out ТЕКА]` (PIN — `KLAVDIA_PIN`). Домашній сервер (у нас — з Frigate; звичайний
+користувач, без root): `training/server/klavdia-fw.{service,timer}` у `~/.config/systemd/user/` (linger увімкнено),
+щогодини забирає й стирає записи в `~/klavdia/false_wakes/`; PIN і адреса ноди — `~/.config/klavdia-fw.env` (`KLAVDIA_PIN`, `KLAVDIA_URL`, права 600), не в git.
 Перший збір 22.12 — 16 записів. Перед дотренуванням — скопіювати на ПК і переслухати.
 З 1.2.18 запис читається шматками по 512 Б у буфер на стеку (внутрішня пам'ять): за кілька годин роботи драйвер
 флешу вже не міг узяти внутрішній проміжний буфер для читання в PSRAM, і йшов порожній WAV. Не прочиталось — `503
